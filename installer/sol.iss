@@ -4,7 +4,7 @@
 ; Windows Search), an optional desktop shortcut and an uninstaller.
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 
 [Setup]
@@ -53,6 +53,8 @@ Name: "{autodesktop}\Sol"; Filename: "{app}\Sol.exe"; WorkingDir: "{app}"; IconF
 [Registry]
 ; Remove Sol's per-user startup entry when the app is uninstalled.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Sol"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\AntlersLabs.Sol"; ValueType: none; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\sol"; ValueType: none; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\Sol.exe"; Description: "{cm:LaunchProgram,Sol}"; Flags: nowait postinstall skipifsilent

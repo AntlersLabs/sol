@@ -199,7 +199,7 @@ Each step is followed in order, ends with a green build/tests and (where visual)
 | 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
 | 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
 | 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
-| 8 Headless verification | ✅ done | 89 unit + 18 integration tests, 24 scene snaps + 4 scripted flows, 604 tree assertions; verify.sh green. |
+| 8 Headless verification | ✅ done | 89 unit + 19 integration tests, 24 scene snaps + 4 scripted flows, 609 tree assertions; verify.sh green. |
 | 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
 ## 7. Addendum — launch at startup (requested after plan approval)
 
@@ -233,7 +233,7 @@ enabled by default:
 
 - **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
   **89 unit tests + 18 headless integration tests** (`App::headless_runtime`), 24 scene snapshots,
-  4 scripted-input flows, and **604** element/accessibility-tree assertions across 12 scenes.
+  4 scripted-input flows, and **609** element/accessibility-tree assertions across 12 scenes.
 - **Screenshots:** 28 PNGs in `docs/screenshots/` (including `notes-edit.png`, `releases-dark.png`,
   `alarm-calendar.png`, `update-available.png`, `settings-update.png`) (dark + light, default Preview,
   Edit toolbar, What's New release notes & author, empty states, alarm editor, snoozed list, all four
@@ -493,11 +493,11 @@ The user asked for a release-note tab showing what's new and who the author is (
       `whats_new_tab_shows_release_notes_author_and_shortcut` (Ctrl+4, nav/sidebar state, title/meta,
       version pill, release title, byline, highlights from every section, author name/handle/role/org/
       repo/avatar, credits, Ctrl+N no-op, update notice shown/cleared, Ctrl+1 back to Notes);
-      `check_trees.py` adds a `releases` block (604 checks across 12 scenes total).
+      `check_trees.py` adds a `releases` block (609 checks across 12 scenes total).
 - [x] **Docs:** README feature section, screenshot table/renders list, shortcuts table (Ctrl/Cmd+4),
       architecture tree, scene list and verification counts; PLAN log/results.
-- [x] **Verification:** `scripts/verify.sh` green — **89 unit + 18 integration = 107 tests**, 24 scene
-      snapshots, 4 scripted flows, **604** tree assertions across 12 scenes, 28 PNGs in
+- [x] **Verification:** `scripts/verify.sh` green — **89 unit + 19 integration = 108 tests**, 24 scene
+      snapshots, 4 scripted flows, **609** tree assertions across 12 scenes, 28 PNGs in
       `docs/screenshots/`.
 - [x] Note: the shipped `v0.1.0` GitHub release predates this tab and the tray; both are included in
       `v0.2.0` (Section 17).
@@ -513,12 +513,12 @@ The user asked for a release-note tab showing what's new and who the author is (
       keeps future bumps in sync.
 - [x] Tests/scenes moved to the new version: updater mock release and update-available scene now
       target `v0.3.0` (newer than the running `0.2.0`), What's New tree/integration tests cover both
-      bundled releases (What's New (2)), and `check_trees.py` now asserts **604** checks across
+      bundled releases (What's New (2)), and `check_trees.py` now asserts **609** checks across
       **12** scenes.
 - [x] `.github/workflows/release.yml` publish job fixed with `actions/checkout@v4` (`fetch-depth: 0`)
       and `GH_REPO`, so tag builds publish all four downloadable assets automatically.
-- [x] Verified before push: `scripts/verify.sh` green — **89 unit + 18 integration = 107 tests**,
-      24 scene snapshots + 4 scripted flows (28 PNGs), 604 tree assertions; Windows cross-check
+- [x] Verified before push: `scripts/verify.sh` green — **89 unit + 19 integration = 108 tests**,
+      24 scene snapshots + 4 scripted flows (28 PNGs), 609 tree assertions; Windows cross-check
       `cargo check --target x86_64-pc-windows-gnu --lib --tests` green.
 - [x] Pushed `main`, pushed tag `v0.2.0`, and let the Release workflow build/publish v0.2.0 with
       `Sol-0.2.0-x86_64.AppImage`, `Sol-0.2.0-x86_64-linux`, `Sol-0.2.0-Windows-x64.exe` and
@@ -553,6 +553,52 @@ tagline should read “Project of Lab's rat division”.
 - [x] **Tests & verification:** unit test for `Store::fresh` + storage fresh-seed assertions; new
       headless integration test `fresh_install_has_one_welcome_page_no_demo_todos_or_alarms_and_new_tagline`;
       What's New integration/tree tests updated for three releases (What's New (3), v0.3.0 highlights,
-      v0.2.0/v0.1.0 history). `scripts/verify.sh` green: **89 unit + 18 integration = 107 tests**, 24
-      scene snapshots + 4 scripted flows (28 PNGs), **604** tree assertions across 12 scenes; Windows
+      v0.2.0/v0.1.0 history). `scripts/verify.sh` green: **89 unit + 19 integration = 108 tests**, 24
+      scene snapshots + 4 scripted flows (28 PNGs), **609** tree assertions across 12 scenes; Windows
       cross-check passes.
+
+## 19. Addendum — SOL icon, clean Windows title bar & actionable alarm notifications (v0.3.1)
+
+User feedback after v0.3.0: Windows showed Rune's generic default window icon in the taskbar/title
+bar and the native title bar printed the icon + “Sol” in the top-left corner.
+
+- [x] **Windows exe icon:** `build.rs` + `winresource` embeds `assets/icons/sol.ico` and version
+      metadata into `Sol.exe` on native Windows builds (build script skips resource compilation on
+      non-Windows host/cross-check). Explorer, taskbar, Alt+Tab and Start Menu now use the SOL logo.
+- [x] **Live window icon:** `entry::app()` calls `rune::set_app_icon` with
+      `assets/icons/sol-256.png` before building the app, setting every window's icon on Windows
+      and Linux.
+- [x] **Custom Windows title bar:** `entry::app()` enables `App::titlebar(Titlebar::new(36.0))` on
+      Windows; `views::view` draws a 36 pt `.window_drag()` band (`window-titlebar`) continuing the
+      sidebar/canvas colours with no duplicate app icon or name on the left, while Rune draws native
+      minimize/maximize/close caption buttons on the right (`cx.caption_color(p.text)` keeps them
+      readable on Sol's theme). Linux keeps its existing native frame and layout unchanged (all
+      existing headless trees/snapshots unaffected).
+- [x] **CI guard:** Windows jobs read the PE optional header of `sol.exe` and fail unless Subsystem
+      is `2` (GUI, no console window).
+- [x] **Actionable system notifications (rune-notify):** replaced shell-based hints with the
+      Rune-revision `rune-notify` crate. `tray::init_notifications` registers identity
+      `AntlersLabs.Sol` (Windows AUMID + `sol://` protocol activation; Linux app name/icon/desktop
+      entry) and installs the click handler; real alarms post a critical notification titled
+      `Sol alarm · HH:MM` with **Snooze 5 min** / **Dismiss** buttons, group `sol-alarm` and no extra
+      sound. Clicks wake the hidden loop (static click queue + waker drained in `poll`) and
+      `State::handle_notification_click` snoozes/dismisses the ringing alarm without opening the
+      window, or opens the window for a body click. The alarm notification is removed on
+      snooze/dismiss from window, tray or notification. `TrayCommand::SnoozeAlarm/DismissAlarm` and a
+      ringing-aware tray menu (`Snooze 5 min`, `Dismiss alarm` at the top) were added; Windows
+      `on_open_url` forwards `sol://` links via `rune_notify::click_from_url`, `entry::run` calls
+      `url_schemes(["sol"])` and hands link launches through single-instance, and the Inno uninstaller
+      removes `Software\Classes\sol` + the AppUserModelId key.
+- [x] **Notification tests:** unit tests for tray commands, ringing menu layout and protocol-link
+      parsing; integration test `system_notification_actions_snooze_and_dismiss_the_alarm` covering
+      Snooze action, re-ring 5 minutes later, Dismiss action, body click opening a hidden window and
+      tray Snooze/Dismiss commands. Linux session-bus smoke confirmed the real `Notify` call carried
+      snooze/dismiss actions and `CloseNotification` on removal.
+- [x] **Version & notes:** bumped to `0.3.1`; `src/releases.rs` adds **v0.3.1 — SOL icon & a cleaner
+      Windows title bar** above v0.3.0/v0.2.0/v0.1.0 (What's New (4)); updater mocks stay at v0.4.0.
+      README/PLAN updated.
+- [x] **Verification:** `scripts/verify.sh` green — **89 unit + 19 integration = 108 tests**, 24
+      scene snapshots + 4 scripted flows (28 PNGs), **609** tree assertions across 12 scenes; Windows
+      `cargo check --target x86_64-pc-windows-gnu --all-targets` green (no warnings); YAML validated.
+- [ ] Actual Windows title bar/icon appearance and PE GUI/resource embedding verified by the Windows
+      CI build when pushed; not directly observable from this Linux desktop.

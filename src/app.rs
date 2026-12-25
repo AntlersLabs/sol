@@ -196,6 +196,8 @@ pub struct State {
     pub tray_host_shown: Option<bool>,
     /// Last menu checkmark state pushed to the tray, to avoid redundant updates.
     pub tray_menu_muted: Option<bool>,
+    /// Last alarm-ringing menu state pushed to the tray.
+    pub tray_menu_ringing: Option<bool>,
     /// Last tooltip pushed to the tray.
     pub tray_tooltip: Option<String>,
     /// Whether the one-time "still running in the tray" notification was shown.
@@ -353,6 +355,7 @@ impl State {
             tray_available: false,
             tray_host_shown: None,
             tray_menu_muted: None,
+            tray_menu_ringing: None,
             tray_tooltip: None,
             tray_hint_shown: false,
             app_handle: None,
@@ -390,6 +393,7 @@ impl State {
         // Real sessions check GitHub Releases in the background right after startup. Headless
         // runs, demo fixtures and tests never touch the network on their own.
         if self.realtime() {
+            tray::set_notification_waker(waker.clone());
             self.start_update_check();
             self.setup_tray(waker);
         }
@@ -406,6 +410,7 @@ impl State {
                 self.tray_available = true;
                 self.tray_error = None;
                 self.tray_menu_muted = Some(self.store.settings.muted);
+                self.tray_menu_ringing = Some(false);
             }
             Err(err) => {
                 self.tray = None;
@@ -492,8 +497,51 @@ impl State {
                 }
                 true
             }
+            TrayCommand::SnoozeAlarm => {
+                if self.ring.is_some() {
+                    self.ring_snooze();
+                    true
+                } else {
+                    false
+                }
+            }
+            TrayCommand::DismissAlarm => {
+                if self.ring.is_some() {
+                    self.ring_dismiss();
+                    true
+                } else {
+                    false
+                }
+            }
             TrayCommand::HostShown(shown) => {
                 self.tray_host_shown = Some(shown);
+                true
+            }
+        }
+    }
+
+    /// Executes a click on a system notification. Snooze / Dismiss buttons control the ringing
+    /// alarm without opening the window; clicking the notification body brings Sol forward.
+    pub fn handle_notification_click(&mut self, click: &rune_notify::Click) -> bool {
+        match click.action() {
+            Some(tray::ACTION_SNOOZE) => {
+                if self.ring.is_some() {
+                    self.ring_snooze();
+                    true
+                } else {
+                    false
+                }
+            }
+            Some(tray::ACTION_DISMISS) => {
+                if self.ring.is_some() {
+                    self.ring_dismiss();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => {
+                self.open_window(None);
                 true
             }
         }
@@ -505,9 +553,11 @@ impl State {
             return;
         };
         let muted = self.store.settings.muted;
-        if self.tray_menu_muted != Some(muted) {
-            tray.set_menu(tray::menu(muted));
+        let ringing = self.ring.is_some();
+        if self.tray_menu_muted != Some(muted) || self.tray_menu_ringing != Some(ringing) {
+            tray.set_menu(tray::menu(muted, ringing));
             self.tray_menu_muted = Some(muted);
+            self.tray_menu_ringing = Some(ringing);
         }
         let tooltip = match &self.ring {
             Some(ring) => {
@@ -734,6 +784,11 @@ impl State {
                 changed = true;
             }
         }
+        for click in tray::drain_clicks() {
+            if self.handle_notification_click(&click) {
+                changed = true;
+            }
+        }
 
         let minute = now.div_euclid(60_000);
         if minute != self.last_minute {
@@ -786,6 +841,7 @@ impl State {
             if !alive {
                 self.ring = None;
                 self.engine.stop();
+                tray::close_alarm_notification();
                 changed = true;
             } else {
                 self.engine
@@ -839,7 +895,7 @@ impl State {
                 let (hour, minute) = self.current_hour_minute(now);
                 let title = format!("Sol alarm · {}", format_time_hm(hour, minute));
                 let body = format!("{label} — {} priority", priority.label());
-                tray::notify_alarm(&title, &body);
+                tray::show_alarm_notification(&title, &body);
             }
             self.settings_open = false;
             self.alarm_editor = None;
@@ -1481,6 +1537,7 @@ impl State {
         let Some(ring) = self.ring.take() else {
             return;
         };
+        tray::close_alarm_notification();
         let now = self.now_ms();
         if let Some(alarm) = self.store.alarm_mut(ring.alarm_id) {
             alarm::snooze(alarm, now);
@@ -1495,6 +1552,7 @@ impl State {
         let Some(ring) = self.ring.take() else {
             return;
         };
+        tray::close_alarm_notification();
         let now = self.now_ms();
         let mut one_shot = false;
         if let Some(alarm) = self.store.alarm_mut(ring.alarm_id) {

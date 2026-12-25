@@ -7,6 +7,14 @@ use crate::app::{Ring, Section, State, UpdatePhase};
 use crate::model::{Priority, Store, ThemePref};
 use crate::views;
 
+/// Windows toast protocol activation: a click on an action opens
+/// `sol://notification/<id>?rune.action=...`; turn it back into a notification click.
+fn on_open_url(s: &mut State, url: &str, _tx: &mut Tx) {
+    if let Some(click) = rune_notify::click_from_url(url) {
+        s.handle_notification_click(&click);
+    }
+}
+
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.handle_shortcut(ev, tx)
 }
@@ -312,13 +320,20 @@ pub fn spec() -> AppSpec<State> {
 }
 
 pub fn app() -> App<State> {
+    // Give every window the SOL logo (Windows title bar/taskbar/Alt+Tab and Linux window icon).
+    let _ = rune::set_app_icon(include_bytes!("../assets/icons/sol-256.png"));
     let app = App::new(spec())
         .app_id("sol")
         .strict_keys(true)
         .on_close(flush_on_close)
         .on_quit(flush_on_close)
         .on_close_request(on_close_request)
-        .on_reopen(on_reopen);
+        .on_reopen(on_reopen)
+        .on_open_url(on_open_url);
+    // Windows uses Rune's own title bar (drawn in the view) instead of the native frame, so there
+    // is no generic exe icon or duplicate window title in the top-left corner.
+    #[cfg(target_os = "windows")]
+    let app = app.titlebar(rune::Titlebar::new(crate::theme::WINDOWS_TITLEBAR_H));
     let handle = app.handle();
     app.init(move || {
         let mut state = State::init();
@@ -328,11 +343,19 @@ pub fn app() -> App<State> {
 }
 
 pub fn run() {
-    // A normal launch (no tooling arguments) is single-instance: launching Sol again while it is
-    // hidden in the tray hands the launch to the running process, whose on_reopen hook brings the
-    // window back. Headless CLI runs (--scene/--snap/--tree/--script...) always run on their own.
-    if std::env::args_os().len() <= 1 && !rune::single_instance("com.antlerslabs.sol") {
+    // Register `sol://` links (used by Windows toast actions) before single-instance handoff, so
+    // only links on our scheme are treated as notification activations.
+    rune::url_schemes(["sol"]);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dev_cli = args.iter().any(|a| a.starts_with("--"));
+    // A normal or link launch is single-instance: launching Sol again (or clicking a toast while
+    // Sol runs) hands the launch to the running process. Headless CLI runs
+    // (--scene/--snap/--tree/--script...) always run on their own.
+    if !dev_cli && !rune::single_instance("com.antlerslabs.sol") {
         return;
+    }
+    if !dev_cli {
+        let _ = crate::tray::init_notifications();
     }
     app().run();
 }

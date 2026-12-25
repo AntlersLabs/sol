@@ -26,23 +26,39 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         Section::Alarms => alarms::view(s, &p),
         Section::Releases => releases::view(s, &p),
     };
-    let mut root = el().key("root").w_full().h_full().fill(p.canvas).child(
-        row()
-            .key("shell")
-            .w_full()
-            .h_full()
-            .min_h(0.0)
-            .child(sidebar(s, &p, system_dark))
-            .child(vertical_divider(&p))
-            .child(
-                el().key("main")
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .h_full()
-                    .child(page),
-            ),
-    );
+    #[cfg(not(target_os = "windows"))]
+    let shell = row().key("shell").w_full().h_full().min_h(0.0);
+    #[cfg(target_os = "windows")]
+    let shell = row().key("shell").w_full().min_h(0.0);
+    let shell = shell
+        .child(sidebar(s, &p, system_dark))
+        .child(vertical_divider(&p))
+        .child(
+            el().key("main")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .h_full()
+                .child(page),
+        );
+    let mut root = el().key("root").w_full().h_full().fill(p.canvas);
+    #[cfg(target_os = "windows")]
+    {
+        // Rune draws the caption buttons over this band; keep their symbols readable on our theme.
+        cx.caption_color(p.text);
+        root = root.child(
+            col()
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .child(window_titlebar(&p))
+                .child(shell.grow(1.0).min_h(0.0)),
+        );
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        root = root.child(shell);
+    }
 
     if let Some((message, _)) = &s.toast {
         root = root.child(
@@ -76,6 +92,21 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         root = root.child(alarms::ring_overlay(s, ring, &p));
     }
     root
+}
+
+/// Slim draggable title-bar band used on Windows with Rune's custom frame: the sidebar colour
+/// continues behind it, the rest is canvas, and Rune's minimize/maximize/close buttons sit at the
+/// right. Nothing is printed at the left, so there is no duplicate app name or generic icon.
+#[cfg(target_os = "windows")]
+fn window_titlebar(p: &Palette) -> El {
+    row()
+        .key("window-titlebar")
+        .w_full()
+        .h(crate::theme::WINDOWS_TITLEBAR_H)
+        .min_h(crate::theme::WINDOWS_TITLEBAR_H)
+        .window_drag()
+        .child(el().w(SIDEBAR_W).h_full().fill(p.sidebar))
+        .child(el().grow(1.0).h_full().fill(p.canvas))
 }
 
 fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {

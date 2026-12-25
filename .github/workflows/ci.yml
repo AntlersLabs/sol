@@ -93,6 +93,15 @@ jobs:
         env:
           SOL_UPDATE_REPO: ${{ github.repository }}
         run: cargo build --release
+      - name: Verify GUI subsystem (no console window)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bytes = [System.IO.File]::ReadAllBytes("target\release\sol.exe")
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 92)
+          if ($subsystem -ne 2) { throw "Sol.exe must be a Windows GUI app (subsystem 2), got $subsystem" }
+          Write-Host "Sol.exe PE subsystem: Windows GUI (2) - no console window"
       - name: Build Windows installer (Inno Setup)
         shell: pwsh
         run: |

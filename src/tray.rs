@@ -1,19 +1,37 @@
-//! Background operation: system tray icon, its menu commands and best-effort desktop
-//! notifications for alarms. Real sessions create the tray in `State::setup_images`; headless
-//! runs and tests never touch D-Bus or the desktop shell.
+//! Background operation: system tray icon, its menu commands and actionable desktop
+//! notifications (with Snooze / Dismiss buttons) for alarms. Real sessions register the
+//! notification identity and tray in `State::setup_images`; headless runs and tests never touch
+//! D-Bus, the Windows registry or the desktop shell.
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
 use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Waker};
+use rune_notify::{Click, Identity, Notification, Urgency};
 
 /// Stable application id for the tray item (`Id` on Linux, accessibility id on macOS).
 pub const TRAY_ID: &str = "sol";
 pub const MENU_OPEN: &str = "open";
 pub const MENU_MUTE: &str = "mute";
 pub const MENU_QUIT: &str = "quit";
+pub const MENU_SNOOZE: &str = "snooze";
+pub const MENU_DISMISS: &str = "dismiss";
 
-/// Commands sent from the tray's callback thread to the app (drained in `State::poll`).
+/// Notification identity on Windows (AppUserModelID) and Linux app name/id.
+pub const NOTIFY_ID: &str = "AntlersLabs.Sol";
+/// Activation scheme for notification clicks (Windows protocol activation via rune-notify).
+pub const NOTIFY_SCHEME: &str = "sol";
+/// Id of the single active alarm notification (posting again replaces it, remove closes it).
+pub const ALARM_NOTIFICATION_ID: &str = "sol-alarm";
+pub const INFO_NOTIFICATION_ID: &str = "sol-info";
+/// Button action ids on the alarm notification.
+pub const ACTION_SNOOZE: &str = "snooze";
+pub const ACTION_DISMISS: &str = "dismiss";
+
+/// Commands sent from the tray's callback thread (and notification clicks) to the app, drained
+/// in `State::poll`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
     /// Primary click on the tray icon; carries an XDG activation token on Wayland when present.
@@ -22,6 +40,9 @@ pub enum TrayCommand {
     },
     ToggleMute,
     Quit,
+    /// Snooze / dismiss the currently ringing alarm from the tray menu or notification.
+    SnoozeAlarm,
+    DismissAlarm,
     /// Whether a desktop tray host is currently displaying the icon.
     HostShown(bool),
 }
@@ -36,6 +57,8 @@ pub fn command_for_event(event: &TrayEvent) -> Option<TrayCommand> {
             MENU_OPEN => Some(TrayCommand::Open { token: None }),
             MENU_MUTE => Some(TrayCommand::ToggleMute),
             MENU_QUIT => Some(TrayCommand::Quit),
+            MENU_SNOOZE => Some(TrayCommand::SnoozeAlarm),
+            MENU_DISMISS => Some(TrayCommand::DismissAlarm),
             _ => None,
         },
         TrayEvent::HostChanged(shown) => Some(TrayCommand::HostShown(*shown)),
@@ -43,27 +66,41 @@ pub fn command_for_event(event: &TrayEvent) -> Option<TrayCommand> {
     }
 }
 
-/// The tray context menu: open the window, mute/unmute alarm sounds, quit completely.
-pub fn menu(muted: bool) -> Vec<TrayItem> {
-    vec![
-        TrayItem::Action {
-            id: MENU_OPEN.to_string(),
-            label: "Open Sol".to_string(),
+/// The tray context menu. While an alarm is ringing, Snooze 5 min and Dismiss alarm appear at
+/// the top so they are available from the system tray even without opening the window.
+pub fn menu(muted: bool, ringing: bool) -> Vec<TrayItem> {
+    let mut items = Vec::new();
+    if ringing {
+        items.push(TrayItem::Action {
+            id: MENU_SNOOZE.to_string(),
+            label: "Snooze 5 min".to_string(),
             enabled: true,
-        },
-        TrayItem::Check {
-            id: MENU_MUTE.to_string(),
-            label: "Mute alarm sounds".to_string(),
+        });
+        items.push(TrayItem::Action {
+            id: MENU_DISMISS.to_string(),
+            label: "Dismiss alarm".to_string(),
             enabled: true,
-            checked: muted,
-        },
-        TrayItem::Separator,
-        TrayItem::Action {
-            id: MENU_QUIT.to_string(),
-            label: "Quit Sol".to_string(),
-            enabled: true,
-        },
-    ]
+        });
+        items.push(TrayItem::Separator);
+    }
+    items.push(TrayItem::Action {
+        id: MENU_OPEN.to_string(),
+        label: "Open Sol".to_string(),
+        enabled: true,
+    });
+    items.push(TrayItem::Check {
+        id: MENU_MUTE.to_string(),
+        label: "Mute alarm sounds".to_string(),
+        enabled: true,
+        checked: muted,
+    });
+    items.push(TrayItem::Separator);
+    items.push(TrayItem::Action {
+        id: MENU_QUIT.to_string(),
+        label: "Quit Sol".to_string(),
+        enabled: true,
+    });
+    items
 }
 
 /// The SOL logo as a tray bitmap (embedded PNG, decoded through Rune's tray icon support).
@@ -91,7 +128,7 @@ pub fn spawn(waker: Waker) -> Result<(Tray, Receiver<TrayCommand>), String> {
     let spec = TraySpec::new(TRAY_ID, "Sol", icon())
         .tooltip("Sol — alarms keep running in the background")
         .icon_name("sol")
-        .menu(menu(false));
+        .menu(menu(false, false));
     let tray = Tray::new(spec, move |event| {
         let Some(command) = command_for_event(&event) else {
             return;
@@ -105,96 +142,117 @@ pub fn spawn(waker: Waker) -> Result<(Tray, Receiver<TrayCommand>), String> {
     Ok((tray, receiver))
 }
 
-/// Escapes text for an XML text node / attribute value.
-pub fn xml_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
+// ----- actionable system notifications (rune-notify) --------------------------------------
+
+static NOTIFY_REGISTERED: AtomicBool = AtomicBool::new(false);
+static PENDING_CLICKS: Mutex<Vec<Click>> = Mutex::new(Vec::new());
+static NOTIFY_WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+
+/// Location of `sol.ico` for Windows toast branding: next to the installed exe, or the source
+/// tree during development.
+fn notification_icon_path() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for name in ["Sol.ico", "sol.ico", "assets/icons/sol.ico"] {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
         }
     }
-    out
+    let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons/sol.ico");
+    dev.is_file().then_some(dev)
 }
 
-/// Toast XML shown by Windows notifications (kept pure so it can be tested anywhere).
-pub fn toast_xml(title: &str, body: &str) -> String {
-    format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
-        xml_escape(title),
-        xml_escape(body)
-    )
+fn queue_click(click: Click) {
+    if let Ok(mut pending) = PENDING_CLICKS.lock() {
+        pending.push(click);
+    }
+    let waker = NOTIFY_WAKER.lock().ok().and_then(|slot| slot.clone());
+    if let Some(waker) = waker {
+        waker();
+    }
 }
 
-/// Best-effort desktop notification. Never blocks or fails the caller: if the platform's
-/// notification tool is missing or unavailable it is simply skipped.
-pub fn notify(urgency: &str, title: &str, body: &str) {
-    platform_notify(urgency, title, body);
+/// Installs the notification click handler and registers Sol's notification identity
+/// (Windows: AppUserModelID + `sol://` protocol activation for clicks when Sol isn't running;
+/// Linux: app name/icon/desktop-entry). Call once in real sessions before the app runs.
+pub fn init_notifications() -> Result<(), String> {
+    if rune::is_headless() {
+        return Ok(());
+    }
+    rune_notify::prepare();
+    rune_notify::on_click(queue_click);
+    let mut identity = Identity::new(NOTIFY_ID, "Sol")
+        .icon_name("sol")
+        .activation(NOTIFY_SCHEME);
+    if let Some(icon) = notification_icon_path() {
+        identity = identity.icon(icon);
+    }
+    let result = rune_notify::register(&identity);
+    if result.is_ok() {
+        NOTIFY_REGISTERED.store(true, Ordering::Relaxed);
+    }
+    result
 }
 
-/// Critical alarm notification shown when an alarm rings.
-pub fn notify_alarm(title: &str, body: &str) {
-    notify("critical", title, body);
+/// Waker used by notification clicks to run `poll` even while the window is hidden.
+pub fn set_notification_waker(waker: Waker) {
+    if let Ok(mut slot) = NOTIFY_WAKER.lock() {
+        *slot = Some(waker);
+    }
 }
 
-/// Normal background hint (for example "Sol is still running in the tray").
+/// Queues a click parsed from a protocol link (Windows `on_open_url`).
+pub fn deliver_click(click: Click) {
+    queue_click(click);
+}
+
+/// Takes every notification click queued since the last poll.
+pub fn drain_clicks() -> Vec<Click> {
+    PENDING_CLICKS
+        .lock()
+        .map(|mut pending| std::mem::take(&mut *pending))
+        .unwrap_or_default()
+}
+
+/// Posts the alarm notification with **Snooze 5 min** and **Dismiss** buttons. It replaces any
+/// earlier alarm notification and stays in Notification Center until acted on or removed.
+pub fn show_alarm_notification(title: &str, body: &str) -> bool {
+    if !NOTIFY_REGISTERED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let notification = Notification::new(ALARM_NOTIFICATION_ID, title)
+        .body(body)
+        .action(ACTION_SNOOZE, "Snooze 5 min")
+        .action(ACTION_DISMISS, "Dismiss")
+        .urgency(Urgency::Critical)
+        .group("sol-alarm")
+        .sound(false);
+    rune_notify::post(&notification)
+}
+
+/// Removes the ringing alarm notification (after Snooze / Dismiss or when the ring ends).
+pub fn close_alarm_notification() {
+    if NOTIFY_REGISTERED.load(Ordering::Relaxed) {
+        rune_notify::remove(&[ALARM_NOTIFICATION_ID]);
+    }
+}
+
+/// Small background hint notification (for example "Sol is still running in the tray").
 pub fn notify_info(title: &str, body: &str) {
-    notify("normal", title, body);
+    if !NOTIFY_REGISTERED.load(Ordering::Relaxed) {
+        return;
+    }
+    let notification = Notification::new(INFO_NOTIFICATION_ID, title)
+        .body(body)
+        .urgency(Urgency::Normal)
+        .group("sol-info")
+        .sound(false)
+        .expires_after(std::time::Duration::from_secs(6));
+    let _ = rune_notify::post(&notification);
 }
-
-#[cfg(target_os = "linux")]
-fn platform_notify(urgency: &str, title: &str, body: &str) {
-    use std::process::{Command, Stdio};
-    let _ = Command::new("notify-send")
-        .args([
-            "--app-name=Sol",
-            "--icon=sol",
-            &format!("--urgency={urgency}"),
-            title,
-            body,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-}
-
-#[cfg(target_os = "windows")]
-fn platform_notify(_urgency: &str, title: &str, body: &str) {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let xml = toast_xml(title, body).replace('\'', "''");
-    let script = format!(
-        "$ErrorActionPreference='SilentlyContinue'; \
-         [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null; \
-         $x = New-Object Windows.Data.Xml.Dom.XmlDocument; \
-         $x.LoadXml('{xml}'); \
-         $t = New-Object Windows.UI.Notifications.ToastNotification $x; \
-         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Sol').Show($t)"
-    );
-    let _ = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &script,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn platform_notify(_urgency: &str, _title: &str, _body: &str) {}
 
 #[cfg(test)]
 mod tests {
@@ -223,6 +281,14 @@ mod tests {
             Some(TrayCommand::Quit)
         );
         assert_eq!(
+            command_for_event(&TrayEvent::Menu(MENU_SNOOZE.into())),
+            Some(TrayCommand::SnoozeAlarm)
+        );
+        assert_eq!(
+            command_for_event(&TrayEvent::Menu(MENU_DISMISS.into())),
+            Some(TrayCommand::DismissAlarm)
+        );
+        assert_eq!(
             command_for_event(&TrayEvent::HostChanged(true)),
             Some(TrayCommand::HostShown(true))
         );
@@ -231,52 +297,50 @@ mod tests {
     }
 
     #[test]
-    fn tray_menu_has_open_mute_and_quit_and_reflects_mute() {
+    fn tray_menu_has_open_mute_and_quit_and_reflects_alarm_and_mute() {
         for muted in [false, true] {
-            let items = menu(muted);
+            let items = menu(muted, false);
             assert_eq!(items.len(), 4);
-            match &items[0] {
-                TrayItem::Action { id, label, enabled } => {
-                    assert_eq!(id, MENU_OPEN);
-                    assert_eq!(label, "Open Sol");
-                    assert!(*enabled);
-                }
-                other => panic!("expected Open action, got {other:?}"),
-            }
-            match &items[1] {
-                TrayItem::Check {
-                    id,
-                    label,
-                    enabled,
-                    checked,
-                } => {
-                    assert_eq!(id, MENU_MUTE);
-                    assert_eq!(label, "Mute alarm sounds");
-                    assert!(*enabled);
-                    assert_eq!(*checked, muted);
-                }
-                other => panic!("expected Mute check, got {other:?}"),
-            }
+            assert!(
+                matches!(&items[0], TrayItem::Action { id, label, .. } if id == MENU_OPEN && label == "Open Sol")
+            );
+            assert!(
+                matches!(&items[1], TrayItem::Check { id, checked, .. } if id == MENU_MUTE && *checked == muted)
+            );
             assert!(matches!(items[2], TrayItem::Separator));
-            match &items[3] {
-                TrayItem::Action { id, label, .. } => {
-                    assert_eq!(id, MENU_QUIT);
-                    assert_eq!(label, "Quit Sol");
-                }
-                other => panic!("expected Quit action, got {other:?}"),
-            }
+            assert!(
+                matches!(&items[3], TrayItem::Action { id, label, .. } if id == MENU_QUIT && label == "Quit Sol")
+            );
         }
+        let ringing = menu(false, true);
+        assert_eq!(ringing.len(), 7);
+        assert!(
+            matches!(&ringing[0], TrayItem::Action { id, label, .. } if id == MENU_SNOOZE && label == "Snooze 5 min")
+        );
+        assert!(
+            matches!(&ringing[1], TrayItem::Action { id, label, .. } if id == MENU_DISMISS && label == "Dismiss alarm")
+        );
+        assert!(matches!(ringing[2], TrayItem::Separator));
+        assert!(matches!(&ringing[3], TrayItem::Action { id, .. } if id == MENU_OPEN));
+        assert!(matches!(&ringing[5], TrayItem::Separator));
+        assert!(matches!(&ringing[6], TrayItem::Action { id, .. } if id == MENU_QUIT));
     }
 
     #[test]
-    fn notification_text_is_xml_escaped() {
-        assert_eq!(
-            xml_escape("Tea & <biscuits> \"now\" 'hot'"),
-            "Tea &amp; &lt;biscuits&gt; &quot;now&quot; &apos;hot&apos;"
+    fn protocol_links_parse_to_snooze_and_dismiss_clicks() {
+        for (action, expected) in [(ACTION_SNOOZE, "snooze"), (ACTION_DISMISS, "dismiss")] {
+            let url = format!(
+                "sol://notification/{ALARM_NOTIFICATION_ID}?rune.action={action}&rune.id={ALARM_NOTIFICATION_ID}"
+            );
+            let click = rune_notify::click_from_url_with_scheme(&url, NOTIFY_SCHEME)
+                .expect("valid Sol notification protocol link");
+            assert_eq!(click.id, ALARM_NOTIFICATION_ID);
+            assert_eq!(click.action(), Some(expected));
+        }
+        assert!(
+            rune_notify::click_from_url_with_scheme("https://example.com/x", NOTIFY_SCHEME)
+                .is_none()
         );
-        let xml = toast_xml("Sol alarm · 09:30", "Dentist & check-up");
-        assert!(xml.contains("<text>Sol alarm · 09:30</text>"));
-        assert!(xml.contains("<text>Dentist &amp; check-up</text>"));
-        assert!(xml.starts_with("<toast>") && xml.ends_with("</toast>"));
+        assert!(rune_notify::click_from_url_with_scheme("sol://other/1", NOTIFY_SCHEME).is_none());
     }
 }

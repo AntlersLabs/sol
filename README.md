@@ -114,10 +114,18 @@ shortcut chips (`notes-edit.png`)**, **the What's New release-notes tab
     Wayland XDG activation token when the desktop provides one).
   - **Mute alarm sounds** — a checkable item kept in sync with Settings → Mute alarm sounds.
   - **Quit Sol** — the way to fully exit while close-to-tray is on; it saves and quits.
-- **An alarm always comes back to you:** when a hidden Sol reaches an alarm it starts the priority
-  sound, brings the window back with the ringing overlay, and sends a best-effort desktop
-  notification (`notify-send --urgency=critical` on Linux, a Windows toast via PowerShell). While
-  ringing, the tray tooltip changes to `Sol — alarm: <label>`.
+  - **While an alarm rings**, **Snooze 5 min** and **Dismiss alarm** jump to the top of the tray
+    menu so it can be handled without opening the window.
+- **An alarm always comes back to you:** when Sol reaches an alarm it starts the priority sound,
+  brings the window back with the ringing overlay, and posts a critical **system notification** via
+  `rune-notify` (Windows toasts / Linux `org.freedesktop.Notifications`) with **Snooze 5 min** and
+  **Dismiss** buttons. Clicking the notification body brings Sol forward; Snooze/Dismiss act
+  immediately without opening the window; the notification is removed whenever the alarm is handled
+  from the window, tray or notification. The tray tooltip changes to `Sol — alarm: <label>` while
+  ringing. On Windows Sol registers its AppUserModelID (`AntlersLabs.Sol`) and a `sol://` protocol so
+  toast buttons reach the app even when hidden or not running; notification clicks wake the hidden
+  event loop. Linux notification servers without action support still show the alert, and the
+  window/tray buttons remain available.
 - **Getting back to Sol:** click the tray icon / **Open Sol**, or launch Sol again — normal launches
   go through `rune::single_instance` (id `com.antlerslabs.sol`), so the second process hands the
   launch to the running one and exits while the hidden window is shown and focused again (the tray
@@ -131,9 +139,10 @@ shortcut chips (`notes-edit.png`)**, **the What's New release-notes tab
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+4`) shows the bundled release notes for
-  the running build, newest first. Three releases are bundled: **v0.3.0** (Windows installer, cleaner
-  fresh installs, new tagline), **v0.2.0** (background alarms & system tray, What's New tab, fixes) and
-  **v0.1.0** (first release).
+  the running build, newest first. Four releases are bundled: **v0.3.1** (actionable alarm
+  notifications, SOL icon everywhere, clean custom Windows title bar), **v0.3.0** (Windows installer,
+  cleaner fresh installs, new tagline),
+  **v0.2.0** (background alarms & system tray, What's New tab, fixes) and **v0.1.0** (first release).
 - **Author card** at the top: round initials avatar, name **Fahad Bhuiyan**, role **Author &
   maintainer**, handle **@eXeis-ixt**, **AntlersLabs** and the repository
   `github.com/AntlersLabs/sol`; each release also carries its own `By …` byline and a closing credits
@@ -239,21 +248,22 @@ Sol checks GitHub Releases itself and updates in place — no uninstall/reinstal
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.3.0`), commit, then push a tag
-`v0.3.0` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.3.0-x86_64.AppImage`, `Sol-0.3.0-x86_64-linux`, the Windows installer
-`Sol-0.3.0-Windows-x64-Setup.exe`, the portable `Sol-0.3.0-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.3.1`), commit, then push a tag
+`v0.3.1` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.3.1-x86_64.AppImage`, `Sol-0.3.1-x86_64-linux`, the Windows installer
+`Sol-0.3.1-Windows-x64-Setup.exe`, the portable `Sol-0.3.1-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and show the Update button.
 
 ## Architecture
 
 Everything is plain Rust. The app depends on the `rune` crate pinned to a `dev` revision
-(`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), plus `serde`, `serde_json`, `chrono`, `ureq` (HTTPS for update checks/downloads; rustls on
-Linux/macOS, native Windows Schannel on Windows) and `sha2` (checksum verification).
+(`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), plus `rune-notify` (same pinned Rune revision), `serde`, `serde_json`, `chrono`, `ureq` (HTTPS for update checks/downloads; rustls on
+Linux/macOS, native Windows Schannel on Windows), `sha2` (checksum verification) and `winresource` (Windows icon/version resources).
 
 ```
 sol/
 ├── Cargo.toml / Cargo.lock      pinned dependencies
+├── build.rs                     Windows resource embedding (SOL icon, version info via winresource)
 ├── src/
 │   ├── main.rs                  calls sol::entry::run()
 │   ├── lib.rs                   module exports
@@ -269,7 +279,7 @@ sol/
 │   ├── releases.rs              bundled release notes, sections and author credits
 │   ├── format.rs                Markdown formatting actions, selection/line transforms, shortcut map
 │   ├── theme.rs                 two Notion-like palettes + typographic scale
-│   ├── tray.rs                  system tray icon/menu commands + best-effort alarm notifications
+│   ├── tray.rs                  system tray + actionable alarm notifications (rune-notify)
 │   ├── icons.rs                 inline vector icons drawn with Rune shapes (no image assets)
 │   ├── widgets.rs               buttons, switches, checkboxes, pills, chips, empty states
 │   └── views/
@@ -303,7 +313,7 @@ sol/
   through `AppHandle` (`on_close_request` returns `Defer` + `hide()`; the tray's Open calls `open()` or
   `activate(token)` on Wayland). Rune's hidden-window polling keeps alarm timers and the sound pump
   alive, so there is no second executable to install or keep in sync, and no duplicate alarm engine.
-- **Branding:** the app icon is the supplied `assets/SOL logo.svg` (blue rounded square with the white S), installed as scalable + PNG icons on Linux, with `assets/icons/sol.ico` used for Windows packaging/installer/shortcuts. The same logo is embedded as the sidebar brand mark (`brand-logo`) via Rune's image cache; the sidebar tagline reads **Project of Lab's rat division**.
+- **Branding:** the app icon is the supplied `assets/SOL logo.svg` (blue rounded square with the white S), installed as scalable + PNG icons on Linux, with `assets/icons/sol.ico` embedded into `Sol.exe` (winresource) and used for the Windows installer/shortcuts. `rune::set_app_icon` sets the live window/taskbar icon from `sol-256.png`, and Windows draws Rune's custom title bar with native caption buttons and no top-left app icon/title. The same logo is embedded as the sidebar brand mark (`brand-logo`) via Rune's image cache; the sidebar tagline reads **Project of Lab's rat division**.
 - **Started from `examples/hello` and grew cleanly.** The project keeps its shape: `#![forbid(unsafe_code)]`,
   one owned `State`, a pure `view(&State, &mut Cx<State>) -> El`, an `AppSpec` with scenes, and
   `rune::run`.
@@ -373,8 +383,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.3.0-x86_64.AppImage  (~23 MB, self-contained)
-# → dist/Sol-0.3.0-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.3.1-x86_64.AppImage  (~23 MB, self-contained)
+# → dist/Sol-0.3.1-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -383,8 +393,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.3.0-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.3.0-x86_64.AppImage
+./dist/Sol-0.3.1-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.3.1-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -394,6 +404,14 @@ environment variable), not its temporary mount path.
 
 - Release builds use the Windows GUI subsystem (`#![cfg_attr(all(windows, not(debug_assertions)),
   windows_subsystem = "windows")]` in `src/main.rs`), so **no terminal window opens** when Sol starts.
+- **Icon & title bar:** `build.rs` uses `winresource` to embed the SOL icon (`assets/icons/sol.ico`)
+  and version metadata into `Sol.exe`, and `entry::app()` calls `rune::set_app_icon` with the
+  256 px SOL PNG, so Explorer, the taskbar, Alt+Tab, Start Menu and the window all show the SOL logo.
+  Windows uses Rune's custom title bar (`App::titlebar`, 36 pt band drawn in the view with drag and
+  native minimize/maximize/close caption buttons at the right) — no generic executable icon or
+  duplicate “Sol” title in the top-left corner. Linux also gets the window icon via `set_app_icon`.
+- **No console window:** CI checks the PE optional header of `sol.exe` and fails unless Subsystem is
+  `2` (Windows GUI).
 - **`Sol-<version>-Windows-x64-Setup.exe`** is built with **Inno Setup** from `installer/sol.iss`: it
   installs `Sol.exe` (plus `Sol.ico`, README and LICENSE), creates the **Sol** Start Menu shortcut
   (searchable in Windows Search), offers an optional desktop shortcut, removes the old startup entry
@@ -403,20 +421,20 @@ environment variable), not its temporary mount path.
 - On a Windows machine, `cargo build --release` produces `target\release\sol.exe`; CI also builds
   the installer with `ISCC.exe installer\sol.iss /DAppVersion=<version>` (installing Inno Setup with
   Chocolatey if the runner doesn't already have it) and packages the portable
-  `Sol-0.3.0-Windows-x64.exe` + `Sol-0.3.0-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.3.1-Windows-x64.exe` + `Sol-0.3.1-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.3.0-x86_64.AppImage`, `Sol-0.3.0-x86_64-linux`); screenshots artifact |
-| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.3.0-Windows-x64-Setup.exe`, `Sol-0.3.0-Windows-x64.exe`, `Sol-0.3.0-Windows-x64.zip`) |
+| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.3.1-x86_64.AppImage`, `Sol-0.3.1-x86_64-linux`); screenshots artifact |
+| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.3.1-Windows-x64-Setup.exe`, `Sol-0.3.1-Windows-x64.exe`, `Sol-0.3.1-Windows-x64.zip`) |
 | `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in) and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
 
 The CI workflow runs on every push and uploads build artifacts to the Actions run page; the Release
 workflow runs on a `v*` tag (or manual **Release** dispatch) and publishes those files as downloadable
-GitHub Release assets. `v0.3.0` is the latest release (after `v0.2.0` and the initial `v0.1.0`),
+GitHub Release assets. `v0.3.1` is the latest release (after `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -435,7 +453,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 107 tests, 24 scene snapshots, 4 scripted flows, 604 tree assertions
+# one-shot full check: fmt, clippy, 108 tests, 24 scene snapshots, 4 scripted flows, 609 tree assertions
 scripts/verify.sh
 ```
 
@@ -450,12 +468,15 @@ Registered scenes: `notes`, `notes-edit`, `preview`, `light`, `todos`, `todos-li
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
-  and version sync**, **tray event→command mapping, menu contents, notification XML escaping**, theme,
-  icons, startup registration quoting/AppImage target/entry handling, updater
-  version/asset/digest/helper logic) + 18 headless integration tests on `App::headless_runtime`:
+  and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
+  links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
+  version/asset/digest/helper logic, **GUI subsystem/resource build script**) + 19 headless integration
+  tests on `App::headless_runtime`:
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
-  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (three releases, release
-  highlights, author card, byline, update notice, no-op Ctrl+N)**, notes CRUD/search/typing, **notes opening in Preview by default,
+  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (four releases, release
+  highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
+  (Snooze 5 min / Dismiss control the ringing alarm, body click opens the hidden window, tray alarm
+  commands)**, notes CRUD/search/typing, **notes opening in Preview by default,
   Ctrl+Shift+P → Edit, formatting bar with accessible labels + kbd shortcut hints, Ctrl+B/Ctrl+I
   nested bold-italic, selection transforms, toolbar toggles, empty-page Start writing**, to-dos
   add-with-priority, priority-sorted and manual reordered lists, complete-vanishes-from-Active and moves
@@ -466,18 +487,22 @@ Registered scenes: `notes`, `notes-edit`, `preview`, `light`, `todos`, `todos-li
   (including toggling **Open Sol at startup** and **Keep alarms running when closed** without touching
   the OS in headless mode), autosave + reload round-trip, corrupt-store recovery, **weekly alarm
   start-date editing via its calendar**, close-to-tray state machine (hidden window, tray commands
-  drained by poll: Open/Mute/Quit/HostShown, hidden alarm still rings and reveals the window, setting
-  off turns close back into quit), **update check → sidebar Update button + Settings status →
-  mock-server download with SHA-256/Digest verification → Restart & update button**, and up-to-date /
-  404 error paths against a local mock GitHub API. All green.
+  drained by poll: Open/Mute/Snooze/Dismiss/Quit/HostShown, hidden alarm still rings and reveals the
+  window, setting off turns close back into quit), **update check → sidebar Update button + Settings
+  status → mock-server download with SHA-256/Digest verification → Restart & update button**, and
+  up-to-date / 404 error paths against a local mock GitHub API. All green.
 - **`scripts/verify.sh`:** renders every scene to `docs/screenshots/`, runs four scripted input replays
   (typing a page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling and saving an alarm;
-  snoozing a ringing alarm) and asserts **604** a11y/element-tree checks across 12 scenes with
+  snoozing a ringing alarm) and asserts **609** a11y/element-tree checks across 12 scenes with
   `scripts/check_trees.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
   A short real launch of the installed release binary stayed running and, with the autostart file removed
   beforehand, re-created `~/.config/autostart/sol.desktop` pointing at `~/.local/bin/sol` by itself.
+- **Actionable notifications (real desktop smoke):** posted the alarm notification through `rune-notify`
+  on the live Linux session bus while monitoring `org.freedesktop.Notifications`: the `Notify` call
+  carried the Sol app name/icon, title/body, critical urgency, alarm group, and the `snooze` →
+  **Snooze 5 min** / `dismiss` → **Dismiss** actions, and `CloseNotification` was sent when removed.
 - **Background tray (real desktop smoke):** launched the real binary on Hyprland + quickshell; a new
   StatusNotifierItem registered on D-Bus (`Id=sol`, SOL icon pixmap, tooltip), closing its window
   through the compositor hid it while the process stayed alive, and invoking
@@ -492,18 +517,20 @@ Registered scenes: `notes`, `notes-edit`, `preview`, `light`, `todos`, `todos-li
 - **Windows installer:** `installer/sol.iss` is compiled by Inno Setup in the Windows CI and Release
   jobs; CI asserts the `Sol-<ver>-Windows-x64-Setup.exe` file exists and uploads/publishes it with the
   portable exe and zip. Release builds use the Windows GUI subsystem so no console window opens.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.3.0-x86_64.AppImage` (24 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.3.1-x86_64.AppImage` (24 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at
   the AppImage file itself. The GitHub workflows automate both this packaging and the Windows build;
-  the CI workflow ran green on GitHub and the `v0.3.0` release assets are built by the Release workflow's
+  the CI workflow ran green on GitHub and the `v0.3.1` release assets are built by the Release workflow's
   Linux and Windows jobs (with `release.yml` checking out the repo before publishing).
 
 **Windows:** the Windows-specific app code is startup registration in `src/autostart.rs`
 (`winreg` crate, `#[cfg(windows)]`), the GUI-subsystem attribute in `src/main.rs`, the Win32
-tray/notification commands used through `rune::Tray` and PowerShell toasts in `src/tray.rs`, and
-the Inno Setup installer script `installer/sol.iss`. The whole library and tests are **cross-checked
+tray commands through `rune::Tray` and actionable toast notifications through `rune-notify` in `src/tray.rs`, and
+the Inno Setup installer script `installer/sol.iss` plus `build.rs` (winresource icon/version embedding).
+Windows release builds use Rune's custom title bar with native caption buttons, and CI verifies the
+PE subsystem is GUI (2). The whole library and tests are **cross-checked
 for Windows** with `cargo check --target x86_64-pc-windows-gnu --lib --tests` (passes on this Linux
 host). Rune handles windowing, GPU/CPU rendering and audio (WASAPI/Win32) on Windows, and
 `rune::dirs` resolves `%APPDATA%\sol\store.json`. The updater compiles for Windows too (same
@@ -523,15 +550,18 @@ session is available there to click through setup/uninstall).
   - Linux: `~/.local/share/sol/store.json` (honours `XDG_DATA_HOME` and `RUNE_DIRS_ROOT`)
   - Windows: `%APPDATA%\sol\store.json`
 - Corrupt-file backup lives next to it as `store.json.bak`.
-- The first real launch seeds a welcome page, sample to-dos and five example alarms (one disabled).
+- The first real launch starts with just a **Welcome to Sol** page and no to-dos or alarms; the richer
+  demo content (5 pages, 7 to-dos, 5 alarms) is used only by the scripted/demo showcase and tests.
 - No accounts or telemetry. The only network access is the in-app update check against GitHub Releases
   (and the download when you click Update).
 
 ## Limitations (by design for v1)
 
-- Alarms ring while Sol is running and awake. There is no background daemon or system tray; closing the
-  app stops alarms. A snoozed/one-shot state saved before quitting is restored on next launch, and
-  **Open Sol at startup** (default on) makes the app come up automatically after sign-in.
+- Alarms ring while Sol is running — visible or hidden in the system tray — and while the machine is
+  awake. Quitting from the tray (or disabling **Keep alarms running when closed**) ends the process;
+  there is no separate OS service/daemon hosting alarms after a full quit. A snoozed/one-shot state
+  saved before quitting is restored on next launch, and **Open Sol at startup** (default on) makes
+  the app come up automatically after sign-in.
 - Startup registration is per-user (no admin prompt). On Windows it is the standard `HKCU\...\Run` value;
   on Linux the standard XDG autostart file.
 - Markdown Preview is intentionally small (see the list above); it is a read-only preview of the same
@@ -544,8 +574,11 @@ session is available there to click through setup/uninstall).
 - The tray icon relies on Rune's tray backend: Linux needs a StatusNotifierItem host (KDE, waybar,
   quickshell, etc.; GNOME needs an extension). Without a visible tray host the window still hides
   when closed; launching Sol again reopens it, Settings shows a no-host hint, or turn **Keep alarms
-  running when closed** off to make closing quit. Desktop notifications are best-effort
-  (`notify-send` / PowerShell toast) and silently skipped if unavailable.
+  running when closed** off to make closing quit. Alarm notifications go through `rune-notify`
+  (Windows WinRT toasts with `sol://` protocol activation; Linux `org.freedesktop.Notifications`);
+  where the notification server doesn't display action buttons, the ringing window and tray menu
+  still offer Snooze and Dismiss. Clicking toast action buttons on a real Windows desktop has not
+  been exercised from this Linux machine (Windows CI only builds/cross-checks the code).
 - **Open Sol at startup** launches the normal window; closing it tucks Sol into the tray. Starting
   directly hidden into the tray at login is not implemented yet.
 - Updates are user-initiated: the app checks in the background and shows the Update button, downloads

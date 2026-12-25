@@ -137,30 +137,34 @@ for key, label, shortcut in fmt_buttons:
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.3.0",
-                             "release-tag-0.3.0", "release-title-0.3.0", "release-author-line-0.3.0",
-                             "release-0.2.0", "release-tag-0.2.0", "release-title-0.2.0",
-                             "release-0.1.0", "release-tag-0.1.0", "release-title-0.1.0",
-                             "release-author-line-0.1.0", "release-credits", "nav-releases",
-                             "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (3)", state="selected")
+                             "releases-title", "releases-meta", "release-author", "release-0.3.1",
+                             "release-tag-0.3.1", "release-title-0.3.1", "release-author-line-0.3.1",
+                             "release-0.3.0", "release-tag-0.3.0", "release-title-0.3.0",
+                             "release-0.2.0", "release-0.1.0", "release-tag-0.1.0",
+                             "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
+                             "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
+check_node(t, "releases", "nav-releases", role="button", label="What's New (4)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.3.1", label="v0.3.1")
+check_node(t, "releases", "release-title-0.3.1", label="SOL icon, clean title bar & alarm notifications")
+check_node(t, "releases", "release-author-line-0.3.1", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.3.0", label="v0.3.0")
 check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cleaner start")
-check_node(t, "releases", "release-author-line-0.3.0", label="By Fahad Bhuiyan")
-check_node(t, "releases", "release-tag-0.2.0", label="v0.2.0")
-check_node(t, "releases", "release-title-0.2.0", label="Background alarms & What's New")
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.3.0"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.3.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.3.1"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.3.1"), "releases: meta should show the running version")
 ok(any_a11y_contains(t, "Fahad Bhuiyan"), "releases: author card should name the author")
 ok(any_a11y_contains(t, "@eXeis-ixt"), "releases: author card should show the handle")
 ok(any_a11y_contains(t, "Author & maintainer"), "releases: author card should show the role")
 ok(any_a11y_contains(t, "AntlersLabs"), "releases: author card should show the organisation")
 ok(any_a11y_contains(t, "github.com/AntlersLabs/sol"), "releases: author card should show the repository")
+ok(any_a11y_contains(t, "Alarm rings now pop up a system notification with buttons"), "releases: v0.3.1 notifications highlight should be listed")
+ok(any_a11y_contains(t, "The tray menu also shows Snooze 5 min and Dismiss alarm"), "releases: v0.3.1 tray alarm actions should be listed")
+ok(any_a11y_contains(t, "Sol.exe now embeds the SOL logo"), "releases: v0.3.1 icon highlight should be listed")
+ok(any_a11y_contains(t, "clean Rune-drawn title bar"), "releases: v0.3.1 titlebar highlight should be listed")
 ok(any_a11y_contains(t, "Download Sol-0.3.0-Windows-x64-Setup.exe"), "releases: v0.3.0 installer highlight should be listed")
 ok(any_a11y_contains(t, "New installations start with a single Welcome page"), "releases: v0.3.0 fresh-install highlight should be listed")
 ok(any_a11y_contains(t, "Closing the window hides Sol in the system tray instead of quitting"), "releases: v0.2.0 highlight should be listed")

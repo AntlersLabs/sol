@@ -12,6 +12,7 @@ use std::time::Duration;
 use chrono::{Local, TimeZone};
 use rune::rune_json::Value;
 use rune::{CloseResponse, Env, Key, KeyEvent, Mods, Runtime, TrayItem};
+use rune_notify::Click;
 use sol::app::{Section, State, UpdatePhase};
 use sol::entry;
 use sol::model::{Priority, ThemePref, TodoFilter, TodoSort};
@@ -1967,22 +1968,119 @@ fn notes_formatting_toolbar_kbd_hints_and_shortcuts() {
 }
 
 #[test]
+fn system_notification_actions_snooze_and_dismiss_the_alarm() {
+    let click = |action: Option<&str>| Click {
+        id: "sol-alarm".into(),
+        info: action
+            .map(|a| vec![("rune.action".to_string(), a.to_string())])
+            .unwrap_or_default(),
+    };
+    let mut rt = demo();
+    rt.update(|s, _| {
+        for alarm in &mut s.store.alarms {
+            alarm.enabled = alarm.label == "Team standup";
+        }
+    });
+    rt.frame(0.0);
+    let standup = rt
+        .state
+        .store
+        .alarms
+        .iter()
+        .find(|a| a.label == "Team standup")
+        .unwrap()
+        .id;
+
+    // 09:30 — the High-priority alarm rings.
+    set_clock(&mut rt, local_ms(2026, 12, 25, 9, 30, 0));
+    assert_eq!(rt.state.ring.as_ref().map(|r| r.alarm_id), Some(standup));
+    assert_eq!(rt.state.engine.ringing(), Some(Priority::High));
+
+    // Snooze button on the OS notification: delivered through the queue drained by poll.
+    let snooze = click(Some("snooze"));
+    assert_eq!(snooze.action(), Some("snooze"));
+    assert!(rt.state.handle_notification_click(&snooze));
+    rt.frame(DT);
+    assert!(
+        rt.state.ring.is_none(),
+        "Snooze action dismisses the ringing overlay"
+    );
+    assert_eq!(rt.state.engine.ringing(), None);
+    assert!(
+        rt.state
+            .store
+            .alarm(standup)
+            .unwrap()
+            .snooze_until_ms
+            .is_some(),
+        "alarm is snoozed for five minutes"
+    );
+
+    // 09:35:00 — the snoozed alarm rings again; the Dismiss button on the notification stops it.
+    set_clock(&mut rt, local_ms(2026, 12, 25, 9, 35, 0));
+    assert_eq!(rt.state.ring.as_ref().map(|r| r.alarm_id), Some(standup));
+    let dismiss = click(Some("dismiss"));
+    assert_eq!(dismiss.action(), Some("dismiss"));
+    assert!(rt.state.handle_notification_click(&dismiss));
+    rt.frame(DT);
+    assert!(rt.state.ring.is_none(), "Dismiss action ends the alarm");
+    assert_eq!(rt.state.engine.ringing(), None);
+    assert!(
+        rt.state.store.alarm(standup).unwrap().enabled,
+        "weekly alarm stays enabled for its next occurrence"
+    );
+
+    // Clicking the notification body (no action) brings the hidden window back.
+    rt.update(|s, tx| {
+        s.tray_available = true;
+        s.hidden_to_tray = true;
+        tx.instant();
+    });
+    rt.frame(DT);
+    assert!(rt.state.handle_notification_click(&click(None)));
+    rt.frame(DT);
+    assert!(!rt.state.hidden_to_tray, "body click opens the window");
+
+    // The tray menu also offers Snooze 5 min / Dismiss alarm while ringing.
+    set_clock(&mut rt, local_ms(2026, 12, 28, 9, 30, 0));
+    assert!(rt.state.ring.is_some());
+    assert!(
+        rt.state
+            .handle_tray_command(sol::tray::TrayCommand::SnoozeAlarm)
+    );
+    assert!(rt.state.ring.is_none());
+    set_clock(&mut rt, local_ms(2026, 12, 28, 9, 35, 0));
+    assert!(rt.state.ring.is_some());
+    assert!(
+        rt.state
+            .handle_tray_command(sol::tray::TrayCommand::DismissAlarm)
+    );
+    assert!(rt.state.ring.is_none());
+    assert!(
+        !rt.state
+            .handle_tray_command(sol::tray::TrayCommand::DismissAlarm),
+        "dismissing with no ringing alarm is a harmless no-op"
+    );
+}
+
+#[test]
 fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (three bundled releases: 0.3.0, 0.2.0, 0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (four bundled releases: 0.3.1 … 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.3.1").is_some());
     assert!(rt.find("release-0.3.0").is_some());
     assert!(rt.find("release-0.2.0").is_some());
     assert!(rt.find("release-0.1.0").is_some());
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (3)");
+    assert_eq!(name_of(nav), "What's New (4)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -1992,23 +2090,31 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         "What's New"
     );
     assert!(contains_text(
-        by_key(&tree, "release-tag-0.3.0").expect("version pill"),
+        by_key(&tree, "release-tag-0.3.1").expect("version pill"),
+        "v0.3.1"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.3.1").expect("release title")),
+        "SOL icon, clean title bar & alarm notifications"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.3.1").expect("release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.3.1"));
+    assert!(contains_text(&tree, "You're running Sol v0.3.1"));
+    assert!(contains_text(
+        &tree,
+        "Sol shows its real SOL logo and a clean Windows title bar"
+    ));
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.3.0").expect("v0.3.0 version pill"),
         "v0.3.0"
     ));
     assert_eq!(
-        name_of(by_key(&tree, "release-title-0.3.0").expect("release title")),
+        name_of(by_key(&tree, "release-title-0.3.0").expect("v0.3.0 release title")),
         "Windows installer & a cleaner start"
     );
-    assert_eq!(
-        name_of(by_key(&tree, "release-author-line-0.3.0").expect("release byline")),
-        "By Fahad Bhuiyan"
-    );
-    assert!(contains_text(&tree, "Latest release · v0.3.0"));
-    assert!(contains_text(&tree, "You're running Sol v0.3.0"));
-    assert!(contains_text(
-        &tree,
-        "A proper Windows installer with Start Menu search"
-    ));
     assert!(contains_text(
         by_key(&tree, "release-tag-0.2.0").expect("previous version pill"),
         "v0.2.0"
@@ -2032,13 +2138,17 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
 
     // What's new highlights from v0.3.0 and the carried-over v0.2.0 / v0.1.0 notes.
     for needle in [
+        "Alarm rings now pop up a system notification with buttons",
+        "The tray menu also shows Snooze 5 min and Dismiss alarm at the top while an alarm is ringing.",
+        "Sol.exe now embeds the SOL logo",
+        "Every window also sets the SOL logo as its live window icon",
+        "Windows uses a clean Rune-drawn title bar",
         "Download Sol-0.3.0-Windows-x64-Setup.exe for a proper install",
         "Release builds on Windows are GUI apps now — no terminal window opens behind Sol.",
         "New installations start with a single Welcome page",
         "The sidebar tagline now reads",
         "Closing the window hides Sol in the system tray instead of quitting",
         "New What's New tab in the sidebar (or Ctrl+4)",
-        "Closing the window hides Sol in the system tray instead of quitting",
         "Author card credits Fahad Bhuiyan (@eXeis-ixt)",
         "Formatted Preview opens by default",
         "Four priorities — Low, Medium, High and Critical",
@@ -2199,7 +2309,7 @@ fn close_to_tray_keeps_alarms_running_and_handles_tray_commands() {
     assert_eq!(rt.state.tray_host_shown, Some(false));
 
     // The tray menu is the expected Open / Mute / Quit set.
-    let items = sol::tray::menu(true);
+    let items = sol::tray::menu(true, false);
     assert!(matches!(&items[0], TrayItem::Action { label, .. } if label == "Open Sol"));
     assert!(matches!(&items[1], TrayItem::Check { checked: true, .. }));
     assert!(matches!(&items[3], TrayItem::Action { label, .. } if label == "Quit Sol"));

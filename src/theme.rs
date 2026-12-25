@@ -7,6 +7,8 @@ use rune::tok::TextStyle;
 use crate::model::{Priority, ThemePref};
 
 pub const SIDEBAR_W: f32 = 256.0;
+/// Height of the Rune-drawn title bar used on Windows.
+pub const WINDOWS_TITLEBAR_H: f32 = 36.0;
 /// Comfortable reading width for note pages and lists.
 pub const CONTENT_MAX_W: f32 = 760.0;
 

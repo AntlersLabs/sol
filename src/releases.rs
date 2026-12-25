@@ -51,6 +51,40 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.3.1",
+        tag: "v0.3.1",
+        date: "December 25, 2026",
+        title: "SOL icon, clean title bar & alarm notifications",
+        summary: "Sol shows its real SOL logo and a clean Windows title bar, and alarms now pop up actionable system notifications with Snooze and Dismiss.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Actionable alarm notifications",
+                items: &[
+                    "Alarm rings now pop up a system notification with buttons — Snooze 5 min and Dismiss — on Windows and Linux (where the notification server supports actions).",
+                    "Clicking the notification body brings Sol forward; snoozing or dismissing from the notification stops the sound and clears the alert.",
+                    "The tray menu also shows Snooze 5 min and Dismiss alarm at the top while an alarm is ringing.",
+                    "The notification is removed automatically when you snooze or dismiss from the app window too.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Branding & window",
+                items: &[
+                    "Sol.exe now embeds the SOL logo, so Windows shows it in Explorer, the taskbar, Alt+Tab and the Start Menu shortcut.",
+                    "Every window also sets the SOL logo as its live window icon on Windows and Linux.",
+                    "Windows uses a clean Rune-drawn title bar with native minimize, maximize and close buttons — no generic window icon or duplicate “Sol” label in the top-left corner.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Everything from v0.3.0",
+                items: &[
+                    "Windows installer with a Start Menu shortcut searchable in Windows Search, optional desktop shortcut and uninstaller.",
+                    "Fresh installs start with one Welcome page — no demo notes, to-dos or alarms — and the sidebar tagline reads “Project of Lab's rat division”.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.3.0",
         tag: "v0.3.0",
         date: "December 25, 2026",
