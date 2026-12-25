@@ -1,0 +1,18 @@
+{
+  "events": [
+    {"t": 0.10, "type": "tap", "key": "nav-todos"},
+    {"t": 0.30, "type": "tap", "key": "todo-priority-add"},
+    {"t": 0.45, "type": "type", "text": "Ship the Sol beta", "every": 0.015},
+    {"t": 0.85, "type": "key", "name": "Enter"},
+    {"t": 1.05, "type": "tap", "key": "todo-priority-add"},
+    {"t": 1.20, "type": "type", "text": "Write release notes", "every": 0.015},
+    {"t": 1.60, "type": "key", "name": "Enter"},
+    {"t": 1.80, "type": "tap", "key": "todo-priority-add"},
+    {"t": 1.95, "type": "type", "text": "Water the office plants", "every": 0.015},
+    {"t": 2.45, "type": "key", "name": "Enter"},
+    {"t": 2.75, "type": "tap", "key": "todo-check-18"},
+    {"t": 3.20, "type": "tap", "key": "filter-completed"},
+    {"t": 3.80, "type": "mark", "name": "done"},
+    {"t": 4.00, "type": "mark", "name": "end"}
+  ]
+}

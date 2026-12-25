@@ -1,0 +1,864 @@
+//! Window shell: sidebar, active page, global overlays and the toast.
+
+pub mod alarms;
+pub mod notes;
+pub mod todos;
+
+use rune::tok::motion;
+use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, Tx, col, el, row, text, text_input};
+
+use crate::app::{Section, State, UpdatePhase};
+use crate::icons::{Icon, icon};
+use crate::model::ThemePref;
+use crate::theme::*;
+use crate::widgets::*;
+
+/// The whole window: sidebar + active page + overlays, inside one full-size root.
+pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
+    let system_dark = cx.system_dark();
+    let dark = s.dark(system_dark);
+    let p = palette(dark);
+
+    let page = match s.section {
+        Section::Notes => notes::view(s, &p),
+        Section::Todos => todos::view(s, &p),
+        Section::Alarms => alarms::view(s, &p),
+    };
+    let mut root = el().key("root").w_full().h_full().fill(p.canvas).child(
+        row()
+            .key("shell")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(sidebar(s, &p, system_dark))
+            .child(vertical_divider(&p))
+            .child(
+                el().key("main")
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .h_full()
+                    .child(page),
+            ),
+    );
+
+    if let Some((message, _)) = &s.toast {
+        root = root.child(
+            row()
+                .key("toast")
+                .role("status")
+                .pin(None, None, Some(24.0), Some(24.0))
+                .px(14.0)
+                .py(9.0)
+                .gap(8.0)
+                .center_y()
+                .radius(9.0)
+                .fill(p.panel)
+                .border(1.0, p.border_strong)
+                .shadow(6.0, 18.0, p.shadow)
+                .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent))
+                .child(text(message.clone()).font(LABEL).color(p.text)),
+        );
+    }
+
+    if s.settings_open {
+        root = root.child(settings_overlay(s, &p));
+    }
+    if s.alarm_editor.is_some() {
+        root = root.child(alarms::editor_overlay(s, &p));
+        if s.alarm_editor.as_ref().is_some_and(|ed| ed.calendar_open) {
+            root = root.child(alarms::calendar_overlay(s, &p));
+        }
+    }
+    if let Some(ring) = &s.ring {
+        root = root.child(alarms::ring_overlay(s, ring, &p));
+    }
+    root
+}
+
+fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {
+    let notes_count = s.store.notes.len();
+    let active_todos = s.store.active_todo_count();
+    let enabled_alarms = s.store.alarms.iter().filter(|a| a.enabled).count();
+
+    let mut nav = col().w_full().px(8.0).gap(2.0);
+    for (section, count) in [
+        (Section::Notes, notes_count),
+        (Section::Todos, active_todos),
+        (Section::Alarms, enabled_alarms),
+    ] {
+        nav = nav.child(nav_item(s, section, count, p));
+    }
+
+    let mut sidebar = col()
+        .key("sidebar")
+        .w(SIDEBAR_W)
+        .h_full()
+        .min_h(0.0)
+        .fill(p.sidebar)
+        .child(brand(s, p))
+        .child(nav)
+        .child(divider_wrap(p))
+        .child(pages_header(p))
+        .child(search_box(s, p))
+        .child(pages_list(s, p));
+    // A visible Update button whenever a newer GitHub release is known (available, downloading
+    // or downloaded and waiting for a restart).
+    if let Some(banner) = update_banner(s, p) {
+        sidebar = sidebar.child(banner);
+    }
+    sidebar.child(sidebar_footer(s, p, system_dark))
+}
+
+fn update_banner(s: &State, p: &Palette) -> Option<El> {
+    let info = s.update.info.as_ref()?;
+    let (title, subtitle) = match s.update.phase {
+        UpdatePhase::Available => (
+            format!("Update {} available", info.tag),
+            "Ready to download and install.".to_string(),
+        ),
+        UpdatePhase::Downloading => (
+            format!("Downloading {}…", info.tag),
+            "Fetching in the background.".to_string(),
+        ),
+        UpdatePhase::Ready => (
+            format!("Update {} ready", info.tag),
+            "Restart to finish updating.".to_string(),
+        ),
+        _ => return None,
+    };
+    let mut card = col()
+        .key("update-banner")
+        .w_full()
+        .px(11.0)
+        .py(10.0)
+        .gap(8.0)
+        .radius(10.0)
+        .fill(p.accent_soft)
+        .border(1.0, p.accent.alpha(0.4))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(icon(Icon::Download, 16.0, p.accent))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(title).font(LABEL).color(p.text).truncate())
+                        .child(
+                            text(subtitle)
+                                .font(CAPTION)
+                                .color(p.text_secondary)
+                                .truncate(),
+                        ),
+                ),
+        );
+    card = match s.update.phase {
+        UpdatePhase::Available => card.child(
+            button(
+                "update-install",
+                format!("Update to {}", info.tag),
+                None,
+                true,
+                p,
+            )
+            .h(30.0)
+            .on_press(|s: &mut State| s.start_update_download()),
+        ),
+        UpdatePhase::Downloading => card.child(
+            row()
+                .w_full()
+                .center()
+                .h(24.0)
+                .child(text("Downloading…").font(CAPTION).color(p.accent)),
+        ),
+        UpdatePhase::Ready => card.child(
+            button("update-restart-banner", "Restart & update", None, true, p)
+                .h(30.0)
+                .on_press(|s: &mut State| s.apply_update_and_restart()),
+        ),
+        _ => card,
+    };
+    Some(row().w_full().px(8.0).pb(8.0).child(card))
+}
+
+fn updates_block(s: &State, p: &Palette) -> El {
+    let phase = s.update.phase;
+    let tag = s
+        .update
+        .info
+        .as_ref()
+        .map(|i| i.tag.as_str())
+        .unwrap_or("new");
+    let (status, color) = match phase {
+        UpdatePhase::Idle => ("Not checked yet.".to_string(), p.text_secondary),
+        UpdatePhase::Checking => (
+            "Checking GitHub for a newer release…".to_string(),
+            p.text_secondary,
+        ),
+        UpdatePhase::UpToDate => ("You're on the latest version.".to_string(), p.success),
+        UpdatePhase::Available => (format!("Sol {tag} is available."), p.accent),
+        UpdatePhase::Downloading => (format!("Downloading Sol {tag}…"), p.accent),
+        UpdatePhase::Ready => (
+            format!("Sol {tag} is downloaded — restart to finish updating."),
+            p.accent,
+        ),
+        UpdatePhase::Failed => (
+            format!(
+                "Update failed: {}",
+                s.update.error.as_deref().unwrap_or("unknown error")
+            ),
+            p.danger,
+        ),
+    };
+    let action = match phase {
+        UpdatePhase::Checking | UpdatePhase::Downloading => None,
+        UpdatePhase::Available => Some(
+            button(
+                "update-install-settings",
+                "Update now",
+                Some(Icon::Download),
+                true,
+                p,
+            )
+            .on_press(|s: &mut State| s.start_update_download()),
+        ),
+        UpdatePhase::Ready => Some(
+            button("update-restart-settings", "Restart & update", None, true, p)
+                .on_press(|s: &mut State| s.apply_update_and_restart()),
+        ),
+        _ => Some(
+            button("update-check", "Check for updates", None, false, p)
+                .on_press(|s: &mut State| s.start_update_check()),
+        ),
+    };
+    let mut block = col()
+        .w_full()
+        .gap(8.0)
+        .child(section_label("Updates", p))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    col()
+                        .gap(2.0)
+                        .grow(1.0)
+                        .shrink()
+                        .child(
+                            text(format!("Sol v{}", crate::updater::CURRENT_VERSION))
+                                .font(BODY_STRONG)
+                                .color(p.text),
+                        )
+                        .child(
+                            text(status)
+                                .key("update-status")
+                                .font(CAPTION)
+                                .color(color)
+                                .wrap(),
+                        ),
+                )
+                .child(action.unwrap_or_else(el)),
+        );
+    if phase == UpdatePhase::Failed {
+        block = block.child(
+            text("Check your connection or try again later. Manual installs from GitHub Releases always work too.")
+                .font(CAPTION)
+                .color(p.text_tertiary)
+                .wrap(),
+        );
+    }
+    block
+}
+
+fn brand(s: &State, p: &Palette) -> El {
+    // The embedded SOL logo (rendered from assets/SOL logo.svg) is the brand mark; a vector sun is
+    // the fallback before setup runs or in bare unit tests.
+    let mark = match s.logo.as_ref().filter(|img| img.size().is_some()) {
+        Some(logo) => el()
+            .key("brand-logo")
+            .size(34.0, 34.0)
+            .pixels_fit(logo.pixels(), SurfaceFit::Fit),
+        None => el()
+            .size(34.0, 34.0)
+            .radius(10.0)
+            .fill(p.brand)
+            .center()
+            .shadow(2.0, 8.0, p.brand.alpha(0.25))
+            .child(icon(Icon::Sun, 19.0, p.on_brand)),
+    };
+    row()
+        .px(16.0)
+        .pt(16.0)
+        .pb(12.0)
+        .gap(10.0)
+        .center_y()
+        .child(mark)
+        .child(
+            col()
+                .gap(1.0)
+                .child(text("Sol").font(WORKSPACE).color(p.text))
+                .child(
+                    text("Notes · To-dos · Alarms")
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                ),
+        )
+}
+
+fn nav_item(s: &State, section: Section, count: usize, p: &Palette) -> El {
+    let active = s.section == section;
+    let (key, kind) = match section {
+        Section::Notes => ("nav-notes", Icon::Note),
+        Section::Todos => ("nav-todos", Icon::Checklist),
+        Section::Alarms => ("nav-alarms", Icon::Bell),
+    };
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{} ({count})", section.label()))
+        .focus_selected(active)
+        .a11y_selected(active)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(32.0)
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .radius(7.0)
+        .fill(if active {
+            p.selected
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if active { p.selected } else { p.subtle })
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .on_press(move |s: &mut State| s.set_section(section))
+        .child(icon(
+            kind,
+            17.0,
+            if active { p.text } else { p.text_secondary },
+        ))
+        .child(
+            text(section.label())
+                .font(if active { SIDEBAR_SELECTED } else { SIDEBAR })
+                .color(if active { p.text } else { p.text_secondary }),
+        )
+        .child(el().grow(1.0))
+        .child(text(count.to_string()).font(CAPTION).color(p.text_tertiary))
+}
+
+fn divider_wrap(p: &Palette) -> El {
+    row().w_full().px(14.0).py(8.0).child(divider(p))
+}
+
+fn pages_header(p: &Palette) -> El {
+    row()
+        .w_full()
+        .px(16.0)
+        .pb(6.0)
+        .center_y()
+        .justify_between()
+        .child(section_label("Pages", p))
+        .child(
+            icon_button(
+                "new-note",
+                "New page",
+                Icon::Plus,
+                26.0,
+                15.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|s: &mut State, tx: &mut Tx| s.new_note(tx)),
+        )
+}
+
+fn search_box(s: &State, p: &Palette) -> El {
+    row().w_full().px(8.0).pb(8.0).child(
+        text_input(&s.note_search, BODY_MD)
+            .key("note-search")
+            .label("Search pages")
+            .placeholder("Search pages", p.text_tertiary)
+            .color(p.text)
+            .caret(p.accent, p.accent_soft)
+            .single_line()
+            .align_y(rune::Align::Center)
+            .w_full()
+            .h(30.0)
+            .px(9.0)
+            .radius(7.0)
+            .fill(if p.dark {
+                Color::WHITE.alpha(0.045)
+            } else {
+                Color::BLACK.alpha(0.04)
+            })
+            .border(1.0, p.border)
+            .focus_border(p.accent)
+            .on_edit(|s: &mut State| &mut s.note_search),
+    )
+}
+
+fn pages_list(s: &State, p: &Palette) -> El {
+    let notes = s.visible_notes();
+    let mut list = col().w_full().gap(1.0);
+    let searching = !s.note_search.text.trim().is_empty();
+    if notes.is_empty() {
+        let msg = if searching {
+            "No pages match your search."
+        } else {
+            "No pages yet. Create your first one."
+        };
+        list = list.child(
+            col()
+                .px(10.0)
+                .py(14.0)
+                .child(text(msg).font(CAPTION).color(p.text_tertiary).wrap()),
+        );
+    } else {
+        for note in notes {
+            let id = note.id;
+            let selected = s.section == Section::Notes && s.selected_note == Some(id);
+            let title = if note.title.trim().is_empty() {
+                "Untitled".to_string()
+            } else {
+                note.title.clone()
+            };
+            let mut item = row()
+                .key(format!("page-{id}"))
+                .role("button")
+                .label(title.clone())
+                .focus_selected(selected)
+                .a11y_selected(selected)
+                .focusable(true)
+                .focus_on_press()
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .w_full()
+                .h(30.0)
+                .px(9.0)
+                .gap(8.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if selected {
+                    p.selected
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(if selected { p.selected } else { p.subtle })
+                .press_fill(p.panel_press)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.select_note(id, tx))
+                .child(icon(
+                    Icon::Note,
+                    14.5,
+                    if selected { p.text } else { p.text_tertiary },
+                ))
+                .child(
+                    text(title)
+                        .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
+                        .color(if selected { p.text } else { p.text_secondary })
+                        .grow(1.0)
+                        .truncate(),
+                );
+            if note.pinned {
+                item = item.child(icon(Icon::Pin, 12.0, p.text_tertiary));
+            }
+            list = list.child(item);
+        }
+    }
+    col()
+        .key("pages-list")
+        .role("list")
+        .label("Pages")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(8.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(list)
+}
+
+fn sidebar_footer(s: &State, p: &Palette, _system_dark: bool) -> El {
+    let (status, status_color) = if s.storage.is_none() {
+        ("Demo data · nothing is written to disk", p.text_tertiary)
+    } else if let Some(_err) = &s.save_error {
+        ("Couldn't save changes", p.danger)
+    } else if s.dirty {
+        ("Saving changes…", p.text_secondary)
+    } else if s.saved_flash.is_some() {
+        ("Saved", p.success)
+    } else {
+        ("All changes saved", p.text_tertiary)
+    };
+
+    let theme_pref = s.store.settings.theme;
+    let theme_icon = if s.dark(true) { Icon::Moon } else { Icon::Sun };
+    let theme_btn = row()
+        .key("theme-toggle")
+        .role("button")
+        .label(format!("Theme: {}. Switch theme", theme_pref.label()))
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .grow(1.0)
+        .h(30.0)
+        .px(9.0)
+        .gap(8.0)
+        .center_y()
+        .radius(7.0)
+        .hover_fill(p.subtle)
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .on_press(|s: &mut State| s.cycle_theme())
+        .child(icon(theme_icon, 15.0, p.text_secondary))
+        .child(text(theme_pref.label()).font(LABEL).color(p.text_secondary));
+
+    let settings_btn = icon_button(
+        "open-settings",
+        "Settings",
+        Icon::Settings,
+        30.0,
+        16.0,
+        p.text_secondary,
+        p,
+    )
+    .on_press(|s: &mut State| s.open_settings());
+
+    col()
+        .w_full()
+        .px(8.0)
+        .pb(10.0)
+        .gap(6.0)
+        .child(row().w_full().px(6.0).child(divider(p)))
+        .child(
+            row()
+                .key("save-status")
+                .w_full()
+                .px(9.0)
+                .gap(7.0)
+                .center_y()
+                .child(el().size(5.0, 5.0).radius(2.5).fill(status_color))
+                .child(text(status).font(CAPTION).color(status_color)),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .center_y()
+                .child(theme_btn)
+                .child(settings_btn),
+        )
+}
+
+fn setting_choice(key: &'static str, label: &'static str, selected: bool, p: &Palette) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .h(32.0)
+        .px(14.0)
+        .center_y()
+        .radius(8.0)
+        .fill(if selected {
+            p.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .border(
+            1.0,
+            if selected {
+                p.accent.alpha(0.45)
+            } else {
+                p.border
+            },
+        )
+        .hover_fill(if selected { p.accent_soft } else { p.subtle })
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .child(
+            text(label)
+                .font(BUTTON)
+                .color(if selected { p.accent } else { p.text_secondary }),
+        )
+}
+
+fn settings_overlay(s: &State, p: &Palette) -> El {
+    let theme = s.store.settings.theme;
+    let volume = s.store.settings.volume;
+    let muted = s.store.settings.muted;
+
+    let theme_row = col()
+        .w_full()
+        .gap(8.0)
+        .child(section_label("Appearance", p))
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    setting_choice("theme-system", "System", theme == ThemePref::System, p)
+                        .on_press(|s: &mut State| s.set_theme(ThemePref::System)),
+                )
+                .child(
+                    setting_choice("theme-dark", "Dark", theme == ThemePref::Dark, p)
+                        .on_press(|s: &mut State| s.set_theme(ThemePref::Dark)),
+                )
+                .child(
+                    setting_choice("theme-light", "Light", theme == ThemePref::Light, p)
+                        .on_press(|s: &mut State| s.set_theme(ThemePref::Light)),
+                ),
+        )
+        .child(
+            text("Dark is the default. System follows your operating system appearance.")
+                .font(CAPTION)
+                .color(p.text_tertiary)
+                .wrap(),
+        );
+
+    let mut meter = row().w_full().gap(4.0);
+    let filled = ((volume as f32 / 100.0) * 10.0).round() as usize;
+    for i in 0..10 {
+        meter = meter.child(
+            el().grow(1.0)
+                .h(5.0)
+                .radius(2.5)
+                .fill(if i < filled && !muted {
+                    p.accent
+                } else {
+                    p.switch_off
+                }),
+        );
+    }
+
+    let volume_row = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(text("Alarm volume").font(BODY_STRONG).color(p.text))
+                        .child(
+                            text("Higher priorities ring louder and faster.")
+                                .font(CAPTION)
+                                .color(p.text_tertiary),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(4.0)
+                        .center_y()
+                        .child(
+                            icon_button(
+                                "volume-down",
+                                "Lower volume",
+                                Icon::Minus,
+                                30.0,
+                                15.0,
+                                p.text_secondary,
+                                p,
+                            )
+                            .on_press(|s: &mut State| s.volume_step(-10)),
+                        )
+                        .child(
+                            text(format!("{volume}%"))
+                                .key("volume-value")
+                                .font(BUTTON)
+                                .color(if muted { p.text_tertiary } else { p.text })
+                                .w(44.0)
+                                .align(rune::Align::Center),
+                        )
+                        .child(
+                            icon_button(
+                                "volume-up",
+                                "Raise volume",
+                                Icon::Plus,
+                                30.0,
+                                15.0,
+                                p.text_secondary,
+                                p,
+                            )
+                            .on_press(|s: &mut State| s.volume_step(10)),
+                        ),
+                ),
+        )
+        .child(meter);
+
+    let mute_row = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(12.0)
+        .child(
+            col()
+                .gap(2.0)
+                .child(text("Mute alarm sounds").font(BODY_STRONG).color(p.text))
+                .child(
+                    text("Alarms still appear on screen when muted.")
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                ),
+        )
+        .child(
+            toggle_switch("mute-switch", "Mute alarm sounds", muted, p)
+                .on_press(|s: &mut State| s.toggle_mute()),
+        );
+
+    // Launch at sign-in: applies immediately to the OS in real sessions (never in demo/headless).
+    let startup_on = s.store.settings.open_at_startup;
+    let startup_hint = if cfg!(target_os = "windows") {
+        "Adds Sol to your Windows startup apps for this account."
+    } else {
+        "Adds Sol to your desktop's autostart apps (XDG autostart)."
+    };
+    let mut startup_block = col().w_full().gap(6.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                col()
+                    .gap(2.0)
+                    .grow(1.0)
+                    .shrink()
+                    .child(text("Open Sol at startup").font(BODY_STRONG).color(p.text))
+                    .child(
+                        text(startup_hint)
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .wrap(),
+                    ),
+            )
+            .child(
+                toggle_switch("autostart-switch", "Open Sol at startup", startup_on, p)
+                    .on_press(|s: &mut State| s.toggle_open_at_startup()),
+            ),
+    );
+    if let Some(err) = &s.autostart_error {
+        startup_block = startup_block.child(
+            text(format!("Startup setting: {err}"))
+                .key("autostart-error")
+                .role("alert")
+                .font(CAPTION)
+                .color(p.danger)
+                .wrap(),
+        );
+    }
+
+    let data_text = match &s.storage {
+        Some(storage) => format!("Data file: {}", storage.file().display()),
+        None => "Demo workspace — nothing is written to disk in headless or demo runs.".to_string(),
+    };
+    let data_row = col()
+        .w_full()
+        .gap(6.0)
+        .child(section_label("Data", p))
+        .child(
+            text(data_text)
+                .key("data-path")
+                .font(MONO_SMALL)
+                .color(p.text_secondary)
+                .wrap(),
+        )
+        .child(
+            text("Changes save automatically. Alarms ring while Sol is open.")
+                .font(CAPTION)
+                .color(p.text_tertiary)
+                .wrap(),
+        );
+
+    let dialog = col()
+        .key("settings-dialog")
+        .role("dialog")
+        .label("Settings")
+        .w(480.0)
+        .padding(24.0)
+        .gap(16.0)
+        .radius(16.0)
+        .fill(p.canvas)
+        .border(1.0, p.border_strong)
+        .shadow(20.0, 60.0, p.shadow)
+        .modal_tx(true, |s: &mut State, _tx: &mut Tx| s.close_settings())
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.close_settings();
+            tx.instant();
+        })
+        .focus_return("open-settings")
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(text("Settings").font(TITLE_LG).color(p.text))
+                        .child(
+                            text("Make Sol feel right for you.")
+                                .font(BODY_MD)
+                                .color(p.text_secondary),
+                        ),
+                )
+                .child(
+                    icon_button(
+                        "settings-close",
+                        "Close settings",
+                        Icon::Close,
+                        32.0,
+                        17.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.close_settings();
+                        tx.instant();
+                    }),
+                ),
+        )
+        .child(theme_row)
+        .child(divider(p))
+        .child(volume_row)
+        .child(mute_row)
+        .child(startup_block)
+        .child(updates_block(s, p))
+        .child(divider(p))
+        .child(data_row)
+        .child(row().w_full().justify_end().child(
+            button("settings-done", "Done", None, true, p).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    s.close_settings();
+                    tx.instant();
+                },
+            ),
+        ));
+
+    el().key("settings-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(p.scrim)
+        .child(dialog)
+}

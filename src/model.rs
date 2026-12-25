@@ -1,0 +1,1162 @@
+//! Pure data model for Sol: notes, to-dos, alarms, settings and the store that owns them.
+//! No UI, filesystem or audio code lives here, so everything is cheap to unit-test.
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike, Weekday};
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA_VERSION: u32 = 1;
+/// Snooze duration offered by the ring overlay.
+pub const SNOOZE_MS: i64 = 5 * 60 * 1000;
+
+/// Alarm urgency. Ordering is Low < Medium < High < Critical.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum Priority {
+    Low,
+    #[default]
+    Medium,
+    High,
+    Critical,
+}
+
+impl Priority {
+    pub const ALL: [Priority; 4] = [
+        Priority::Low,
+        Priority::Medium,
+        Priority::High,
+        Priority::Critical,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            Priority::Low => 0,
+            Priority::Medium => 1,
+            Priority::High => 2,
+            Priority::Critical => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Priority::Low => "Low",
+            Priority::Medium => "Medium",
+            Priority::High => "High",
+            Priority::Critical => "Critical",
+        }
+    }
+
+    /// Next priority in the picker cycle: Low → Medium → High → Critical → Low.
+    pub fn next(self) -> Priority {
+        match self {
+            Priority::Low => Priority::Medium,
+            Priority::Medium => Priority::High,
+            Priority::High => Priority::Critical,
+            Priority::Critical => Priority::Low,
+        }
+    }
+
+    /// Short description of the sound, shown next to the priority picker.
+    pub fn sound_hint(self) -> &'static str {
+        match self {
+            Priority::Low => "Soft two-note chime",
+            Priority::Medium => "Warm rising arpeggio",
+            Priority::High => "Urgent triple beeps",
+            Priority::Critical => "Alternating siren",
+        }
+    }
+
+    /// How often the phrase repeats while an alarm is ringing.
+    pub fn cadence_ms(self) -> u64 {
+        match self {
+            Priority::Low => 10_000,
+            Priority::Medium => 6_000,
+            Priority::High => 3_000,
+            Priority::Critical => 1_500,
+        }
+    }
+}
+
+/// Weekly repeat mask. Bit 0 = Monday … bit 6 = Sunday. An empty mask means "once".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Repeat(pub u8);
+
+impl Repeat {
+    pub const NONE: Repeat = Repeat(0);
+    pub const ALL_DAYS: u8 = 0b0111_1111;
+    pub const WEEKDAYS: u8 = 0b0001_1111;
+    pub const WEEKEND: u8 = 0b0110_0000;
+
+    pub fn once(self) -> bool {
+        self.0 & Self::ALL_DAYS == 0
+    }
+
+    pub fn has(self, day: Weekday) -> bool {
+        self.0 & (1 << day.num_days_from_monday()) != 0
+    }
+
+    pub fn with(mut self, day: Weekday, on: bool) -> Self {
+        let bit = 1 << day.num_days_from_monday();
+        if on {
+            self.0 |= bit;
+        } else {
+            self.0 &= !bit;
+        }
+        self.0 &= Self::ALL_DAYS;
+        self
+    }
+
+    pub fn toggle(self, day: Weekday) -> Self {
+        self.with(day, !self.has(day))
+    }
+
+    /// Days of week in display order, Monday first.
+    pub fn days(self) -> Vec<Weekday> {
+        DAYS.into_iter().filter(|d| self.has(*d)).collect()
+    }
+
+    /// Human description for an alarm card, e.g. "Every day", "Weekdays", "Mon, Wed, Fri", "Once".
+    pub fn label(self) -> String {
+        let mask = self.0 & Self::ALL_DAYS;
+        if mask == 0 {
+            return "Once".into();
+        }
+        if mask == Self::ALL_DAYS {
+            return "Every day".into();
+        }
+        if mask == Self::WEEKDAYS {
+            return "Weekdays".into();
+        }
+        if mask == Self::WEEKEND {
+            return "Weekends".into();
+        }
+        self.days()
+            .into_iter()
+            .map(short_day)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Monday-first week order used by the repeat-day chips.
+pub const DAYS: [Weekday; 7] = [
+    Weekday::Mon,
+    Weekday::Tue,
+    Weekday::Wed,
+    Weekday::Thu,
+    Weekday::Fri,
+    Weekday::Sat,
+    Weekday::Sun,
+];
+
+pub fn short_day(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "Mon",
+        Weekday::Tue => "Tue",
+        Weekday::Wed => "Wed",
+        Weekday::Thu => "Thu",
+        Weekday::Fri => "Fri",
+        Weekday::Sat => "Sat",
+        Weekday::Sun => "Sun",
+    }
+}
+
+/// Single-letter weekday for the compact chips in the editor.
+pub fn day_initial(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "M",
+        Weekday::Tue => "T",
+        Weekday::Wed => "W",
+        Weekday::Thu => "T",
+        Weekday::Fri => "F",
+        Weekday::Sat => "S",
+        Weekday::Sun => "S",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub pinned: bool,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Todo {
+    pub id: u64,
+    pub title: String,
+    pub done: bool,
+    /// Priority badge and sort key. `#[serde(default)]` loads older files as Medium.
+    #[serde(default)]
+    pub priority: Priority,
+    pub created_ms: i64,
+    pub completed_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alarm {
+    pub id: u64,
+    pub label: String,
+    pub hour: u8,
+    pub minute: u8,
+    pub priority: Priority,
+    pub repeat: Repeat,
+    /// For one-shot alarms, the local date chosen in the calendar. `None` keeps the legacy
+    /// "today if still ahead, else tomorrow" behavior; weekly alarms ignore it.
+    #[serde(default)]
+    pub once_date: Option<NaiveDate>,
+    pub enabled: bool,
+    /// While set, the alarm rings at this instant regardless of its weekly schedule.
+    pub snooze_until_ms: Option<i64>,
+    pub created_ms: i64,
+}
+
+impl Alarm {
+    pub fn time_text(&self) -> String {
+        format_time_hm(self.hour, self.minute)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePref {
+    System,
+    #[default]
+    Dark,
+    Light,
+}
+
+impl ThemePref {
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemePref::System => "System",
+            ThemePref::Dark => "Dark",
+            ThemePref::Light => "Light",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            ThemePref::Dark => ThemePref::Light,
+            ThemePref::Light => ThemePref::System,
+            ThemePref::System => ThemePref::Dark,
+        }
+    }
+}
+
+/// How the To-dos page orders its rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TodoSort {
+    /// Highest priority first (Critical → Low), ties keep manual order.
+    #[default]
+    Priority,
+    /// The order you arrange with the up/down buttons.
+    Manual,
+}
+
+impl TodoSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            TodoSort::Priority => "Priority",
+            TodoSort::Manual => "Manual",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: ThemePref,
+    /// Alarm volume 0..=100.
+    pub volume: u8,
+    pub muted: bool,
+    /// Open Sol automatically when the user signs in (Windows Run key / Linux XDG autostart).
+    #[serde(default = "default_true")]
+    pub open_at_startup: bool,
+    /// Ordering of the To-dos list.
+    #[serde(default)]
+    pub todo_sort: TodoSort,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: ThemePref::Dark,
+            volume: 70,
+            muted: false,
+            open_at_startup: true,
+            todo_sort: TodoSort::Priority,
+        }
+    }
+}
+
+/// The whole persisted application state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Store {
+    pub schema: u32,
+    pub next_id: u64,
+    pub notes: Vec<Note>,
+    pub todos: Vec<Todo>,
+    pub alarms: Vec<Alarm>,
+    pub settings: Settings,
+}
+
+impl Store {
+    /// An empty store with no seed content.
+    pub fn empty() -> Self {
+        Store {
+            schema: SCHEMA_VERSION,
+            next_id: 1,
+            notes: Vec::new(),
+            todos: Vec::new(),
+            alarms: Vec::new(),
+            settings: Settings::default(),
+        }
+    }
+
+    /// First-run content: a welcome note that doubles as a Markdown showcase, a handful of
+    /// realistic to-dos and alarms covering every priority.
+    pub fn seeded(now_ms: i64) -> Self {
+        let mut s = Store::empty();
+        let min = 60_000i64;
+        let hour = 60 * min;
+        let day = 24 * hour;
+
+        s.notes.push(Note {
+            id: 1,
+            title: "Welcome to Sol".into(),
+            body: "Sol is a quiet place to think, plan and remember.\n\n\
+## Why Sol\n\
+- **Notes** that open as a clean formatted page, with **Edit** one click away\n\
+- **To-dos** you can actually finish\n\
+- **Alarms** that sound different when they matter more\n\n\
+## A tiny checklist\n\
+- [x] Write the first note\n\
+- [x] Add a to-do\n\
+- [ ] Schedule an alarm and pick a priority\n\n\
+> Good tools disappear while you use them.\n\n\
+You're reading the formatted **Preview**. Choose **Edit** in the top-right (or press Ctrl+Shift+P) to change this page — the formatting bar has buttons and shortcuts, so there is no Markdown to memorise.\n\n\
+```\ncargo run --release\n```\n"
+                .into(),
+            pinned: true,
+            created_ms: now_ms - 30 * day,
+            updated_ms: now_ms - 4 * min,
+        });
+        s.notes.push(Note {
+            id: 2,
+            title: "Product sync — Dec 18".into(),
+            body: "## Decisions\n\
+- Ship notes, to-dos and alarms as one calm workspace\n\
+- Make alarm priority audible, not just visual\n\
+- Keep everything local-first and fast\n\n\
+## Follow-ups\n\
+- [ ] Review keyboard shortcuts with the team\n\
+- [ ] Share the light theme with design\n"
+                .into(),
+            pinned: false,
+            created_ms: now_ms - 7 * day,
+            updated_ms: now_ms - 3 * hour,
+        });
+        s.notes.push(Note {
+            id: 3,
+            title: "Reading list".into(),
+            body: "- **The Design of Everyday Things** — Don Norman\n\
+- **Designing Data-Intensive Applications** — Martin Kleppmann\n\
+- **A Philosophy of Software Design** — John Ousterhout\n\n\
+> Simplicity is prerequisite for reliability. — Edsger Dijkstra\n"
+                .into(),
+            pinned: false,
+            created_ms: now_ms - 20 * day,
+            updated_ms: now_ms - 2 * day,
+        });
+        s.notes.push(Note {
+            id: 4,
+            title: "Kyoto trip".into(),
+            body: "## Before we go\n\
+- [x] Book the ryokan\n\
+- [ ] Reserve the rail passes\n\
+- [ ] Pack a rain jacket\n\n\
+## Places\n\
+1. Fushimi Inari at sunrise\n\
+2. Philosopher's Path\n\
+3. Nishiki Market for lunch\n"
+                .into(),
+            pinned: false,
+            created_ms: now_ms - 14 * day,
+            updated_ms: now_ms - 5 * day,
+        });
+        s.notes.push(Note {
+            id: 5,
+            title: "Scratchpad".into(),
+            body: "Ideas, fragments, things to look up later.\n".into(),
+            pinned: false,
+            created_ms: now_ms - 16 * day,
+            updated_ms: now_ms - 16 * day,
+        });
+        s.next_id = 6;
+
+        for (title, done, priority, age_h, done_age_h) in [
+            (
+                "Review launch checklist for Sol",
+                false,
+                Priority::Critical,
+                20,
+                0,
+            ),
+            ("Book dentist appointment", false, Priority::High, 30, 0),
+            ("Send November invoice", true, Priority::Medium, 50, 24),
+            ("Buy coffee beans", false, Priority::Low, 30, 0),
+            ("Plan Saturday hike", false, Priority::Medium, 8, 0),
+            ("Return library books", true, Priority::Low, 70, 49),
+            (
+                "Try Edit mode in Welcome to Sol",
+                false,
+                Priority::Medium,
+                4,
+                0,
+            ),
+        ] {
+            let id = s.alloc_id();
+            s.todos.push(Todo {
+                id,
+                title: title.into(),
+                done,
+                priority,
+                created_ms: now_ms - age_h * hour,
+                completed_ms: done.then_some(now_ms - done_age_h * hour),
+            });
+        }
+
+        for (label, hour, minute, priority, repeat, enabled) in [
+            (
+                "Morning stretch",
+                7,
+                15,
+                Priority::Medium,
+                Repeat(Repeat::ALL_DAYS),
+                true,
+            ),
+            (
+                "Team standup",
+                9,
+                30,
+                Priority::High,
+                Repeat(Repeat::WEEKDAYS),
+                true,
+            ),
+            (
+                "Evening walk",
+                18,
+                30,
+                Priority::Low,
+                Repeat(0b0001_0101),
+                true,
+            ),
+            (
+                "Flight check-in opens",
+                14,
+                15,
+                Priority::Critical,
+                Repeat::NONE,
+                true,
+            ),
+            ("Call mom", 11, 0, Priority::Medium, Repeat(1 << 5), false),
+        ] {
+            let id = s.alloc_id();
+            s.alarms.push(Alarm {
+                id,
+                label: label.into(),
+                hour,
+                minute,
+                priority,
+                repeat,
+                once_date: None,
+                enabled,
+                snooze_until_ms: None,
+                created_ms: now_ms - 9 * day,
+            });
+        }
+        s
+    }
+
+    /// Makes a loaded store safe to use: repairs the id counter, clamps settings and drops
+    /// malformed alarm times / repeat bits. Returns true when anything had to change.
+    pub fn repair(&mut self) -> bool {
+        let before = self.clone();
+        if self.schema == 0 {
+            self.schema = SCHEMA_VERSION;
+        }
+        self.settings.volume = self.settings.volume.min(100);
+        self.todos.retain(|t| !t.title.trim().is_empty());
+        self.alarms.retain(|a| a.hour < 24 && a.minute < 60);
+        for alarm in &mut self.alarms {
+            alarm.repeat.0 &= Repeat::ALL_DAYS;
+        }
+        let max_id = self
+            .notes
+            .iter()
+            .map(|n| n.id)
+            .chain(self.todos.iter().map(|t| t.id))
+            .chain(self.alarms.iter().map(|a| a.id))
+            .max()
+            .unwrap_or(0);
+        self.next_id = self.next_id.max(max_id + 1).max(1);
+        *self != before
+    }
+
+    pub fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id.max(1);
+        self.next_id = id + 1;
+        id
+    }
+
+    // ----- notes -----------------------------------------------------------
+
+    pub fn note(&self, id: u64) -> Option<&Note> {
+        self.notes.iter().find(|n| n.id == id)
+    }
+
+    pub fn note_mut(&mut self, id: u64) -> Option<&mut Note> {
+        self.notes.iter_mut().find(|n| n.id == id)
+    }
+
+    pub fn add_note(
+        &mut self,
+        now_ms: i64,
+        title: impl Into<String>,
+        body: impl Into<String>,
+    ) -> u64 {
+        let id = self.alloc_id();
+        self.notes.push(Note {
+            id,
+            title: title.into(),
+            body: body.into(),
+            pinned: false,
+            created_ms: now_ms,
+            updated_ms: now_ms,
+        });
+        id
+    }
+
+    pub fn delete_note(&mut self, id: u64) -> Option<Note> {
+        let idx = self.notes.iter().position(|n| n.id == id)?;
+        Some(self.notes.remove(idx))
+    }
+
+    /// Pinned notes first, then most recently edited. Ties keep creation order.
+    pub fn notes_in_sidebar_order(&self) -> Vec<&Note> {
+        let mut out: Vec<&Note> = self.notes.iter().collect();
+        out.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then(b.updated_ms.cmp(&a.updated_ms))
+                .then(a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn pinned_count(&self) -> usize {
+        self.notes.iter().filter(|n| n.pinned).count()
+    }
+
+    // ----- to-dos ----------------------------------------------------------
+
+    pub fn todo(&self, id: u64) -> Option<&Todo> {
+        self.todos.iter().find(|t| t.id == id)
+    }
+
+    pub fn todo_mut(&mut self, id: u64) -> Option<&mut Todo> {
+        self.todos.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Adds an active to-do with the default priority (Medium).
+    pub fn add_todo(&mut self, title: impl Into<String>, now_ms: i64) -> u64 {
+        self.add_todo_with_priority(title, Priority::Medium, now_ms)
+    }
+
+    /// Adds an active to-do with an explicit priority.
+    pub fn add_todo_with_priority(
+        &mut self,
+        title: impl Into<String>,
+        priority: Priority,
+        now_ms: i64,
+    ) -> u64 {
+        let id = self.alloc_id();
+        self.todos.push(Todo {
+            id,
+            title: title.into(),
+            done: false,
+            priority,
+            created_ms: now_ms,
+            completed_ms: None,
+        });
+        id
+    }
+
+    /// Cycles a to-do's priority (Low → Medium → High → Critical → Low).
+    pub fn cycle_todo_priority(&mut self, id: u64) -> Option<Priority> {
+        let todo = self.todo_mut(id)?;
+        todo.priority = todo.priority.next();
+        Some(todo.priority)
+    }
+
+    pub fn delete_todo(&mut self, id: u64) -> Option<Todo> {
+        let idx = self.todos.iter().position(|t| t.id == id)?;
+        Some(self.todos.remove(idx))
+    }
+
+    pub fn toggle_todo(&mut self, id: u64, now_ms: i64) -> bool {
+        let Some(todo) = self.todo_mut(id) else {
+            return false;
+        };
+        todo.done = !todo.done;
+        todo.completed_ms = todo.done.then_some(now_ms);
+        todo.done
+    }
+
+    /// Removes every completed to-do; returns how many were removed.
+    pub fn clear_completed(&mut self) -> usize {
+        let before = self.todos.len();
+        self.todos.retain(|t| !t.done);
+        before - self.todos.len()
+    }
+
+    pub fn active_todo_count(&self) -> usize {
+        self.todos.iter().filter(|t| !t.done).count()
+    }
+
+    pub fn completed_todo_count(&self) -> usize {
+        self.todos.iter().filter(|t| t.done).count()
+    }
+
+    // ----- alarms ----------------------------------------------------------
+
+    pub fn alarm(&self, id: u64) -> Option<&Alarm> {
+        self.alarms.iter().find(|a| a.id == id)
+    }
+
+    pub fn alarm_mut(&mut self, id: u64) -> Option<&mut Alarm> {
+        self.alarms.iter_mut().find(|a| a.id == id)
+    }
+
+    pub fn add_alarm(&mut self, now_ms: i64, alarm: Alarm) -> u64 {
+        let id = self.alloc_id();
+        self.alarms.push(Alarm {
+            id,
+            created_ms: now_ms,
+            snooze_until_ms: None,
+            ..alarm
+        });
+        id
+    }
+
+    pub fn delete_alarm(&mut self, id: u64) -> Option<Alarm> {
+        let idx = self.alarms.iter().position(|a| a.id == id)?;
+        Some(self.alarms.remove(idx))
+    }
+
+    /// Enables or disables an alarm. Disabling clears any pending snooze.
+    pub fn set_alarm_enabled(&mut self, id: u64, enabled: bool) {
+        if let Some(alarm) = self.alarm_mut(id) {
+            alarm.enabled = enabled;
+            if !enabled {
+                alarm.snooze_until_ms = None;
+            }
+        }
+    }
+}
+
+/// Which to-dos the list shows. Completing an active to-do removes it from the Active list and
+/// moves it to Completed; un-completing a completed to-do moves it back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TodoFilter {
+    #[default]
+    Active,
+    Completed,
+}
+
+impl TodoFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            TodoFilter::Active => "Active",
+            TodoFilter::Completed => "Completed",
+        }
+    }
+
+    pub fn matches(self, done: bool) -> bool {
+        match self {
+            TodoFilter::Active => !done,
+            TodoFilter::Completed => done,
+        }
+    }
+}
+
+// ----- formatting helpers ----------------------------------------------------
+
+pub fn format_time_hm(hour: u8, minute: u8) -> String {
+    format!("{:02}:{:02}", hour.min(23), minute.min(59))
+}
+
+/// Local noon-ish anchor used for deterministic demo snapshots. Uses the real local time zone.
+pub fn demo_now_ms() -> i64 {
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap_or_default();
+    let naive = date.and_hms_opt(8, 30, 30).unwrap_or_default();
+    Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .map(|d| d.timestamp_millis())
+        .unwrap_or(0)
+}
+
+pub fn current_unix_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// "just now", "4 min ago", "3 hr ago", "2 days ago", then "Dec 18" / "Dec 18, 2025".
+pub fn format_updated(updated_ms: i64, now_ms: i64) -> String {
+    let diff = (now_ms - updated_ms).max(0);
+    let min = 60_000;
+    let hour = 60 * min;
+    let day = 24 * hour;
+    if diff < min {
+        return "just now".into();
+    }
+    if diff < hour {
+        return format!("{} min ago", diff / min);
+    }
+    if diff < day {
+        return format!("{} hr ago", diff / hour);
+    }
+    if diff < 7 * day {
+        let d = diff / day;
+        return if d == 1 {
+            "yesterday".into()
+        } else {
+            format!("{d} days ago")
+        };
+    }
+    let Some(dt) = Local.timestamp_millis_opt(updated_ms).single() else {
+        return "a while ago".into();
+    };
+    let month = month_name(dt.month());
+    let now_year = Local
+        .timestamp_millis_opt(now_ms)
+        .single()
+        .map(|d| d.year());
+    if now_year == Some(dt.year()) {
+        format!("{} {}", month, dt.day())
+    } else {
+        format!("{} {}, {}", month, dt.day(), dt.year())
+    }
+}
+
+pub fn month_name(month: u32) -> &'static str {
+    match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        12 => "Dec",
+        _ => "—",
+    }
+}
+
+/// Live countdown for an upcoming instant. Under an hour it includes seconds ("in 45s",
+/// "in 14m 05s") so the text ticks every second; longer waits show hours/minutes ("in 3h 12m")
+/// or days/hours ("in 2d 3h").
+pub fn format_countdown(due_ms: i64, now_ms: i64) -> String {
+    let diff = due_ms - now_ms;
+    if diff <= 0 {
+        return "now".into();
+    }
+    let sec = diff / 1000;
+    if sec < 60 {
+        return format!("in {}s", sec.max(1));
+    }
+    let min = sec / 60;
+    if min < 60 {
+        let rem = sec % 60;
+        return if rem == 0 {
+            format!("in {min}m")
+        } else {
+            format!("in {min}m {rem:02}s")
+        };
+    }
+    let hour = min / 60;
+    if hour < 24 {
+        let rem = min % 60;
+        return if rem == 0 {
+            format!("in {hour}h")
+        } else {
+            format!("in {hour}h {rem:02}m")
+        };
+    }
+    let day = hour / 24;
+    let rem = hour % 24;
+    if rem == 0 {
+        format!("in {day}d")
+    } else {
+        format!("in {day}d {rem}h")
+    }
+}
+
+/// Long form of an upcoming local time: "Today, 09:30", "Tomorrow, 14:15", "Mon, 07:15", "Dec 28, 08:00".
+pub fn format_due(due_ms: i64, now_ms: i64) -> String {
+    let (Some(due), Some(now)) = (
+        Local.timestamp_millis_opt(due_ms).single(),
+        Local.timestamp_millis_opt(now_ms).single(),
+    ) else {
+        return "soon".into();
+    };
+    let clock = format_time_hm(due.hour() as u8, due.minute() as u8);
+    let days = (due.date_naive() - now.date_naive()).num_days();
+    if days == 0 {
+        format!("Today, {clock}")
+    } else if days == 1 {
+        format!("Tomorrow, {clock}")
+    } else if (2..=6).contains(&days) {
+        format!("{}, {clock}", short_day(due.weekday()))
+    } else if due.year() != now.year() {
+        format!(
+            "{} {}, {}, {clock}",
+            month_name(due.month()),
+            due.day(),
+            due.year()
+        )
+    } else {
+        format!("{} {}, {clock}", month_name(due.month()), due.day())
+    }
+}
+
+/// Short human date for the date picker and alarm hints: `Fri, Dec 25, 2026`.
+pub fn format_date_medium(date: NaiveDate) -> String {
+    format!(
+        "{}, {} {}, {}",
+        short_day(date.weekday()),
+        month_name(date.month()),
+        date.day(),
+        date.year()
+    )
+}
+
+/// Full weekday date for accessible labels: `Friday, December 25, 2026`.
+pub fn format_date_long(date: NaiveDate) -> String {
+    format!(
+        "{}, {} {}, {}",
+        long_day(date.weekday()),
+        long_month_name(date.month()),
+        date.day(),
+        date.year()
+    )
+}
+
+pub fn long_day(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "Monday",
+        Weekday::Tue => "Tuesday",
+        Weekday::Wed => "Wednesday",
+        Weekday::Thu => "Thursday",
+        Weekday::Fri => "Friday",
+        Weekday::Sat => "Saturday",
+        Weekday::Sun => "Sunday",
+    }
+}
+
+pub fn long_month_name(month: u32) -> &'static str {
+    match month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "—",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_store_has_content_for_every_area_and_all_priorities() {
+        let s = Store::seeded(demo_now_ms());
+        assert!(s.notes.len() >= 4);
+        assert!(s.todos.len() >= 5);
+        assert!(s.alarms.len() >= 4);
+        for p in Priority::ALL {
+            assert!(
+                s.alarms.iter().any(|a| a.priority == p),
+                "missing priority {p:?}"
+            );
+        }
+        assert!(s.notes.iter().any(|n| n.pinned));
+        assert!(s.todos.iter().any(|t| t.done) && s.todos.iter().any(|t| !t.done));
+        let mut copy = s.clone();
+        assert!(!copy.repair(), "seeded store must already be valid");
+    }
+
+    #[test]
+    fn repeat_mask_labels_and_toggling() {
+        assert_eq!(Repeat::NONE.label(), "Once");
+        assert_eq!(Repeat(Repeat::ALL_DAYS).label(), "Every day");
+        assert_eq!(Repeat(Repeat::WEEKDAYS).label(), "Weekdays");
+        assert_eq!(Repeat(Repeat::WEEKEND).label(), "Weekends");
+        let mwf = Repeat(0)
+            .with(Weekday::Mon, true)
+            .with(Weekday::Wed, true)
+            .with(Weekday::Fri, true);
+        assert_eq!(mwf.label(), "Mon, Wed, Fri");
+        assert_eq!(mwf.toggle(Weekday::Wed).label(), "Mon, Fri");
+        assert!(mwf.has(Weekday::Fri) && !mwf.has(Weekday::Sun));
+        assert!(mwf.days().len() == 3);
+        assert!(Repeat(0xFF).with(Weekday::Mon, false).0 & !Repeat::ALL_DAYS == 0);
+    }
+
+    #[test]
+    fn notes_order_pins_first_then_recent() {
+        let mut s = Store::empty();
+        let a = s.add_note(100, "Old", "");
+        let b = s.add_note(200, "New", "");
+        let c = s.add_note(50, "Pinned", "");
+        s.note_mut(c).unwrap().pinned = true;
+        let ids: Vec<u64> = s.notes_in_sidebar_order().iter().map(|n| n.id).collect();
+        assert_eq!(ids, vec![c, b, a]);
+        assert_eq!(s.notes_in_sidebar_order()[0].title, "Pinned");
+    }
+
+    #[test]
+    fn note_and_todo_crud() {
+        let mut s = Store::empty();
+        let n = s.add_note(10, "Title", "Body");
+        assert_eq!(s.note(n).unwrap().title, "Title");
+        s.note_mut(n).unwrap().title = "Renamed".into();
+        assert_eq!(s.note(n).unwrap().title, "Renamed");
+        assert_eq!(s.delete_note(n).unwrap().title, "Renamed");
+        assert!(s.note(n).is_none());
+
+        let t1 = s.add_todo("One", 10);
+        let t2 = s.add_todo("Two", 20);
+        assert_eq!(s.active_todo_count(), 2);
+        assert!(s.toggle_todo(t1, 30));
+        assert_eq!(s.todo(t1).unwrap().completed_ms, Some(30));
+        assert_eq!((s.active_todo_count(), s.completed_todo_count()), (1, 1));
+        assert!(!s.toggle_todo(t1, 40));
+        assert_eq!(s.todo(t1).unwrap().completed_ms, None);
+        s.toggle_todo(t2, 50);
+        assert_eq!(s.clear_completed(), 1);
+        assert_eq!(s.todos.len(), 1);
+        assert!(s.delete_todo(t1).is_some());
+        assert!(s.todos.is_empty());
+    }
+
+    #[test]
+    fn ids_keep_increasing_across_types() {
+        let mut s = Store::empty();
+        let n = s.add_note(0, "n", "");
+        let t = s.add_todo("t", 0);
+        let a = s.add_alarm(
+            0,
+            Alarm {
+                id: 0,
+                label: "a".into(),
+                hour: 8,
+                minute: 0,
+                priority: Priority::Low,
+                repeat: Repeat::NONE,
+                once_date: None,
+                enabled: true,
+                snooze_until_ms: None,
+                created_ms: 0,
+            },
+        );
+        assert!(n < t && t < a);
+        s.next_id = 1;
+        s.repair();
+        assert!(s.alloc_id() > a);
+    }
+
+    #[test]
+    fn repair_clamps_and_removes_invalid_entries() {
+        let mut s = Store::seeded(demo_now_ms());
+        s.next_id = 0;
+        s.settings.volume = 250;
+        s.alarms[0].hour = 42;
+        s.alarms[1].repeat = Repeat(0xFF);
+        assert!(s.repair());
+        assert!(s.next_id > 5);
+        assert_eq!(s.settings.volume, 100);
+        assert!(s.alarms.iter().all(|a| a.hour < 24));
+        assert_eq!(s.alarms[0].repeat.0, Repeat::ALL_DAYS);
+        assert_eq!(s.notes.len(), 5);
+    }
+
+    #[test]
+    fn alarm_enable_toggle_clears_snooze() {
+        let mut s = Store::empty();
+        let id = s.add_alarm(
+            0,
+            Alarm {
+                id: 0,
+                label: "x".into(),
+                hour: 8,
+                minute: 0,
+                priority: Priority::High,
+                repeat: Repeat(Repeat::ALL_DAYS),
+                once_date: None,
+                enabled: true,
+                snooze_until_ms: None,
+                created_ms: 0,
+            },
+        );
+        s.alarm_mut(id).unwrap().snooze_until_ms = Some(1234);
+        s.set_alarm_enabled(id, false);
+        assert_eq!(s.alarm(id).unwrap().snooze_until_ms, None);
+        s.set_alarm_enabled(id, true);
+        assert!(s.alarm(id).unwrap().enabled);
+    }
+
+    #[test]
+    fn once_date_round_trips_and_old_alarm_json_defaults_to_none() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let mut store = Store::empty();
+        let id = store.add_alarm(
+            0,
+            Alarm {
+                id: 0,
+                label: "Dentist".into(),
+                hour: 9,
+                minute: 30,
+                priority: Priority::High,
+                repeat: Repeat::NONE,
+                once_date: Some(date),
+                enabled: true,
+                snooze_until_ms: None,
+                created_ms: 0,
+            },
+        );
+        let json = serde_json::to_string(&store).unwrap();
+        assert!(
+            json.contains("2026-12-28"),
+            "NaiveDate serializes as an ISO date: {json}"
+        );
+        let back: Store = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.alarm(id).unwrap().once_date, Some(date));
+        // Alarm JSON written before once_date existed still parses (field defaults to None).
+        let old = r#"{"schema":1,"next_id":2,"notes":[],"todos":[],"alarms":[{"id":1,"label":"Old","hour":7,"minute":0,"priority":"Low","repeat":0,"enabled":true,"snooze_until_ms":null,"created_ms":0}],"settings":{"theme":"dark","volume":70,"muted":false}}"#;
+        let store: Store = serde_json::from_str(old).expect("old alarm JSON still parses");
+        assert_eq!(store.alarms[0].once_date, None);
+        assert_eq!(store.alarms[0].label, "Old");
+    }
+
+    #[test]
+    fn open_at_startup_defaults_to_true_and_migrates_old_settings() {
+        assert!(Settings::default().open_at_startup);
+        assert!(Store::empty().settings.open_at_startup);
+        // A store written before the startup preference existed still loads, defaulting to on.
+        let old = r#"{"schema":1,"next_id":6,"notes":[],"todos":[],"alarms":[],"settings":{"theme":"light","volume":40,"muted":true}}"#;
+        let store: Store = serde_json::from_str(old).expect("old store parses");
+        assert_eq!(store.settings.theme, ThemePref::Light);
+        assert_eq!(store.settings.volume, 40);
+        assert!(store.settings.muted);
+        assert!(
+            store.settings.open_at_startup,
+            "missing field defaults to enabled"
+        );
+        // Explicitly disabled survives a JSON round-trip.
+        let mut store = Store::empty();
+        store.settings.open_at_startup = false;
+        let json = serde_json::to_string(&store).unwrap();
+        assert!(
+            !serde_json::from_str::<Store>(&json)
+                .unwrap()
+                .settings
+                .open_at_startup
+        );
+    }
+
+    #[test]
+    fn date_formatting_helpers() {
+        let d = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        assert_eq!(format_date_medium(d), "Fri, Dec 25, 2026");
+        assert_eq!(format_date_long(d), "Friday, December 25, 2026");
+        // A due date in a later year includes the year; same-year dates stay compact.
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 25, 8, 0, 0)
+            .single()
+            .unwrap();
+        let same_year = Local
+            .with_ymd_and_hms(2026, 12, 28, 9, 30, 0)
+            .single()
+            .unwrap();
+        let next_year = Local
+            .with_ymd_and_hms(2027, 1, 5, 9, 30, 0)
+            .single()
+            .unwrap();
+        assert_eq!(
+            format_due(same_year.timestamp_millis(), now.timestamp_millis()),
+            "Mon, 09:30"
+        );
+        assert_eq!(
+            format_due(next_year.timestamp_millis(), now.timestamp_millis()),
+            "Jan 5, 2027, 09:30"
+        );
+    }
+
+    #[test]
+    fn formatting_helpers() {
+        let now = 1_000_000_000_000i64;
+        let min = 60_000;
+        assert_eq!(format_updated(now - 10_000, now), "just now");
+        assert_eq!(format_updated(now - 4 * min, now), "4 min ago");
+        assert_eq!(format_updated(now - 3 * 60 * min, now), "3 hr ago");
+        assert_eq!(format_updated(now - 26 * 60 * min, now), "yesterday");
+        assert_eq!(format_updated(now - 3 * 24 * 60 * min, now), "3 days ago");
+        assert_eq!(format_countdown(now + 45_000, now), "in 45s");
+        assert_eq!(format_countdown(now + 45_000, now + 1_000), "in 44s");
+        assert_eq!(format_countdown(now + 59 * min + 30_000, now), "in 59m 30s");
+        assert_eq!(
+            format_countdown(now + 59 * min + 30_000, now + 1_000),
+            "in 59m 29s"
+        );
+        assert_eq!(format_countdown(now + 14 * min + 5_000, now), "in 14m 05s");
+        assert_eq!(format_countdown(now + 14 * min, now), "in 14m");
+        assert_eq!(format_countdown(now + 60_000, now), "in 1m");
+        assert_eq!(format_countdown(now + 59_999, now), "in 59s");
+        assert_eq!(format_countdown(now + 500, now), "in 1s");
+        assert_eq!(format_countdown(now + 1_000, now), "in 1s");
+        assert_eq!(
+            format_countdown(now + 3 * 60 * min + 12 * min, now),
+            "in 3h 12m"
+        );
+        assert_eq!(
+            format_countdown(now + 2 * 24 * 60 * min + 3 * 60 * min, now),
+            "in 2d 3h"
+        );
+        assert_eq!(format_countdown(now, now), "now");
+        assert_eq!(format_time_hm(7, 5), "07:05");
+        assert_eq!(format_time_hm(23, 59), "23:59");
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "events": [
+    {"t": 0.10, "type": "tap", "key": "new-note"},
+    {"t": 0.30, "type": "type", "text": "Launch plan", "every": 0.02},
+    {"t": 0.70, "type": "tap", "key": "note-body"},
+    {"t": 0.90, "type": "type", "text": "## Checklist", "every": 0.01},
+    {"t": 1.15, "type": "key", "name": "Enter"},
+    {"t": 1.30, "type": "type", "text": "- [ ] Draft the announcement", "every": 0.01},
+    {"t": 1.70, "type": "key", "name": "Enter"},
+    {"t": 1.85, "type": "type", "text": "- [x] Book the launch room", "every": 0.01},
+    {"t": 2.25, "type": "key", "name": "Enter"},
+    {"t": 2.40, "type": "type", "text": "> Ship it with confidence.", "every": 0.01},
+    {"t": 2.90, "type": "tap", "key": "mode-preview"},
+    {"t": 3.35, "type": "mark", "name": "preview"},
+    {"t": 3.55, "type": "tap", "key": "mode-write"},
+    {"t": 3.75, "type": "mark", "name": "end"}
+  ]
+}

@@ -1,0 +1,413 @@
+# Sol — Notes, Todos & Alarms (Rune) — Implementation Plan
+
+> **Status:** implemented, verified and installed on Linux · **Target platforms:** Windows and Linux · **Language:** 100% Rust
+> **UI framework:** [Rune](https://github.com/anomalyco/rune), pinned to `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`
+
+## 1. What we are building
+
+**Sol** is a single-window, Notion-style desktop app that combines three tools in one workspace:
+
+| Area | What the user gets |
+| --- | --- |
+| **Notes** | Notion-like pages: sidebar page list with search, create / pin / delete, page editor (title + multi-line body), autosave, a formatted **Preview** shown by default, and an **Edit** view with a formatting bar (visible `kbd` shortcut chips) plus keyboard shortcuts — headings, bullet/numbered/todo lists, quotes, code fences and inline bold/italic/code — so users need not know Markdown syntax. |
+| **To-dos** | A clean checklist page: add a to-do inline (Enter to add), tick/untick with an animated checkbox, inline edit, delete, filter **All / Active / Done**, `Clear completed`, and a progress bar. Counts show in the sidebar. |
+| **Alarms** | Real alarms with local time, label, one-shot or weekly repeat days, enable/disable, live countdown to the next ring, and **four priorities that each have a distinct sound, colour and cadence** (table below). Alarms ring in-app with an unmissable overlay offering **Snooze 5 min** and **Dismiss**, and loop their sound until handled. Includes a "test sound" button. |
+| **Settings** | Theme (Dark / Light / System), alarm volume, mute, data-folder location. Keyboard shortcuts: `Ctrl/Cmd+1/2/3` switch sections, `Ctrl/Cmd+N` create (note / focus new to-do / new alarm), `Ctrl/Cmd+S` save now, `Esc` cancels editors and overlays. |
+
+### Alarm priorities → distinct sounds
+
+Each priority gets its own synthesized PCM phrase (no bundled audio files, no platform-specific sound APIs), its own loop cadence, its own accent colour, and a text label so it is never colour-only.
+
+| Priority | Colour | Sound character | Phrase | Repeat cadence |
+| --- | --- | --- | --- | --- |
+| **Low** | Calm sky blue | Soft two-note bell (sine + soft decay) | ~1.6 s | every 10 s |
+| **Medium** | Warm amber | Rising three-note arpeggio (triangle-ish, warm) | ~1.3 s | every 6 s |
+| **High** | Vivid orange | Urgent triple beeps, doubled | ~0.9 s | every 3 s |
+| **Critical** | Bright crimson | Alternating rising/falling siren with harmonics | ~1.8 s | every 1.5 s |
+
+Sounds are generated in pure Rust as 48 kHz mono F32 PCM and played through Rune's cross-platform `AudioOutput` (PipeWire/PulseAudio on Linux, WASAPI on Windows). Headless runs and tests use Rune's silent backend automatically. When no audio device is available interactively, the ring overlay still appears and shows a quiet "audio unavailable" note instead of failing.
+
+### Look and feel (Notion-like)
+
+- Left **sidebar** (~240 pt): "Sol" workspace mark, three primary sections (Notes, To-dos, Alarms) with counts + vector icons, then context for the active section (pages list + search for Notes, summary for To-dos, next-alarm countdown for Alarms), and a footer with the theme toggle and Settings.
+- Main **page canvas**: generous padding, clear page title, subtle dividers, hover-highlighted rows, 6–10 pt radii, pill badges for priority, animated checkboxes and switches, quiet empty states.
+- **Dark palette by default**, with a complete light palette and System following the OS; built on Rune's `tok::theme` tokens plus a few Sol-specific surfaces/priority colours.
+- **Real vector icons** drawn from inline SVG paths (plus, search, note, checklist, bell, trash, pin, sun/moon, gear, chevrons, close, snooze, play) — no text badges or emoji-as-icons.
+- Accessibility is part of "done": every interactive control has a key, label/role and state (`checked`, `switch`, `selected`, `invalid`) so both screen readers and headless tests can drive it.
+
+### Non-goals (explicitly out of scope for v1)
+
+Cloud sync/accounts, collaborative editing, a block-based WYSIWYG document model with drag-reorder, arbitrary recurrence rules (weekly days + one-shot only), multiple alarms ringing at once (they queue; priority-sorted), a system tray/background service after the window closes, mobile/web builds.
+
+## 2. Technical architecture
+
+```
+sol/
+├── Cargo.toml                 # rune pinned to the dev rev; serde, serde_json, chrono
+├── PLAN.md                    # this plan (checkboxes ticked as steps complete)
+├── README.md                  # overview, screenshots, build/run/test/install, platform notes
+├── src/
+│   ├── main.rs                # AppSpec wiring, scenes, run(); hand-written from examples/hello
+│   ├── app.rs                 # State (model + drafts + UI state), init/demo, poll, key handling, autosave
+│   ├── model.rs               # Note, Todo, Alarm, Priority, Settings, Store; pure operations
+│   ├── storage.rs             # JSON load/save via rune::dirs::AppDirs, atomic write, corrupt-file recovery
+│   ├── alarm.rs               # pure scheduling: next occurrence, repeat days, snooze, due selection
+│   ├── sound.rs               # pure PCM synthesis per priority + SoundEngine over rune::AudioOutput
+│   ├── markdown.rs            # small line/inline parser for the Notes Preview mode
+│   ├── theme.rs               # Sol palette (dark/light/system) on top of Rune tokens
+│   ├── icons.rs               # inline SVG path constants + icon() helper
+│   ├── widgets.rs             # shared Notion-like primitives (sidebar row, icon button, checkbox, chips, switch)
+│   ├── views/
+│   │   ├── mod.rs             # window shell: sidebar + content pane + ring overlay + settings dialog
+│   │   ├── notes.rs           # notes list/editor/preview
+│   │   ├── todos.rs           # to-do page
+│   │   └── alarms.rs          # alarm page, editor, ringing overlay
+│   └── (modules split so every source file stays well under 800 lines)
+├── tests/
+│   └── headless.rs            # integration tests on App::headless_runtime (clicks, typing, alarms, a11y tree)
+├── scripts/
+│   ├── verify.sh              # fmt + clippy + tests + headless snapshots/tree checks
+│   ├── install-linux.sh       # installs release binary + .desktop entry for the current user
+│   └── headless/*.json        # scripted input replays for CLI-driven checks
+├── docs/screenshots/*.png     # committed headless renders (dark + light + every view + ring states)
+└── .github/workflows/ci.yml   # Linux + Windows: cargo test, release build (not pushed without approval)
+```
+
+### Key design decisions
+
+1. **Start from `examples/hello`.** Same shape: `#![forbid(unsafe_code)]`, `State` struct + `view(&State, &mut Cx<State>) -> El`, `rune::run(AppSpec { ... })`, and an in-file unit test pattern. Extended into modules as the app grows.
+2. **One owned `State`, pure logic elsewhere.** `model.rs` and `alarm.rs` contain serializable data and deterministic functions (no UI, no syscalls), so they are exhaustively unit-tested. Views are pure functions of state.
+3. **Text editing with Rune `TextEdit`.** Drafts live in `State` (title/body per note keyed by id, to-do edit fields, add-inputs, search); `poll` syncs them into the `Store`, marking it dirty. Switching notes/views never loses keystrokes.
+4. **Persistence.** JSON at `AppDirs::new("sol").data()/store.json` (`~/.local/share/sol/` on Linux, `%APPDATA%\sol\` on Windows). Atomic temp-file + rename writes; a corrupt file is preserved as `store.json.bak` and replaced with seed data plus a visible notice. Debounced autosave (~500 ms after edits), immediate save on structural changes and on window close.
+5. **Headless determinism.** `State::init()` detects `rune::is_headless()` and uses a rich demo fixture with persistence and audio disabled, so `--snap`, `--tree` and `--script` runs are reproducible and never touch the user's real data. Tests construct `State::demo()` directly. Real runs load/save the data file.
+6. **Alarm timing.** Pure `next_occurrence(alarm, now_local_naive) -> NaiveDateTime` (weekly mask or next one-shot; strictly in the future). Converted to epoch ms with `chrono::Local` and armed through Rune's wake API (`tx.wake_at_unix`) so the app sleeps at rest. `poll` fires due alarms, queues additional due ones by priority, and owns snooze (now + 5 min) and dismiss (one-shots disable; weekly alarms advance to next week). Editing an alarm clears its stale snooze.
+7. **Sound engine.** Pure `synth(priority) -> Vec<f32>` (enveloped oscillators, deterministic). `SoundEngine` lazily opens one `AudioOutput` at 48 kHz mono F32, pushes the phrase, waits for `free_frames`, and repeats every cadence while ringing; `stop()` flushes. Volume/mute are applied at push time; in headless mode no device is opened. Failures are captured as a status string, never a panic.
+8. **Markdown preview** is a deliberately small, well-tested formatter: `#`/`##`/`###` headings, `-`/`*` bullets, `1.` numbered items, `- [ ]`/`- [x]` checkboxes, `>` quotes, fenced code blocks, `---` rules, and inline `code` + `**bold**`. It is a read-only alternate view of the same note body — no hidden document model.
+9. **Cross-platform by construction.** No platform-specific code in the app: Rune abstracts windows/rendering/audio, `rune::dirs` abstracts data folders, `chrono::Local` abstracts local time. Linux is verified locally; Windows is covered by the same code path, Rune's Windows support, and a CI workflow we add (we cannot execute a Windows binary on this Linux host).
+
+### Data model (sketch)
+
+```rust
+struct Store { schema: u32, notes: Vec<Note>, todos: Vec<Todo>, alarms: Vec<Alarm>, settings: Settings }
+struct Note { id: u64, title: String, body: String, pinned: bool, created_ms: i64, updated_ms: i64 }
+struct Todo { id: u64, title: String, done: bool, created_ms: i64 }
+struct Alarm { id: u64, label: String, hour: u8, minute: u8, priority: Priority,
+               repeat: Repeat, enabled: bool, snooze_until_ms: Option<i64> }
+enum Priority { Low, Medium, High, Critical }
+struct Repeat(u8)              // bitmask Mon..Sun; 0 = one-shot
+struct Settings { theme: ThemePref, volume: u8 /*0..=100*/, muted: bool }
+```
+
+## 3. Step-by-step build plan
+
+Each step is followed in order, ends with a green build/tests and (where visual) a headless snapshot inspected before moving on. Checkboxes are ticked in this file as work completes.
+
+### Step 0 — Scaffold and pin Rune
+- [x] Create standalone crate `sol` (edition 2024, `#![forbid(unsafe_code)]`) modeled on `examples/hello`; pin `rune` git rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`; add `serde`, `serde_json`, `chrono`.
+- [x] Get the minimal hello-shaped app compiling; record build time and system prerequisites (Linux runtime libs, Vulkan/CPU fallback).
+- [x] Run the first headless `--snap` and `--tree` to prove the toolchain and headless pipeline work on this machine.
+- **Done when:** `cargo run` prints the baseline window headlessly to a PNG and `cargo test` passes.
+
+### Step 1 — Domain model and persistence
+- [x] Implement `model.rs`: `Store`, `Note`, `Todo`, `Alarm`, `Priority`, `Repeat`, `Settings`, ids, seed/demo data, pure CRUD helpers.
+- [x] Implement `storage.rs`: `AppDirs`-based data path, atomic save, tolerant load (missing → seed; corrupt → `.bak` + seed), `RUNE_DIRS_ROOT` isolation.
+- [x] Unit tests: serde round-trip, repeat bitmask helpers, corrupt-file recovery, atomic overwrite, priority ordering.
+- **Done when:** `cargo test` covers all model/storage behavior with zero warnings.
+
+### Step 2 — Alarm scheduling and sound synthesis
+- [x] Implement `alarm.rs`: next occurrence for one-shot and weekly alarms, weekday mask, snooze, dismiss policy, priority-ordered due selection, formatting helpers (countdown, time).
+- [x] Implement `sound.rs`: four distinct enveloped PCM phrases, cadence and gain per priority, `SoundEngine` wrapping `AudioOutput` (lazy open, loop refill, stop/flush, failure capture).
+- [x] Unit tests: fixed-clock scheduling cases (today/tomorrow/next week/DST-safe local times, snooze, one-shot disable), synth sanity (lengths, no NaN, peak ≤ 1.0, cadence/gain ordering, phrases are mutually distinct).
+- **Done when:** all scheduling/sound tests pass; no audio device is touched in tests.
+
+### Step 3 — Theme, icons, widgets, and app shell
+- [x] `theme.rs`: dark + light Sol palettes mapped from `tok::theme` + Notion-like surfaces, priority colours, typography/spacing constants; theme preference resolution with `Cx::system_dark` where available.
+- [x] `icons.rs`: inline SVG path icons rendered through Rune shapes; verify crisp rendering in snapshot.
+- [x] `widgets.rs`: sidebar row, icon button, checkbox, switch, priority pill, day chip, section label, empty state.
+- [x] `views/mod.rs`: sidebar + content pane shell, section navigation, theme toggle, settings button; `app.rs` owns state, navigation and shortcuts (section switching, new item, save).
+- **Done when:** shell renders headlessly in dark and light; clicking sidebar rows switches views in a headless test.
+
+### Step 4 — Notes
+- [x] Sidebar page list with search filter, pin/unpin, new note, delete selected with focus/selection fallback.
+- [x] Page editor: title `text_input`, multi-line body `text_input` (`.return_inserts_newline(true)`), updated timestamp, autosave via `poll` + debounce, save indicator.
+- [x] Write/Preview toggle with `markdown.rs` renderer and unit tests for every supported construct.
+- [x] Empty state + placeholder copy; keyboard/focus polish.
+- **Done when:** headless tests create, type into, switch, pin, delete, search, and preview notes; snapshots reviewed.
+
+### Step 5 — To-dos
+- [x] Add-input (Enter submits, clears field, keeps focus), checkbox toggle with animation, inline edit, delete, All/Active/Done filter chips, `Clear completed`, progress bar and counts.
+- [x] Empty states for no to-dos / no matches.
+- **Done when:** headless tests add, toggle, edit, filter, clear and delete items; snapshots reviewed.
+
+### Step 6 — Alarms: editor, list, ringing, snooze, sound
+- [x] Alarms page: current local time, next-alarm summary, cards grouped/sorted by next occurrence, enable switches, edit/delete, priority pill, repeat-day summary, live countdown.
+- [x] Editor (inline panel or dialog): 24h time input with steppers + validation, label, priority selector with colour/label and **Test sound**, weekday chips, one-shot vs repeat explained, Save/Cancel; keyboard friendly.
+- [x] Poll-driven scheduling with Rune wake API; ring overlay with big time, label, priority colour/name, Snooze 5 min, Dismiss; queued due alarms; sound loop and stop; audio-unavailable note.
+- [x] Editor/create/delete disable/enable clears stale snoozes; dismissing advances one-shots.
+- **Done when:** headless tests create an alarm, verify next-occurrence text, simulate clock reaching due time (poll + clock injection), see the ring overlay, snooze, re-ring, dismiss, and verify distinct priorities/sounds; snapshots of every priority ring state reviewed.
+
+### Step 7 — Settings, shortcuts, polish
+- [x] Settings dialog: theme (System/Dark/Light), volume, mute, data path; persisted.
+- [x] Global shortcuts: section switching, new item, save, Esc; verify they don't steal typing inside text fields.
+- [x] Motion: row hover/press feedback, spring switch and checkbox, animated progress/volume bars and colour transitions (Rune applies its reduce-motion handling).
+- [x] Accessibility pass: roles/labels/checked/selected/invalid, focus order, live announcements for save/ring/snooze.
+
+### Step 8 — Headless verification suite
+- [x] Scenes registered on `AppSpec`: `notes`, `preview`, `light`, `todos`, `todos-light`, `todos-empty`, `alarms`, `alarms-light`, `alarm-editor`, `new-alarm`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`, `ring-high`, `ring-critical`, `settings`, `settings-light`, `empty` (19 scenes).
+- [x] `tests/headless.rs`: end-to-end flows via `App::headless_runtime` (navigation, notes CRUD/search/preview, todos, alarms ringing/snooze/dismiss, persistence of settings in state, accessibility JSON assertions).
+- [x] CLI scripted checks in `scripts/headless/` driven by `--script` (typing into editors, clicking controls, advancing to ring states) and `--tree` JSON assertions.
+- [x] `scripts/verify.sh`: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, snapshot generation to `docs/screenshots/`, tree checks. Run it clean.
+
+### Step 9 — Docs, packaging, release check
+- [x] `README.md`: what Sol is, annotated screenshots, features, shortcuts, alarm priority/sound table, data locations, build/run/test instructions, Linux prerequisites, Windows notes, limitations.
+- [x] `.github/workflows/ci.yml`: Ubuntu + Windows matrix running fmt/clippy/tests/release build (local file only; never pushed without approval).
+- [x] Release build on Linux; install to `~/.local/bin/sol` + user `.desktop` entry via `scripts/install-linux.sh`; run the release binary headlessly or launch-smoke it.
+- [x] Final pass: tick every checkbox, append results/known gaps (e.g. Windows not executable on this host) to this plan, final verification run.
+
+## 4. Verification checklist (definition of done)
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` all clean.
+- Headless PNG snapshots exist and were visually inspected for: Notes (dark + light + preview + empty), To-dos (populated + empty + filtered), Alarms (populated + editor + each of the 4 ringing priorities + snoozed), Settings, and the ring overlay over the app.
+- Headless element trees (`--tree`) confirm keyed controls, labels/roles and expected text for each state.
+- Scripted input runs (`--script`) exercise real clicks and typing through Rune's runtime, not just direct state mutation.
+- `App::headless_runtime` integration tests cover the three feature areas end to end, including the alarm ring → snooze → ring → dismiss lifecycle with deterministic clocks.
+- Persistence verified against a temp `RUNE_DIRS_ROOT` (save → reload → identical store; corrupt file recovery).
+- Sound synthesis and scheduling are unit-tested with fixed clocks; no real audio device is required for any test.
+- Release binary builds and installs on Linux; Windows support is by construction + CI config, explicitly called out as not locally executable on this host.
+
+## 5. Risks and mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Rune is pre-release; APIs can differ from assumptions | Pin the studied `dev` rev; consult `docs/api-index.md` and examples in the repo before each subsystem; compile and snapshot early. |
+| First Rune build is slow (large GPU stack) | Keep dependencies minimal; warm the build in Step 0; use `cargo check` while iterating, full builds at step gates. |
+| Audio device missing/blocked (CI, containers, Windows without WASAPI feature) | Silent fallback in headless; interactive failures show an "audio unavailable" note while the visual alarm still rings. Synth logic is pure and tested without any device. |
+| Local-time / DST bugs | Scheduling is pure on `NaiveDateTime` and converted through `chrono::Local` at the boundary (handling ambiguous/nonexistent local times safely); exhaustive fixed-date tests. |
+| Autosave + TextEdit sync bugs (lost keystrokes, clobbered drafts) | Drafts live in `State` keyed by id; single sync point in `poll`; tests for typing, switching notes, and structural edits. |
+| Headless runs touching real user data or non-deterministic clock | Headless init uses demo fixture with persistence/audio disabled; scene timestamps derived from fixtures, not wall clock. |
+| Windows differences untestable locally | Zero platform-specific app code; rely on Rune's Windows windowing/audio backends; add Windows CI workflow; document what was and wasn't run. |
+
+## 6. Progress log
+
+| Step | Status | Notes |
+| --- | --- | --- |
+| 0 Scaffold & pin | ✅ done | Rune pinned & built in ~2 min; baseline snap/tree/test green. |
+| 1 Model & storage | ✅ done | 13 model/storage unit tests green. |
+| 2 Alarm & sound logic | ✅ done | 14 alarm/sound unit tests green. |
+| 3 Shell, theme, icons | ✅ done | Dark + light palettes, 25 vector icons, shared widgets, sidebar shell; snapshots reviewed. |
+| 4 Notes | ✅ done | Editor, preview, pin/delete/search, autosave drafts; scripted typing flow green. |
+| 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
+| 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
+| 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
+| 8 Headless verification | ✅ done | 82 unit + 15 integration tests, 23 scene snaps + 4 scripted flows, 536 tree assertions; verify.sh green. |
+| 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
+## 7. Addendum — launch at startup (requested after plan approval)
+
+The user asked that the app open on startup (on Windows at least). Added cross-platform launch-at-sign-in,
+enabled by default:
+
+- [x] `src/autostart.rs`: Windows per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value
+      `Sol` = quoted executable path via `winreg` (create/overwrite on enable, delete on disable,
+      idempotent, errors surfaced); Linux freedesktop XDG autostart entry
+      `$XDG_CONFIG_HOME/autostart/sol.desktop` (default `~/.config/autostart/sol.desktop`) with proper
+      `Exec` quoting/escaping.
+- [x] `Settings.open_at_startup: bool` (default `true`, serde default for older `store.json` files).
+- [x] Real interactive sessions reconcile the OS entry on startup and apply toggles immediately
+      (`State::reconcile_autostart` / `toggle_open_at_startup`); headless, demo and test fixtures never
+      touch OS startup state.
+- [x] Settings dialog row "Open Sol at startup" with switch (`autostart-switch`), platform hint and
+      inline error text (`autostart-error`).
+- [x] `scripts/install-linux.sh` writes the XDG autostart entry for `~/.local/bin/sol` (skippable with
+      `--no-autostart`).
+- [x] Tests: pure quoting/entry unit tests, enable/disable round-trips, old-settings migration,
+      demo-mode toggle test, integration test toggling the switch through the headless runtime, tree
+      assertions for the new settings switch.
+- [x] Cross-compile check: `cargo check --target x86_64-pc-windows-gnu --lib --tests` passes, covering
+      the `#[cfg(windows)]` registry code and its Windows-only test.
+- [x] Rebuilt release on Linux, installed it, confirmed the installed app registers
+      `~/.config/autostart/sol.desktop` when launched, and ran a short launch smoke test.
+- **Not verifiable on this host:** executing the Windows registry write and observing Windows start
+  the app after sign-in; covered by CI (`windows-latest`: `cargo test` runs the registry round-trip
+  test in an isolated `HKCU\Software\Sol\AutostartTest-*` key) once the workflow is pushed.
+## 8. Results (final)
+
+- **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  **82 unit tests + 15 headless integration tests** (`App::headless_runtime`), 23 scene snapshots,
+  4 scripted-input flows, and **536** element/accessibility-tree assertions across 11 scenes.
+- **Screenshots:** 27 PNGs in `docs/screenshots/` (including `notes-edit.png`, `alarm-calendar.png`,
+  `update-available.png`, `settings-update.png`) (dark + light, default Preview, Edit toolbar, empty
+  states, alarm editor, snoozed list, all four ringing priorities, settings with startup toggle, and
+  4 scripted flows).
+- **Release + install (Linux):** `cargo build --release` → 52 MB binary installed to `~/.local/bin/sol`,
+  with `~/.local/share/applications/sol.desktop`, `~/.local/share/icons/hicolor/scalable/apps/sol.svg`,
+  and `~/.config/autostart/sol.desktop`. `desktop-file-validate` passes. A short real launch stayed
+  alive (timeout-killed after 5 s) and re-created the autostart entry after it was removed by hand.
+- **Launch at startup:** done post-approval (Section 7). Windows uses `HKCU\...\Run` → `Sol`;
+  Linux uses XDG autostart. Default is on, toggle in Settings, installer supports `--no-autostart`.
+- **Icon / branding:** the user-supplied `assets/SOL logo.svg` (blue rounded square, white S) is installed as
+  the launcher icon on Linux (scalable SVG plus 64/128/256/512 PNGs), rendered to `assets/icons/sol.ico`
+  for Windows packaging, and embedded as the in-app sidebar brand mark (`brand-logo`) via Rune's
+  `ImageCache` (decoded in `AppSpec::setup`). All scene and flow screenshots were regenerated with it.
+- **Windows verification status:** the full library and tests, including the `#[cfg(windows)]` `winreg`
+  code and Windows-only registry round-trip test, **type-check for Windows** with
+  `cargo check --target x86_64-pc-windows-gnu --lib --tests`. Actually linking/running `sol.exe` and
+  observing Windows launch Sol at sign-in still requires a Windows host or the included CI workflow;
+  that could not be executed on this Linux machine.
+- **Known limits:** alarms ring while Sol is open; headless/demo runs never touch the real store,
+  fonts aside, audio or OS startup entries; CI workflow is a local file (nothing was pushed).
+## 9. Addendum — AppImage & Windows .exe CI packaging (requested after plan approval)
+
+- [x] `scripts/build-appimage.sh`: builds/packages `dist/Sol-<version>-x86_64.AppImage` from a standard
+      AppDir (release binary, AppRun, desktop entry, SOL logo SVG + 64–512 px PNGs, AppStream metadata)
+      using the official `appimagetool` with `APPIMAGE_EXTRACT_AND_RUN=1` (no FUSE needed to build).
+- [x] AppImage-aware startup: `autostart::launch_target` registers the AppImage file itself (from
+      `$APPIMAGE`) instead of the ephemeral mount path; unit-tested.
+- [x] `.github/workflows/ci.yml`: Linux tests/verification → AppImage build + structure check + artifact
+      `Sol-Linux-x86_64-AppImage`; Windows fmt/clippy/tests (incl. registry test) + release build →
+      artifact `Sol-Windows-x64` with `Sol.exe` and `Sol-0.1.0-Windows-x64.zip`.
+- [x] `.github/workflows/release.yml`: tag `v*` or manual dispatch builds both on native runners and
+      creates/updates a GitHub Release with the AppImage and Windows zip.
+- [x] Local AppImage verification: built 23 MB AppImage, extracted structure, compared embedded binary
+      and icon to the release build, and ran it for real with an isolated config — it stayed running and
+      wrote an autostart entry pointing at the AppImage path itself.
+- [ ] Workflows executed on GitHub (requires pushing — not done without explicit approval; no remote exists yet).
+## 10. Addendum — calendar date picker for alarms (requested after plan approval)
+
+The user asked where the calendar is for choosing an alarm date. Added a real date picker:
+
+- [x] Model: `Alarm.once_date: Option<NaiveDate>` (serde ISO date, `#[serde(default)]` so old
+      `store.json` files still load). One-shot alarms with a date fire exactly once on that local date;
+      expired ones never roll over or fire late. Weekly alarms ignore it.
+- [x] Scheduling: `next_occurrence_dated` / `occurrence_after` use the chosen date when present;
+      `format_due` adds the year when the ring falls in another year.
+- [x] Editor: a **DATE** row for one-shot alarms showing `Today · Fri, Dec 25, 2026` (or weekday + date),
+      opening a month calendar popup with previous/next month navigation, weekday header, today outline,
+      accent-filled selected day, muted non-clickable past days, quick **Today** button, Esc/click-outside
+      dismissal, and focus return. Weekly repeat hides the date row; **Once** brings it back.
+- [x] Validation: saving a one-shot alarm whose chosen date+time is not in the future is rejected with
+      “Pick a date and time in the future.” and the editor stays open.
+- [x] Tests: unit tests for fixed-date occurrences, expiry, serialization/migration, default date,
+      month shifting, editor validation and save/clear; a headless integration test drives the whole
+      calendar flow (open, navigate Dec 2026 → Jan 2027 → Nov 2026 → Dec 2026, Esc closes only the
+      calendar, pick the 28th, reject past time, save, verify the card shows “Mon, 09:30”, edit prefill,
+      weekly hides the date row). New scene `alarm-calendar` + 42 more tree checks → **419** total.
+- Local verification: `scripts/verify.sh` green (72 tests); snapshots reviewed.
+- **Follow-up fix (user: “The calendar is not there in the edit alarm”):** the Date row was hidden
+  whenever weekly repeat days were selected, so editing a normal weekly alarm showed no calendar.
+  The row is now always present in New and Edit alarm: one-shot alarms use it as the exact date
+  (as before); repeating alarms show it as **Start date**, and the weekly schedule only starts on or
+  after that date (`next_occurrence_dated` skips earlier weekdays). Added a unit test for start-date
+  scheduling, extended the headless edit-alarm test to open the calendar from an existing weekly
+  alarm and move its start date to Jan 5 2027, and asserted `alarm-date` in the `alarm-editor` scene
+  (446 tree checks total). Screenshots `alarm-editor.png` and `alarm-calendar.png` reviewed.
+## 11. Addendum — to-do priorities, sorting & vanish-on-complete (requested after plan approval)
+
+- [x] Model: `Todo.priority: Priority` (serde default Medium so old stores migrate), `Priority::next`,
+      `Store::add_todo_with_priority`, `Store::cycle_todo_priority`, `Settings.todo_sort`
+      (`Priority` default / `Manual`, persisted), `TodoFilter` simplified to `Active` / `Completed` (Active
+      is the default and hides completed to-dos).
+- [x] Add row: priority pill (`todo-priority-add`) cycles Medium → High → Critical → Low → Medium and
+      returns focus to the input; new to-dos get that priority.
+- [x] Rows: coloured priority pill (`todo-priority-{id}`, click cycles priority, Priority sort re-sorts
+      immediately), checkbox, title, edit, delete. In Manual sort, up/down buttons (`todo-up-{id}`,
+      `todo-down-{id}`) swap the row with its visible neighbour, skipping completed rows.
+- [x] Completing an active to-do fades the row out (Rune `Transition::opacity` with 0.16–0.18 s curves)
+      and removes it from Active; its counts move to Completed, where it reappears. Un-ticking under
+      Completed sends it back to Active. `Clear completed` empties Completed.
+- [x] Seed data now carries all four priorities and stays deterministic; IDs unchanged.
+- [x] Tests: unit tests for priority cycling, priority sorting with stable ties, manual reordering that
+      skips completed rows, completion moving between lists; rewritten headless integration test covering
+      the whole flow (default Active/Priority view, adding High and Critical tasks, completing → vanish
+      from Active after fade, Completed order, un-tick → back to Active, pill re-sort, Manual sort and
+      up/down reordering, inline edit, delete, clear completed, empty Completed state). Updated scripted
+      flow `scripts/headless/todos.json` now cycles priorities, adds three tasks, completes one and
+      opens Completed; tree checks now assert priority order, hidden completed rows, sort/reorder
+      controls and priority labels (total **419** assertions).
+- Local verification: `scripts/verify.sh` green (**73 tests**); `todos-dark.png`, `flow-todos.png`
+  and other todo screenshots reviewed.
+## 12. Addendum — live alarm countdown (requested after plan approval)
+
+- [x] `format_countdown` now includes seconds for anything under an hour (`in 45s`, `in 14m 05s`,
+      `in 59m 30s`) and zero-padded minutes for hours (`in 3h 05m`); day/hour output is unchanged.
+- [x] `State` tracks `last_second`; `poll` marks the view dirty when the wall-clock second advances
+      while a live countdown is on screen (soonest active/snoozed ring less than an hour away).
+- [x] Real sessions wake themselves on the next wall-clock second boundary (`WAKE_CLOCK` via
+      `wake_at_unix_key`) while a live countdown is visible; with no countdown or only long-range waits
+      they wake on the next minute boundary instead, and the ring loop still pumps every 120 ms.
+- [x] New headless integration test: fixture countdown reads `in 59m 30s`, then `in 59m 29s` one second
+      later with no input, ticks `in 45s` → `in 44s` near the ring time, still fires at 09:30, and a
+      real-time session with a snoozed alarm arms its next wake within 1.1 s.
+- Local verification: `scripts/verify.sh` green (**74 tests**); snapshots regenerated and reviewed.
+
+## 13. Addendum — in-app automatic updates from GitHub Releases (requested after plan approval)
+
+- [x] `src/updater.rs`: GitHub `releases/latest` check (ureq; rustls on Linux, native Schannel on Windows so the Windows target needs no C toolchain), version comparison, platform
+      asset selection (`Sol-<ver>-Windows-x64.exe`, `Sol-<ver>-x86_64.AppImage`, `Sol-<ver>-x86_64-linux`),
+      streaming download to `<data>/updates/`, verification (size, MZ/ELF magic, optional GitHub
+      `sha256:` digest), helper plan/args and the helper itself (atomic replace with retry loop for
+      Windows, relaunch, cleanup).
+- [x] `main.rs` intercepts `--sol-apply-update <target> <source> [--launch]` before Rune starts, so the
+      downloaded new binary performs the replacement and relaunch without uninstall/reinstall.
+- [x] Background workers in `State` (mpsc + Rune `Waker`): startup check and 6-hourly re-check in real
+      sessions only; manual checks via Settings work anywhere for tests (API base/repo/download dir
+      overrides). Demo/headless/test fixtures never make network calls on their own and refuse to
+      replace binaries.
+- [x] UI: sidebar **Update vX available** card with **Update to vX** button (switches to
+      **Downloading…** then **Restart & update**), and Settings → **Updates** section with running
+      version, status, **Check for updates** / **Update now** / **Restart & update**. New scenes
+      `update-available` and `settings-update` with tree assertions.
+- [x] Release wiring: CI/release workflows build with `SOL_UPDATE_REPO=${{ github.repository }}`, publish
+      `Sol-<ver>-x86_64.AppImage`, `Sol-<ver>-x86_64-linux`, `Sol-<ver>-Windows-x64.exe` and the zip;
+      `scripts/build-appimage.sh` also stages the standalone Linux binary.
+- [x] Tests: 8 new updater unit tests (versions, asset matching, sanitized paths, magic/digest/size
+      verification, helper args/plan/replacement, SHA-256 vector) + 2 headless integration tests using a
+      local mock GitHub API server (Update button + Settings status → mock download → Restart & update;
+      up-to-date and 404 paths). Helper mode was also exercised end-to-end with the real compiled binary.
+- [x] Docs: README “Updating from GitHub Releases”, release process, repo configuration, artifact names.
+- [ ] Actual update against a real GitHub release and the Windows `.exe` replace/relaunch need a pushed
+      repo + a real Windows host (CI covers them); not executed from this Linux machine.
+
+## 14. Addendum — formatting shortcuts, kbd hints & Preview by default (requested after plan approval)
+
+The user noted that most users don't know Markdown and asked for Markdown shortcuts plus `kbd` hints,
+with the formatted Preview shown by default instead of raw Markdown.
+
+- [x] **Preview by default:** `State.note_preview` starts `true`, selecting any page opens its formatted
+      Preview, the default scene `notes` renders Preview, and the meta line says `Preview` / `Editing`
+      instead of `Markdown ready`. A brand-new empty page still opens in **Edit** (title focused) so you
+      can start typing immediately; an empty page's Preview shows a **Start writing** button that jumps
+      into Edit and focuses the body. Old `Write` tab is now labelled **Edit** (keys unchanged).
+- [x] **Formatting bar in Edit mode** (`src/format.rs` + `views/notes.rs`): Bold, Italic, Inline code,
+      Code block, Heading 1, Heading 2, Bullet list, Numbered list, Checklist and Quote. Each compact
+      button shows its glyph, accessible label, description and `shortcut_hint`, plus a visible `kbd`
+      keycap chip (`kbd_chip` in widgets, `KBD` style in theme). Buttons act on the current selection or
+      caret line(s), preserve/update the selection sensibly, return focus to the body and toggle the
+      style off when pressed again; indentation is preserved.
+- [x] **Keyboard shortcuts** (`format::shortcut_action`, captured in the body editor's `on_input_key`
+      before `TextEdit` treats Ctrl+B/I/E as caret/edit commands): `Ctrl+B` bold, `Ctrl+I` italic,
+      `Ctrl+E` inline code, `Ctrl+Shift+E` code block, `Ctrl+Shift+1/2/3` headings, `Ctrl+Shift+8` bullet,
+      `Ctrl+Shift+7` numbered, `Ctrl+Shift+9` checklist, `Ctrl+Shift+Q` quote. Shifted digit symbols
+      (`!`, `@`, `#`, `&`, `*`, `(`) are accepted too for keyboard layouts that send the logical key.
+      `Ctrl+Shift+P` toggles Preview ↔ Edit from the body or app-wide; Preview shows a `Ctrl+Shift+P`
+      `kbd` hint underneath and the tabs describe the shortcut.
+- [x] **Preview parser:** added `*italic*` and nested emphasis via a run-based emphasis matcher
+      (`***bold italic***`, `**bold *and italic***`, bold around code). `InlineSpan` gained `italic`;
+      `inline_el` now splits at every span boundary and merges overlapping styles into single Rune spans
+      (so bold + italic + code combine instead of overwriting each other).
+- [x] **Content:** the welcome note's first bullet and closing paragraph now explain the default
+      Preview, the Edit tab / Ctrl+Shift+P, and the formatting bar instead of telling users to learn
+      Markdown; the seeded to-do says “Try Edit mode in Welcome to Sol”.
+- [x] **Tests:** 10 unit tests in `format` (selection wrapping/toggling, empty-pair insert/remove,
+      italic-vs-bold marker detection, internal marker stripping, headings replace/toggle, multi-line
+      lists/numbered/checklist/quote, indentation, code block wrap/unwrap and shortcut mapping), markdown
+      tests for italic/nesting, and a new headless integration test `notes_formatting_toolbar_kbd_hints_and_shortcuts`
+      (default Preview + kbd hint + no raw markers, Ctrl+Shift+P to Edit, all 10 toolbar buttons with
+      labels/shortcuts/descriptions, Ctrl+B then Ctrl+I producing `***quiet***` rendered without
+      markers, empty-page Start writing, toolbar multi-line transforms and toggle-off, code block,
+      inline code toggle, Ctrl+Shift+8 toggle, Ctrl+Shift+P back to Preview). Existing notes tests were
+      updated for Preview-by-default. New scene `notes-edit` (`notes-edit.png`); tree checks updated and
+      extended (11 scenes, **536** assertions).
+- [x] **Docs:** README feature list, shortcut table, architecture tree, scene list, counts; PLAN log.
+- Local verification: `scripts/verify.sh` green (**82 unit + 15 integration = 97 tests**, 23 scene
+  snapshots, 4 scripted flows, 536 tree assertions); snapshots `notes-dark.png`, `notes-preview.png`,
+  `notes-edit.png`, `notes-light.png`, `flow-notes.png` visually reviewed in dark and light themes.

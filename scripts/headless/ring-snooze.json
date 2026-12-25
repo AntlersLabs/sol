@@ -1,0 +1,7 @@
+{
+  "events": [
+    {"t": 0.25, "type": "tap", "key": "ring-snooze"},
+    {"t": 0.55, "type": "mark", "name": "snoozed"},
+    {"t": 0.75, "type": "mark", "name": "end"}
+  ]
+}

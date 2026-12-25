@@ -1,0 +1,1191 @@
+//! Alarms: the list with live countdowns, the create/edit modal and the ringing overlay.
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Weekday};
+use rune::tok::motion;
+use rune::{Align, Color, Cursor, El, ScrollSpec, TextStyle, Tx, col, el, row, text, text_input};
+
+use crate::app::{Ring, State};
+use crate::icons::{Icon, icon};
+use crate::model::*;
+use crate::theme::*;
+use crate::widgets::*;
+
+const DAY_CHIP: TextStyle = TextStyle::new(12.5, 600.0);
+const DAY_CELL: TextStyle = TextStyle::new(13.0, 500.0);
+const DAY_CELL_SELECTED: TextStyle = TextStyle::new(13.0, 700.0);
+
+pub fn view(s: &State, p: &Palette) -> El {
+    let now = s.now_ms();
+    let (hour, minute) = s.current_hour_minute(now);
+    let clock = format_time_hm(hour, minute);
+
+    let toolbar = row()
+        .key("alarms-toolbar")
+        .w_full()
+        .h(54.0)
+        .px(44.0)
+        .center_y()
+        .justify_between()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .child(
+            row()
+                .gap(7.0)
+                .center_y()
+                .child(icon(Icon::Bell, 14.0, p.text_tertiary))
+                .child(text("Alarms").font(LABEL).color(p.text_secondary)),
+        )
+        .child(
+            button("new-alarm", "New alarm", Some(Icon::Plus), true, p)
+                .on_press(|s: &mut State| s.open_new_alarm()),
+        );
+
+    let heading = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(24.0)
+        .child(
+            col()
+                .gap(4.0)
+                .child(text("Alarms").font(PAGE_TITLE).color(p.text))
+                .child(text(long_date(now)).font(BODY_MD).color(p.text_secondary)),
+        )
+        .child(
+            col()
+                .items_end()
+                .gap(0.0)
+                .child(text(clock).key("alarms-clock").font(CLOCK).color(p.text))
+                .child(text("Local time").font(CAPTION).color(p.text_tertiary)),
+        );
+
+    let banner = next_alarm_banner(s, now, p);
+
+    let enabled_count = s.store.alarms.iter().filter(|a| a.enabled).count();
+    let total = s.store.alarms.len();
+    let list_header = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(section_label("Your alarms", p))
+        .child(
+            text(format!("{enabled_count} enabled · {total} total"))
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        );
+
+    let mut list = col().key("alarm-list").w_full().gap(8.0);
+    if total == 0 {
+        list = list.child(empty_state(
+            Icon::Bell,
+            "No alarms yet",
+            "Create an alarm, pick a priority, and Sol will wake you with a sound that matches its urgency.",
+            p,
+        ));
+    } else {
+        for alarm in s.alarms_in_order(now) {
+            list = list.child(alarm_row(s, alarm, now, p));
+        }
+    }
+
+    let page = col()
+        .key("alarms-page")
+        .w_full()
+        .max_w(CONTENT_MAX_W)
+        .gap(20.0)
+        .child(heading)
+        .child(banner)
+        .child(col().w_full().gap(10.0).child(list_header).child(list));
+
+    col()
+        .key("alarms-view")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(toolbar)
+        .child(
+            col()
+                .key("alarms-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .w_full()
+                        .items_center()
+                        .px(48.0)
+                        .pt(34.0)
+                        .pb(72.0)
+                        .child(page),
+                ),
+        )
+}
+
+fn next_alarm_banner(s: &State, now: i64, p: &Palette) -> El {
+    let Some((at, alarm)) = s.soonest_alarm(now) else {
+        return row()
+            .key("next-alarm")
+            .w_full()
+            .gap(14.0)
+            .center_y()
+            .px(18.0)
+            .py(16.0)
+            .radius(12.0)
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .child(
+                el().size(40.0, 40.0)
+                    .radius(11.0)
+                    .fill(p.panel_hover)
+                    .center()
+                    .child(icon(Icon::Bell, 19.0, p.text_tertiary)),
+            )
+            .child(
+                col()
+                    .gap(2.0)
+                    .child(section_label("Next alarm", p))
+                    .child(text("No alarms scheduled").font(TITLE_MD).color(p.text))
+                    .child(
+                        text("Enable an alarm or create a new one.")
+                            .font(CAPTION)
+                            .color(p.text_tertiary),
+                    ),
+            );
+    };
+    let color = p.priority(alarm.priority);
+    row()
+        .key("next-alarm")
+        .w_full()
+        .gap(14.0)
+        .center_y()
+        .px(18.0)
+        .py(16.0)
+        .radius(12.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .child(
+            el().size(40.0, 40.0)
+                .radius(11.0)
+                .fill(p.priority_soft(alarm.priority))
+                .center()
+                .child(icon(Icon::Bell, 19.0, color)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(section_label("Next alarm", p))
+                .child(
+                    text(format!("{} · {}", alarm.time_text(), display_label(alarm)))
+                        .font(TITLE_MD)
+                        .color(p.text)
+                        .truncate(),
+                ),
+        )
+        .child(
+            col()
+                .items_end()
+                .gap(2.0)
+                .child(text(format_due(at, now)).font(LABEL).color(p.text))
+                .child(
+                    text(format!(
+                        "{} · {} priority",
+                        format_countdown(at, now),
+                        alarm.priority.label()
+                    ))
+                    .font(CAPTION)
+                    .color(color),
+                ),
+        )
+}
+
+fn alarm_row(s: &State, alarm: &Alarm, now: i64, p: &Palette) -> El {
+    let id = alarm.id;
+    let enabled = alarm.enabled;
+    let on = alarm.enabled;
+    let label = display_label(alarm);
+    let time_color = if enabled { p.text } else { p.text_tertiary };
+    let detail = if !enabled {
+        format!("Off · {}", alarm.repeat.label())
+    } else if let Some(snooze) = alarm.snooze_until_ms {
+        format!(
+            "Snoozed · rings {} ({})",
+            format_due(snooze, now),
+            format_countdown(snooze, now)
+        )
+    } else if let Some(next) = s.next_ring(alarm, now) {
+        format!(
+            "{} · {} · {}",
+            alarm.repeat.label(),
+            format_due(next, now),
+            format_countdown(next, now)
+        )
+    } else {
+        alarm.repeat.label()
+    };
+
+    row()
+        .key(format!("alarm-row-{id}"))
+        .role("group")
+        .label(format!("Alarm {}: {label}", alarm.time_text()))
+        .w_full()
+        .center_y()
+        .gap(12.0)
+        .px(14.0)
+        .py(12.0)
+        .radius(12.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .motion(motion::SNAPPY)
+        .child(
+            row().w(82.0).shrink_by(0.0).items_center().child(
+                text(alarm.time_text())
+                    .font(ALARM_TIME)
+                    .color(time_color)
+                    .truncate(),
+            ),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text(label.clone())
+                                .key(format!("alarm-label-{id}"))
+                                .font(BODY_STRONG)
+                                .color(if enabled { p.text } else { p.text_secondary })
+                                .truncate(),
+                        )
+                        .child(if alarm.snooze_until_ms.is_some() {
+                            badge("Snoozed", p)
+                        } else if !enabled {
+                            badge("Off", p)
+                        } else {
+                            el()
+                        }),
+                )
+                .child(
+                    text(detail)
+                        .key(format!("alarm-detail-{id}"))
+                        .font(CAPTION)
+                        .color(p.text_secondary)
+                        .truncate(),
+                ),
+        )
+        .child(priority_pill(alarm.priority, p))
+        .child(
+            toggle_switch(
+                format!("alarm-switch-{id}"),
+                format!("Enable alarm {label}"),
+                on,
+                p,
+            )
+            .on_press(move |s: &mut State| s.toggle_alarm(id, !enabled)),
+        )
+        .child(
+            compact_icon_button(format!("alarm-edit-{id}"), "Edit alarm", Icon::Edit, p)
+                .on_press(move |s: &mut State| s.open_edit_alarm(id)),
+        )
+        .child(
+            compact_icon_button(format!("alarm-delete-{id}"), "Delete alarm", Icon::Trash, p)
+                .on_press(move |s: &mut State| s.delete_alarm(id)),
+        )
+}
+
+/// The create/edit alarm modal.
+pub fn editor_overlay(s: &State, p: &Palette) -> El {
+    let Some(ed) = &s.alarm_editor else {
+        return el();
+    };
+    let editing = ed.id.is_some();
+    let title = if editing { "Edit alarm" } else { "New alarm" };
+    let priority = ed.priority;
+    let color = p.priority(priority);
+    let has_error = ed.error.is_some();
+    let repeat = ed.repeat;
+    let return_focus = match ed.id {
+        Some(id) => format!("alarm-edit-{id}"),
+        None => "new-alarm".to_string(),
+    };
+
+    let time_field = text_input(&ed.time_buf, TIME_INPUT)
+        .key("alarm-time")
+        .label("Alarm time, 24-hour HH:MM")
+        .placeholder("HH:MM", p.text_tertiary)
+        .color(p.text)
+        .caret(p.accent, p.accent_soft)
+        .required(true)
+        .invalid(has_error)
+        .single_line()
+        .align_y(Align::Center)
+        .w(108.0)
+        .h(54.0)
+        .px(10.0)
+        .radius(10.0)
+        .fill(p.panel)
+        .border(1.0, if has_error { p.danger } else { p.border_strong })
+        .focus_border(p.accent)
+        .on_edit_opt(|s: &mut State| s.alarm_editor.as_mut().map(|e| &mut e.time_buf))
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            if s.save_alarm_editor() {
+                tx.instant();
+            }
+        });
+
+    let hour_group = row()
+        .gap(4.0)
+        .center_y()
+        .child(text("Hour").font(CAPTION).color(p.text_tertiary))
+        .child(
+            icon_button(
+                "alarm-hour-down",
+                "Decrease hour",
+                Icon::ChevronDown,
+                32.0,
+                16.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|s: &mut State| s.alarm_edit_step(-60)),
+        )
+        .child(
+            icon_button(
+                "alarm-hour-up",
+                "Increase hour",
+                Icon::ChevronUp,
+                32.0,
+                16.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|s: &mut State| s.alarm_edit_step(60)),
+        );
+
+    let minute_group = row()
+        .gap(4.0)
+        .center_y()
+        .child(text("5 min").font(CAPTION).color(p.text_tertiary))
+        .child(
+            icon_button(
+                "alarm-minute-down",
+                "Subtract 5 minutes",
+                Icon::ChevronDown,
+                32.0,
+                16.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|s: &mut State| s.alarm_edit_step(-5)),
+        )
+        .child(
+            icon_button(
+                "alarm-minute-up",
+                "Add 5 minutes",
+                Icon::ChevronUp,
+                32.0,
+                16.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|s: &mut State| s.alarm_edit_step(5)),
+        );
+
+    let time_section = col()
+        .w_full()
+        .gap(8.0)
+        .child(section_label("Time · 24-hour", p))
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .center_y()
+                .child(time_field)
+                .child(hour_group)
+                .child(minute_group),
+        );
+
+    // The calendar date is always available: the exact date for one-shot alarms, or the start
+    // date from which a repeating alarm's weekly schedule applies.
+    let once = repeat.once();
+    let date_title = if once { "Date" } else { "Start date" };
+    let date_a11y = if once {
+        "Alarm date"
+    } else {
+        "Alarm start date"
+    };
+    let today = crate::app::today_local(s.now_ms());
+    let tomorrow = today.succ_opt();
+    let date_display = if ed.date == today {
+        format!("Today · {}", format_date_medium(ed.date))
+    } else if Some(ed.date) == tomorrow {
+        format!("Tomorrow · {}", format_date_medium(ed.date))
+    } else {
+        format_date_medium(ed.date)
+    };
+    let date_block = col()
+        .w_full()
+        .gap(8.0)
+        .child(section_label(date_title, p))
+        .child(
+            row()
+                .key("alarm-date")
+                .role("button")
+                .label(format!(
+                    "{date_a11y}: {}. Open calendar",
+                    format_date_long(ed.date)
+                ))
+                .focusable(true)
+                .focus_on_press()
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .w_full()
+                .h(46.0)
+                .px(12.0)
+                .gap(10.0)
+                .center_y()
+                .radius(10.0)
+                .fill(p.panel)
+                .border(
+                    1.0,
+                    if ed.calendar_open {
+                        p.accent
+                    } else {
+                        p.border_strong
+                    },
+                )
+                .hover_fill(p.panel_hover)
+                .press_fill(p.panel_press)
+                .motion(motion::SNAPPY)
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.alarm_edit_toggle_calendar();
+                    tx.instant();
+                })
+                .child(icon(Icon::Calendar, 17.0, p.text_secondary))
+                .child(
+                    text(date_display)
+                        .font(BODY_STRONG)
+                        .color(p.text)
+                        .grow(1.0)
+                        .shrink(),
+                )
+                .child(text("Change").font(CAPTION).color(p.text_tertiary))
+                .child(icon(Icon::ChevronDown, 15.0, p.text_tertiary)),
+        );
+
+    let mut when_block = col()
+        .w_full()
+        .gap(14.0)
+        .child(time_section)
+        .child(date_block);
+    if let Some(err) = &ed.error {
+        when_block = when_block.child(
+            text(err.clone())
+                .key("alarm-time-error")
+                .role("alert")
+                .font(LABEL)
+                .color(p.danger)
+                .wrap(),
+        );
+    }
+
+    let label_field = text_input(&ed.label, BODY)
+        .key("alarm-label")
+        .label("Alarm label")
+        .placeholder("What is this alarm for?", p.text_tertiary)
+        .color(p.text)
+        .caret(p.accent, p.accent_soft)
+        .spellcheck(false)
+        .single_line()
+        .align_y(Align::Center)
+        .w_full()
+        .h(38.0)
+        .px(10.0)
+        .radius(9.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .focus_border(p.accent)
+        .on_edit_opt(|s: &mut State| s.alarm_editor.as_mut().map(|e| &mut e.label))
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            if s.save_alarm_editor() {
+                tx.instant();
+            }
+        });
+
+    let mut priority_row = row().w_full().gap(8.0);
+    for pr in Priority::ALL {
+        priority_row = priority_row.child(priority_option(pr, pr == priority, p));
+    }
+    let priority_block = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(section_label("Priority", p))
+                .child(
+                    text(format!("{} · {}", priority.label(), priority.sound_hint()))
+                        .font(CAPTION)
+                        .color(color),
+                ),
+        )
+        .child(priority_row)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text(format!(
+                        "Repeats every {:.1}s while ringing · sounds are synthesized in Rust",
+                        priority.cadence_ms() as f32 / 1000.0
+                    ))
+                    .font(CAPTION)
+                    .color(p.text_tertiary),
+                )
+                .child(
+                    ghost_button("test-sound", "Test sound", Some(Icon::Play), color, p)
+                        .on_press(|s: &mut State| s.preview_alarm_sound()),
+                ),
+        );
+
+    let mut days_row = row().gap(6.0).center_y();
+    for day in DAYS {
+        let selected = repeat.has(day);
+        days_row = days_row.child(
+            el().key(format!("day-{}", short_day(day).to_lowercase()))
+                .role("button")
+                .label(format!(
+                    "{} {}",
+                    weekday_full(day),
+                    if selected { "on" } else { "off" }
+                ))
+                .focus_selected(selected)
+                .a11y_selected(selected)
+                .focusable(true)
+                .focus_on_press()
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .size(34.0, 34.0)
+                .center()
+                .radius(9.0)
+                .fill(if selected { p.accent } else { p.panel })
+                .border(1.0, if selected { p.accent } else { p.border })
+                .hover_fill(if selected {
+                    p.accent_hover
+                } else {
+                    p.panel_hover
+                })
+                .press_fill(p.panel_press)
+                .motion(motion::SNAPPY)
+                .on_press(move |s: &mut State| s.alarm_edit_toggle_day(day))
+                .child(text(day_initial(day)).font(DAY_CHIP).color(if selected {
+                    p.on_accent
+                } else {
+                    p.text_secondary
+                })),
+        );
+    }
+    let repeat_hint = if repeat.once() {
+        format!(
+            "Rings once on {} at {} — then turns itself off.",
+            format_date_medium(ed.date),
+            format_time_hm(ed.hour, ed.minute)
+        )
+    } else if repeat.0 == Repeat::ALL_DAYS {
+        format!(
+            "Repeats every day, starting {}.",
+            format_date_medium(ed.date)
+        )
+    } else if repeat.0 == Repeat::WEEKDAYS {
+        format!(
+            "Repeats on weekdays, starting {}.",
+            format_date_medium(ed.date)
+        )
+    } else if repeat.0 == Repeat::WEEKEND {
+        format!(
+            "Repeats on weekends, starting {}.",
+            format_date_medium(ed.date)
+        )
+    } else {
+        format!(
+            "Repeats on {}, starting {}.",
+            repeat.label(),
+            format_date_medium(ed.date)
+        )
+    };
+    let repeat_block = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(section_label("Repeat", p))
+                .child(
+                    row()
+                        .gap(4.0)
+                        .center_y()
+                        .child(
+                            ghost_button("repeat-everyday", "Every day", None, p.text_secondary, p)
+                                .h(26.0)
+                                .px(8.0)
+                                .on_press(|s: &mut State| {
+                                    s.alarm_edit_set_repeat(Repeat(Repeat::ALL_DAYS))
+                                }),
+                        )
+                        .child(
+                            ghost_button("repeat-once", "Once", None, p.text_secondary, p)
+                                .h(26.0)
+                                .px(8.0)
+                                .on_press(|s: &mut State| s.alarm_edit_set_repeat(Repeat::NONE)),
+                        ),
+                ),
+        )
+        .child(days_row)
+        .child(text(repeat_hint).font(CAPTION).color(p.text_tertiary));
+
+    let mut footer = row().w_full().gap(10.0).center_y().justify_between();
+    if let Some(id) = ed.id {
+        footer = footer.child(
+            ghost_button(
+                "alarm-editor-delete",
+                "Delete alarm",
+                Some(Icon::Trash),
+                p.danger,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.delete_alarm(id);
+                tx.instant();
+            }),
+        );
+    } else {
+        footer = footer.child(el());
+    }
+    footer = footer.child(
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(button("alarm-cancel", "Cancel", None, false, p).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    s.close_alarm_editor();
+                    tx.instant();
+                },
+            ))
+            .child(
+                button(
+                    "alarm-save",
+                    if editing {
+                        "Save changes"
+                    } else {
+                        "Create alarm"
+                    },
+                    Some(Icon::Check),
+                    true,
+                    p,
+                )
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    if s.save_alarm_editor() {
+                        tx.instant();
+                    }
+                }),
+            ),
+    );
+
+    let dialog = col()
+        .key("alarm-editor")
+        .role("dialog")
+        .labelled_by("alarm-editor-title")
+        .w(512.0)
+        .padding(24.0)
+        .gap(16.0)
+        .radius(16.0)
+        .fill(p.canvas)
+        .border(1.0, p.border_strong)
+        .shadow(20.0, 60.0, p.shadow)
+        .modal_tx(true, |s: &mut State, _tx: &mut Tx| s.close_alarm_editor())
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.close_alarm_editor();
+            tx.instant();
+        })
+        .focus_return(return_focus)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(
+                            text(title)
+                                .key("alarm-editor-title")
+                                .role("heading")
+                                .level(2)
+                                .font(TITLE_LG)
+                                .color(p.text),
+                        )
+                        .child(
+                            text("Local time · 24-hour clock · sounds by priority")
+                                .font(BODY_MD)
+                                .color(p.text_secondary),
+                        ),
+                )
+                .child(
+                    icon_button(
+                        "alarm-editor-close",
+                        "Close alarm editor",
+                        Icon::Close,
+                        32.0,
+                        17.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.close_alarm_editor();
+                        tx.instant();
+                    }),
+                ),
+        )
+        .child(when_block)
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(section_label("Label", p))
+                .child(label_field),
+        )
+        .child(priority_block)
+        .child(repeat_block)
+        .child(divider(p))
+        .child(footer);
+
+    el().key("alarm-editor-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(p.scrim)
+        .child(dialog)
+}
+
+/// Month calendar popup used to pick the date of a one-shot alarm.
+pub fn calendar_overlay(s: &State, p: &Palette) -> El {
+    let Some(ed) = s.alarm_editor.as_ref().filter(|ed| ed.calendar_open) else {
+        return el();
+    };
+    let today = crate::app::today_local(s.now_ms());
+    let year = ed.calendar_year;
+    let month = ed.calendar_month;
+    let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
+        return el();
+    };
+    let (next_year, next_month) = crate::app::shift_month(year, month, 1);
+    let next_first = NaiveDate::from_ymd_opt(next_year, next_month, 1).unwrap_or(first);
+    let days_in_month = (next_first - first).num_days().clamp(28, 31) as usize;
+    let offset = first.weekday().num_days_from_monday() as usize;
+    let weeks = (offset + days_in_month).div_ceil(7);
+    let month_title = format!("{} {}", long_month_name(month), year);
+
+    let header = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(
+            row()
+                .gap(4.0)
+                .center_y()
+                .child(
+                    icon_button(
+                        "calendar-prev",
+                        "Previous month",
+                        Icon::ChevronLeft,
+                        32.0,
+                        16.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.alarm_edit_calendar_step(-1)),
+                )
+                .child(
+                    text(month_title.clone())
+                        .key("calendar-month")
+                        .font(TITLE_MD)
+                        .color(p.text)
+                        .w(176.0)
+                        .align(Align::Center),
+                )
+                .child(
+                    icon_button(
+                        "calendar-next",
+                        "Next month",
+                        Icon::ChevronRight,
+                        32.0,
+                        16.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.alarm_edit_calendar_step(1)),
+                ),
+        )
+        .child(
+            icon_button(
+                "calendar-close",
+                "Close calendar",
+                Icon::Close,
+                32.0,
+                16.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.close_alarm_calendar();
+                tx.instant();
+            }),
+        );
+
+    let mut weekdays = row().w_full().gap(2.0);
+    for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+        weekdays = weekdays.child(
+            el().grow(1.0)
+                .h(22.0)
+                .center()
+                .child(text(name).font(CAPTION).color(p.text_tertiary)),
+        );
+    }
+
+    let mut grid = col().key("calendar-grid").w_full().gap(2.0);
+    for week in 0..weeks {
+        let mut week_row = row().w_full().gap(2.0);
+        for column in 0..7 {
+            let index = week * 7 + column;
+            let cell = if index < offset || index >= offset + days_in_month {
+                el().grow(1.0).h(36.0)
+            } else {
+                let day = (index - offset + 1) as u32;
+                let date = NaiveDate::from_ymd_opt(year, month, day).unwrap_or(first);
+                calendar_day_cell(date, date == ed.date, date == today, date < today, p)
+            };
+            week_row = week_row.child(cell);
+        }
+        grid = grid.child(week_row);
+    }
+
+    let footer = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(
+            text(format!("Today · {}", format_date_medium(today)))
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+        .child(
+            ghost_button("calendar-today", "Today", None, p.accent, p)
+                .h(28.0)
+                .px(9.0)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.alarm_edit_pick_date(today);
+                    tx.instant();
+                }),
+        );
+
+    let card = col()
+        .key("alarm-calendar")
+        .role("dialog")
+        .label(format!("Choose alarm date. Showing {month_title}."))
+        .w(368.0)
+        .padding(18.0)
+        .gap(10.0)
+        .radius(16.0)
+        .fill(p.canvas)
+        .border(1.0, p.border_strong)
+        .shadow(20.0, 60.0, p.shadow)
+        .modal_tx(true, |s: &mut State, _tx: &mut Tx| s.close_alarm_calendar())
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.close_alarm_calendar();
+            tx.instant();
+        })
+        .focus_return("alarm-date")
+        .child(header)
+        .child(weekdays)
+        .child(grid)
+        .child(divider(p))
+        .child(footer);
+
+    el().key("calendar-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(p.scrim)
+        .child(card)
+}
+
+fn calendar_day_cell(date: NaiveDate, selected: bool, today: bool, past: bool, p: &Palette) -> El {
+    let day = date.day();
+    if past {
+        // Days before today are shown muted and cannot be picked (and carry no automation key).
+        return el().grow(1.0).h(36.0).center().radius(9.0).child(
+            text(day.to_string())
+                .font(DAY_CELL)
+                .color(p.text_tertiary.alpha(0.45)),
+        );
+    }
+    let mut cell = el()
+        .key(format!("calendar-day-{}", date.format("%Y-%m-%d")))
+        .role("button")
+        .label(format!("Pick {}", format_date_long(date)))
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .grow(1.0)
+        .h(36.0)
+        .center()
+        .radius(9.0)
+        .motion(motion::SNAPPY)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.alarm_edit_pick_date(date);
+            tx.instant();
+        });
+    if selected {
+        cell = cell
+            .fill(p.accent)
+            .hover_fill(p.accent_hover)
+            .press_fill(p.accent_press)
+            .child(
+                text(day.to_string())
+                    .font(DAY_CELL_SELECTED)
+                    .color(p.on_accent),
+            );
+    } else if today {
+        cell = cell
+            .fill(p.accent_soft)
+            .border(1.0, p.accent)
+            .hover_fill(p.panel_hover)
+            .press_fill(p.panel_press)
+            .child(
+                text(day.to_string())
+                    .font(DAY_CELL_SELECTED)
+                    .color(p.accent),
+            );
+    } else {
+        cell = cell
+            .fill(Color::TRANSPARENT)
+            .hover_fill(p.subtle)
+            .press_fill(p.panel_press)
+            .child(text(day.to_string()).font(DAY_CELL).color(p.text));
+    }
+    cell
+}
+
+fn priority_option(pr: Priority, selected: bool, p: &Palette) -> El {
+    let color = p.priority(pr);
+    el().key(format!("priority-{}", pr.label().to_lowercase()))
+        .role("button")
+        .label(format!("{} priority", pr.label()))
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .grow(1.0)
+        .h(36.0)
+        .gap(7.0)
+        .center_y()
+        .justify_center()
+        .radius(9.0)
+        .fill(if selected {
+            p.priority_soft(pr)
+        } else {
+            p.panel
+        })
+        .border(
+            if selected { 1.5 } else { 1.0 },
+            if selected { color } else { p.border },
+        )
+        .hover_fill(if selected {
+            p.priority_soft(pr)
+        } else {
+            p.panel_hover
+        })
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .on_press(move |s: &mut State| s.alarm_edit_set_priority(pr))
+        .child(el().size(8.0, 8.0).radius(4.0).fill(color))
+        .child(
+            text(pr.label())
+                .font(BUTTON)
+                .color(if selected { color } else { p.text_secondary }),
+        )
+}
+
+/// The full-window ringing overlay: unmissable, priority-coloured, Snooze or Dismiss only.
+pub fn ring_overlay(s: &State, ring: &Ring, p: &Palette) -> El {
+    let alarm = s.store.alarm(ring.alarm_id);
+    let label = alarm
+        .map(display_label)
+        .unwrap_or_else(|| "Alarm".to_string());
+    let time = alarm
+        .map(|a| a.time_text())
+        .unwrap_or_else(|| "--:--".to_string());
+    let repeat = alarm
+        .map(|a| a.repeat.label())
+        .unwrap_or_else(|| "Once".to_string());
+    let priority = ring.priority;
+    let color = p.priority(priority);
+
+    let mut card = col()
+        .key("ring-overlay")
+        .role("dialog")
+        .label(format!(
+            "Alarm ringing: {label} at {time}, {} priority",
+            priority.label()
+        ))
+        .w(460.0)
+        .px(32.0)
+        .py(30.0)
+        .items_center()
+        .gap(0.0)
+        .radius(24.0)
+        .fill(p.ring_backdrop)
+        .border(2.0, color)
+        .shadow(26.0, 80.0, color.alpha(if p.dark { 0.34 } else { 0.24 }))
+        .modal_trap()
+        .child(
+            row()
+                .px(12.0)
+                .py(5.0)
+                .gap(7.0)
+                .center_y()
+                .radius(999.0)
+                .fill(p.priority_soft(priority))
+                .child(el().size(8.0, 8.0).radius(4.0).fill(color))
+                .child(
+                    text(format!("{} PRIORITY", priority.label().to_uppercase()))
+                        .font(SECTION)
+                        .color(color),
+                ),
+        )
+        .child(el().h(14.0))
+        .child(text(time).key("ring-time").font(RING_TIME).color(p.text))
+        .child(
+            text(label.clone())
+                .key("ring-label")
+                .font(TITLE_LG)
+                .color(p.text)
+                .wrap()
+                .align(Align::Center)
+                .max_w(360.0),
+        )
+        .child(el().h(6.0))
+        .child(
+            text(format!("{repeat} · {}", priority.sound_hint()))
+                .font(BODY_MD)
+                .color(p.text_secondary)
+                .align(Align::Center),
+        );
+
+    if let Some(err) = s.engine.error() {
+        card = card.child(
+            row()
+                .mt(12.0)
+                .px(10.0)
+                .py(6.0)
+                .gap(6.0)
+                .center_y()
+                .radius(8.0)
+                .fill(p.danger_soft)
+                .child(icon(Icon::VolumeMute, 14.0, p.danger))
+                .child(
+                    text(format!("Audio unavailable — {err}"))
+                        .key("ring-audio-error")
+                        .font(CAPTION)
+                        .color(p.danger)
+                        .wrap()
+                        .max_w(330.0),
+                ),
+        );
+    }
+
+    card = card.child(el().h(24.0)).child(
+        row()
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .child(
+                button("ring-snooze", "Snooze 5 min", Some(Icon::Clock), false, p)
+                    .grow(1.0)
+                    .h(46.0)
+                    .radius(12.0)
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.ring_snooze();
+                        tx.instant();
+                    }),
+            )
+            .child(
+                button("ring-dismiss", "Dismiss", Some(Icon::Check), true, p)
+                    .grow(1.0)
+                    .h(46.0)
+                    .radius(12.0)
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.ring_dismiss();
+                        tx.instant();
+                    }),
+            ),
+    );
+
+    el().key("ring-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(p.scrim)
+        .child(card)
+}
+
+fn display_label(alarm: &Alarm) -> String {
+    let t = alarm.label.trim();
+    if t.is_empty() {
+        "Alarm".to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+fn weekday_full(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "Monday",
+        Weekday::Tue => "Tuesday",
+        Weekday::Wed => "Wednesday",
+        Weekday::Thu => "Thursday",
+        Weekday::Fri => "Friday",
+        Weekday::Sat => "Saturday",
+        Weekday::Sun => "Sunday",
+    }
+}
+
+fn long_date(now_ms: i64) -> String {
+    match Local.timestamp_millis_opt(now_ms).single() {
+        Some(dt) => format!(
+            "{}, {} {}",
+            weekday_full(dt.weekday()),
+            month_name(dt.month()),
+            dt.day()
+        ),
+        None => "Today".to_string(),
+    }
+}

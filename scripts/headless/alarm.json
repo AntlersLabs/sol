@@ -1,0 +1,17 @@
+{
+  "events": [
+    {"t": 0.10, "type": "tap", "key": "nav-alarms"},
+    {"t": 0.30, "type": "tap", "key": "new-alarm"},
+    {"t": 0.55, "type": "tap", "key": "alarm-hour-down"},
+    {"t": 0.70, "type": "tap", "key": "alarm-minute-up"},
+    {"t": 0.90, "type": "tap", "key": "alarm-label"},
+    {"t": 1.05, "type": "type", "text": "Lunch with Sam", "every": 0.015},
+    {"t": 1.45, "type": "tap", "key": "priority-high"},
+    {"t": 1.60, "type": "tap", "key": "day-mon"},
+    {"t": 1.70, "type": "tap", "key": "day-wed"},
+    {"t": 1.80, "type": "tap", "key": "day-fri"},
+    {"t": 2.00, "type": "tap", "key": "alarm-save"},
+    {"t": 2.45, "type": "mark", "name": "saved"},
+    {"t": 2.65, "type": "mark", "name": "end"}
+  ]
+}

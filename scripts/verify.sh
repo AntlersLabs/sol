@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Full local verification for Sol: format, lints, unit + headless integration tests, release-free
+# debug build, headless snapshots/scenes, scripted input replays and element-tree assertions.
+# Usage: scripts/verify.sh [--no-clippy]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+BIN="target/debug/sol"
+SHOTS="docs/screenshots"
+TREES="target/verify"
+mkdir -p "$SHOTS" "$TREES"
+trap 'echo "verify: failed at line $LINENO" >&2' ERR
+
+echo "==> cargo fmt --check"
+cargo fmt --check
+
+if [[ "${1:-}" != "--no-clippy" ]]; then
+  echo "==> cargo clippy --all-targets -- -D warnings"
+  cargo clippy --all-targets -- -D warnings
+fi
+
+echo "==> cargo test (unit + headless integration)"
+cargo test
+
+echo "==> cargo build"
+cargo build
+
+snap() {
+  local scene="$1" out="$2"
+  "$BIN" --scene "$scene" --snap "$SHOTS/$out" --settle >/dev/null 2>&1
+  [[ -s "$SHOTS/$out" ]] || { echo "missing snapshot $out" >&2; exit 1; }
+}
+
+echo "==> headless snapshots -> $SHOTS"
+snap notes notes-dark.png
+snap notes-edit notes-edit.png
+snap preview notes-preview.png
+snap light notes-light.png
+snap empty notes-empty.png
+snap todos todos-dark.png
+snap todos-light todos-light.png
+snap todos-empty todos-empty.png
+snap alarms alarms-dark.png
+snap alarms-light alarms-light.png
+snap alarm-editor alarm-editor.png
+snap new-alarm alarm-new.png
+snap alarm-calendar alarm-calendar.png
+snap weekdays alarm-weekdays.png
+snap snoozed alarms-snoozed.png
+snap ring-low ring-low.png
+snap ring-medium ring-medium.png
+snap ring-high ring-high.png
+snap ring-critical ring-critical.png
+snap settings settings-dark.png
+snap settings-light settings-light.png
+snap update-available update-available.png
+snap settings-update settings-update.png
+
+echo "==> scripted input replays -> $SHOTS/flow-*.png"
+flow() {
+  local scene="$1" script="$2" mark="$3" out="$4"
+  "$BIN" --scene "$scene" --script "$script" --snap "$SHOTS/$out" --at "mark:$mark" --settle >/dev/null 2>&1
+  [[ -s "$SHOTS/$out" ]] || { echo "missing flow snapshot $out" >&2; exit 1; }
+}
+flow notes scripts/headless/notes.json preview flow-notes.png
+flow todos scripts/headless/todos.json done flow-todos.png
+flow alarms scripts/headless/alarm.json saved flow-alarm.png
+flow ring-high scripts/headless/ring-snooze.json snoozed flow-snoozed.png
+
+echo "==> element trees -> $TREES"
+for scene in notes notes-edit todos alarms alarm-editor alarm-calendar settings settings-update update-available ring-critical empty; do
+  "$BIN" --scene "$scene" --tree "$TREES/$scene.json" --settle >/dev/null 2>&1
+done
+python3 scripts/check_trees.py "$TREES"
+
+echo "==> all checks passed"

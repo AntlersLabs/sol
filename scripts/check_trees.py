@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Assertions over Sol's headless element/accessibility trees.
+
+Usage: python3 scripts/check_trees.py [TREE_DIR]   (default: target/verify)
+Trees are produced by scripts/verify.sh via `sol --scene NAME --tree DIR/NAME.json --settle`.
+"""
+
+import json
+import pathlib
+import sys
+
+ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "target/verify")
+failures: list[str] = []
+checks = 0
+
+
+def load(name: str) -> dict:
+    return json.loads((ROOT / f"{name}.json").read_text())
+
+
+def a11y_nodes(tree: dict) -> list[dict]:
+    out: list[dict] = []
+    stack = [tree["accessibility"]]
+    while stack:
+        node = stack.pop()
+        out.append(node)
+        stack.extend(node.get("children", []))
+    return out
+
+
+def by_key(tree: dict, key: str):
+    for node in a11y_nodes(tree):
+        if node.get("key") == key:
+            return node
+    return None
+
+
+def ok(cond: bool, msg: str) -> None:
+    global checks
+    checks += 1
+    if not cond:
+        failures.append(msg)
+
+
+def has_state(node, state: str) -> bool:
+    return node is not None and state in (node.get("states") or [])
+
+
+def el_keys(tree: dict) -> set[str]:
+    return {e.get("key") for e in tree.get("elements", []) if e.get("key")}
+
+
+def check_node(tree, name, key, *, role=None, label=None, contains=None, value=None, value_contains=None, state=None, not_state=None, present=True):
+    node = by_key(tree, key)
+    if not present:
+        ok(node is None, f"{name}: {key!r} should not be in the a11y tree")
+        return
+    ok(node is not None, f"{name}: missing a11y node {key!r}")
+    if node is None:
+        return
+    if role is not None:
+        ok(node.get("role") == role, f"{name}: {key} role {node.get('role')!r} != {role!r}")
+    if label is not None:
+        ok(node.get("name") == label, f"{name}: {key} name {node.get('name')!r} != {label!r}")
+    if contains is not None:
+        ok(contains in (node.get("name") or ""), f"{name}: {key} name {node.get('name')!r} lacks {contains!r}")
+    if value is not None:
+        ok(node.get("value") == value, f"{name}: {key} value {node.get('value')!r} != {value!r}")
+    if value_contains is not None:
+        ok(value_contains in (node.get("value") or ""), f"{name}: {key} value lacks {value_contains!r}")
+    if state is not None:
+        ok(has_state(node, state), f"{name}: {key} missing state {state!r} (states={node.get('states')})")
+    if not_state is not None:
+        ok(not has_state(node, not_state), f"{name}: {key} should not have state {not_state!r}")
+
+
+def require_keys(tree, name, keys):
+    present = el_keys(tree)
+    for key in keys:
+        ok(key in present, f"{name}: element key {key!r} missing from --tree")
+
+
+def any_a11y_contains(tree, text: str) -> bool:
+    return any(text in (n.get("name") or "") for n in a11y_nodes(tree))
+
+
+# ----- notes (default scene: formatted Preview) --------------------------------------------
+t = load("notes")
+require_keys(t, "notes", ["root", "shell", "sidebar", "notes-view", "notes-toolbar", "note-title", "note-preview",
+                          "preview-edit-hint", "mode-write", "mode-preview", "note-pin", "note-delete",
+                          "note-search", "new-note", "page-1", "page-2", "page-3", "page-4", "page-5",
+                          "notes-scroll", "note-page", "theme-toggle", "open-settings", "save-status"])
+ok("note-body" not in el_keys(t), "notes: raw editor is hidden while Preview is selected")
+ok("note-format-bar" not in el_keys(t), "notes: formatting bar is Edit-only")
+check_node(t, "notes", "nav-notes", role="button", label="Notes (5)", state="selected")
+check_node(t, "notes", "nav-todos", role="button", label="To-dos (5)", not_state="selected")
+check_node(t, "notes", "note-title", role="text-input", label="Page title", value="Welcome to Sol")
+check_node(t, "notes", "note-preview", role="group")
+check_node(t, "notes", "preview-edit-hint", role="group")
+check_node(t, "notes", "mode-write", role="button", label="Edit", not_state="selected")
+check_node(t, "notes", "mode-preview", role="button", label="Preview", state="selected")
+check_node(t, "notes", "note-pin", role="button", label="Unpin page")
+check_node(t, "notes", "note-delete", role="button", label="Delete page")
+check_node(t, "notes", "note-search", role="text-input", label="Search pages")
+check_node(t, "notes", "new-note", role="button", label="New page")
+check_node(t, "notes", "page-1", role="button", label="Welcome to Sol", state="selected")
+check_node(t, "notes", "page-4", role="button", label="Kyoto trip")
+check_node(t, "notes", "theme-toggle", role="button", contains="Theme: Dark")
+check_node(t, "notes", "open-settings", role="button", label="Settings")
+ok(any_a11y_contains(t, "Demo data · nothing is written to disk"), "notes: save status should say demo data")
+ok(any_a11y_contains(t, "Welcome to Sol"), "notes: a11y tree should expose the page title")
+ok(any_a11y_contains(t, "Why Sol"), "notes: Preview should render the heading text")
+ok(any_a11y_contains(t, "A tiny checklist"), "notes: Preview should render the second heading")
+ok(not any_a11y_contains(t, "## Why Sol"), "notes: raw Markdown markers must not show in Preview")
+ok(any_a11y_contains(t, "Ctrl+Shift+P"), "notes: Preview should show the Edit kbd hint")
+
+# ----- notes edit mode (formatting bar with kbd hints) -------------------------------------
+t = load("notes-edit")
+fmt_buttons = [("fmt-bold", "Bold", "Ctrl+B"), ("fmt-italic", "Italic", "Ctrl+I"),
+               ("fmt-code", "Inline code", "Ctrl+E"), ("fmt-codeblock", "Code block", "Ctrl+Shift+E"),
+               ("fmt-h1", "Heading 1", "Ctrl+Shift+1"), ("fmt-h2", "Heading 2", "Ctrl+Shift+2"),
+               ("fmt-bullet", "Bullet list", "Ctrl+Shift+8"), ("fmt-numbered", "Numbered list", "Ctrl+Shift+7"),
+               ("fmt-checklist", "Checklist", "Ctrl+Shift+9"), ("fmt-quote", "Quote", "Ctrl+Shift+Q")]
+require_keys(t, "notes-edit", ["note-format-bar", "note-body", "mode-write", "mode-preview"] + [b[0] for b in fmt_buttons])
+check_node(t, "notes-edit", "note-body", role="multiline-text-input", label="Page body", value_contains="## Why Sol")
+check_node(t, "notes-edit", "note-format-bar", role="group")
+check_node(t, "notes-edit", "mode-write", role="button", label="Edit", state="selected")
+check_node(t, "notes-edit", "mode-preview", role="button", label="Preview", not_state="selected")
+ok("note-preview" not in el_keys(t), "notes-edit: formatted preview is hidden in Edit mode")
+ok("preview-edit-hint" not in el_keys(t), "notes-edit: preview hint is hidden in Edit mode")
+for key, label, shortcut in fmt_buttons:
+    check_node(t, "notes-edit", key, role="button", label=label)
+    node = by_key(t, key)
+    ok(node is not None and node.get("shortcut") == shortcut, f"notes-edit: {key} should expose kbd shortcut {shortcut}")
+    ok(node is not None and shortcut in (node.get("description") or ""), f"notes-edit: {key} description should name {shortcut}")
+
+# ----- to-dos ------------------------------------------------------------------------------
+t = load("todos")
+require_keys(t, "todos", ["todos-view", "todo-add-row", "todo-input", "todo-add", "todo-priority-add",
+                          "todo-filters", "filter-active", "filter-completed", "sort-priority", "sort-manual",
+                          "clear-completed", "todo-list", "todo-progress-pct", "todo-priority-6", "todo-priority-7",
+                          "todo-priority-9", "todo-check-6", "todo-edit-btn-6", "todo-delete-6", "todo-row-6",
+                          "todo-title-6", "todo-row-7", "todo-row-9", "todo-row-10", "todo-row-12"])
+for hidden in ["todo-row-8", "todo-row-11", "todo-check-8", "todo-check-11", "todo-priority-8"]:
+    ok(hidden not in el_keys(t), f"todos: completed row key {hidden!r} should not be mounted in Active")
+ok(by_key(t, "todo-check-8") is None, "todos: completed row should be absent from the a11y tree")
+check_node(t, "todos", "nav-todos", role="button", label="To-dos (5)", state="selected")
+check_node(t, "todos", "todo-input", role="text-input", label="Add a to-do")
+check_node(t, "todos", "todo-add", role="button", label="Add")
+check_node(t, "todos", "todo-priority-add", role="button", label="New to-do priority: Medium. Click to change")
+check_node(t, "todos", "filter-active", role="button", label="Active (5)", state="selected")
+check_node(t, "todos", "filter-completed", role="button", label="Completed (2)", not_state="selected")
+check_node(t, "todos", "sort-priority", role="button", label="Priority", state="selected")
+check_node(t, "todos", "sort-manual", role="button", label="Manual", not_state="selected")
+check_node(t, "todos", "clear-completed", role="button", label="Clear completed")
+check_node(t, "todos", "todo-priority-6", role="button", label="Priority: Critical. Click to change")
+check_node(t, "todos", "todo-priority-7", role="button", label="Priority: High. Click to change")
+check_node(t, "todos", "todo-priority-9", role="button", label="Priority: Low. Click to change")
+check_node(t, "todos", "todo-check-6", role="check-box", label='Mark "Review launch checklist for Sol" as done', state="unchecked")
+check_node(t, "todos", "todo-delete-6", role="button", label="Delete to-do")
+check_node(t, "todos", "todo-edit-btn-6", role="button", label="Edit to-do")
+pct = by_key(t, "todo-progress-pct")
+ok(pct is not None and pct.get("name") == "29%", "todos: progress should read 29%")
+row_order = [e.get("key") for e in t["elements"] if isinstance(e.get("key"), str) and e.get("key").startswith("todo-row-")]
+ok(row_order == ["todo-row-6", "todo-row-7", "todo-row-10", "todo-row-12", "todo-row-9"],
+   f"todos: Active rows should be priority-sorted (6,7,10,12,9), got {row_order}")
+ok(not any(k.startswith(("todo-up-", "todo-down-")) for k in el_keys(t)),
+   "todos: manual reorder buttons are hidden while Priority sort is selected")
+
+# ----- alarms ------------------------------------------------------------------------------
+t = load("alarms")
+require_keys(t, "alarms", ["alarms-view", "alarms-clock", "next-alarm", "alarm-list", "new-alarm",
+                           "alarm-row-13", "alarm-row-14", "alarm-row-15", "alarm-row-16", "alarm-row-17",
+                           "alarm-switch-13", "alarm-switch-14", "alarm-switch-15", "alarm-switch-16", "alarm-switch-17",
+                           "alarm-edit-14", "alarm-delete-14", "alarm-detail-14", "alarm-label-14", "alarm-detail-17"])
+check_node(t, "alarms", "nav-alarms", role="button", label="Alarms (4)", state="selected")
+check_node(t, "alarms", "alarms-clock", label="08:30")
+ok(any_a11y_contains(t, "Team standup"), "alarms: next-alarm should name Team standup")
+ok(any_a11y_contains(t, "Today, 09:30"), "alarms: next-alarm should show Today, 09:30")
+check_node(t, "alarms", "new-alarm", role="button", label="New alarm")
+check_node(t, "alarms", "alarm-row-14", role="group", label="Alarm 09:30: Team standup")
+check_node(t, "alarms", "alarm-row-16", role="group", label="Alarm 14:15: Flight check-in opens")
+check_node(t, "alarms", "alarm-switch-14", role="switch", label="Enable alarm Team standup", state="checked")
+check_node(t, "alarms", "alarm-switch-17", role="switch", label="Enable alarm Call mom", state="unchecked")
+check_node(t, "alarms", "alarm-edit-14", role="button", label="Edit alarm")
+check_node(t, "alarms", "alarm-delete-14", role="button", label="Delete alarm")
+ok(any_a11y_contains(t, "in 59m 30s"), "alarms: live countdown should read 'in 59m 30s' from the fixture clock")
+ok(any_a11y_contains(t, "High"), "alarms: priority text should be exposed (not colour-only)")
+ok(any_a11y_contains(t, "Critical"), "alarms: critical priority text should be exposed")
+
+# ----- alarm editor (edit modal) ------------------------------------------------------------
+t = load("alarm-editor")
+require_keys(t, "alarm-editor", ["alarm-editor", "alarm-editor-backdrop", "alarm-editor-title", "alarm-editor-close",
+                                 "alarm-time", "alarm-hour-down", "alarm-hour-up", "alarm-minute-down", "alarm-minute-up",
+                                 "alarm-label", "priority-low", "priority-medium", "priority-high", "priority-critical",
+                                 "test-sound", "day-mon", "day-tue", "day-wed", "day-thu", "day-fri", "day-sat", "day-sun",
+                                 "repeat-everyday", "repeat-once", "alarm-editor-delete", "alarm-cancel", "alarm-save",
+                                 "alarm-date"])
+check_node(t, "alarm-editor", "alarm-editor", role="dialog", label="Edit alarm", state="modal")
+check_node(t, "alarm-editor", "alarm-time", role="text-input", label="Alarm time, 24-hour HH:MM", value="09:30")
+check_node(t, "alarm-editor", "alarm-label", role="text-input", label="Alarm label", value="Team standup")
+check_node(t, "alarm-editor", "priority-high", role="button", label="High priority", state="selected")
+check_node(t, "alarm-editor", "priority-low", role="button", label="Low priority", not_state="selected")
+check_node(t, "alarm-editor", "day-mon", role="button", label="Monday on", state="selected")
+check_node(t, "alarm-editor", "day-tue", role="button", label="Tuesday on", state="selected")
+check_node(t, "alarm-editor", "day-fri", role="button", label="Friday on", state="selected")
+check_node(t, "alarm-editor", "day-sat", role="button", label="Saturday off")
+check_node(t, "alarm-editor", "alarm-date", role="button", label="Alarm start date: Friday, December 25, 2026. Open calendar")
+check_node(t, "alarm-editor", "alarm-save", role="button", label="Save changes")
+check_node(t, "alarm-editor", "alarm-cancel", role="button", label="Cancel")
+check_node(t, "alarm-editor", "test-sound", role="button", label="Test sound")
+check_node(t, "alarm-editor", "alarm-time-error", present=False)
+check_node(t, "alarm-editor", "note-title", present=False)  # background is inert behind the modal
+ok(any_a11y_contains(t, "Urgent triple beeps"), "alarm-editor: selected sound hint should be visible")
+
+# ----- alarm calendar (date picker for one-shot alarms) ------------------------------------
+t = load("alarm-calendar")
+require_keys(t, "alarm-calendar", ["alarm-calendar", "calendar-backdrop", "alarm-editor", "alarm-date",
+                                   "calendar-prev", "calendar-next", "calendar-close", "calendar-month",
+                                   "calendar-grid", "calendar-today", "calendar-day-2026-12-25",
+                                   "calendar-day-2026-12-28"])
+check_node(t, "alarm-calendar", "alarm-calendar", role="dialog", contains="Choose alarm date. Showing December 2026.", state="modal")
+check_node(t, "alarm-calendar", "calendar-month", label="December 2026")
+check_node(t, "alarm-calendar", "calendar-day-2026-12-28", role="button", label="Pick Monday, December 28, 2026", state="selected")
+check_node(t, "alarm-calendar", "calendar-day-2026-12-25", role="button", label="Pick Friday, December 25, 2026", not_state="selected")
+check_node(t, "alarm-calendar", "calendar-day-2026-12-24", present=False)
+check_node(t, "alarm-calendar", "calendar-day-2027-01-01", present=False)
+check_node(t, "alarm-calendar", "calendar-prev", role="button", label="Previous month")
+check_node(t, "alarm-calendar", "calendar-next", role="button", label="Next month")
+check_node(t, "alarm-calendar", "calendar-close", role="button", label="Close calendar")
+check_node(t, "alarm-calendar", "calendar-today", role="button", label="Today")
+check_node(t, "alarm-calendar", "alarm-editor", present=False)
+ok(any_a11y_contains(t, "December 2026"), "alarm-calendar: month heading should be visible")
+
+# ----- settings ----------------------------------------------------------------------------
+t = load("settings")
+require_keys(t, "settings", ["settings-dialog", "settings-backdrop", "settings-done", "settings-close",
+                             "theme-system", "theme-dark", "theme-light", "volume-down", "volume-value", "volume-up",
+                             "mute-switch", "autostart-switch", "data-path"])
+check_node(t, "settings", "settings-dialog", role="dialog", label="Settings", state="modal")
+check_node(t, "settings", "theme-dark", role="button", label="Dark", state="selected")
+check_node(t, "settings", "theme-light", role="button", label="Light", not_state="selected")
+check_node(t, "settings", "volume-value", label="70%")
+check_node(t, "settings", "volume-down", role="button", label="Lower volume")
+check_node(t, "settings", "volume-up", role="button", label="Raise volume")
+check_node(t, "settings", "mute-switch", role="switch", label="Mute alarm sounds", state="unchecked")
+check_node(t, "settings", "autostart-switch", role="switch", label="Open Sol at startup", state="checked")
+check_node(t, "settings", "update-status", label="Not checked yet.")
+check_node(t, "settings", "update-check", role="button", label="Check for updates")
+check_node(t, "settings", "data-path", contains="Demo workspace")
+check_node(t, "settings", "settings-done", role="button", label="Done")
+check_node(t, "settings", "note-title", present=False)
+
+# ----- update available (sidebar banner) ------------------------------------------------------
+t = load("update-available")
+require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
+ok(any_a11y_contains(t, "Update v0.2.0 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.2.0")
+
+# ----- settings showing an available update ---------------------------------------------------
+t = load("settings-update")
+require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings"])
+check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
+check_node(t, "settings-update", "update-status", label="Sol v0.2.0 is available.")
+check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
+
+# ----- ringing overlay (critical) ----------------------------------------------------------
+t = load("ring-critical")
+require_keys(t, "ring-critical", ["ring-backdrop", "ring-overlay", "ring-time", "ring-label", "ring-snooze", "ring-dismiss"])
+check_node(t, "ring-critical", "ring-overlay", role="dialog",
+           label="Alarm ringing: Flight check-in opens at 14:15, Critical priority", state="modal")
+check_node(t, "ring-critical", "ring-time", label="14:15")
+check_node(t, "ring-critical", "ring-label", label="Flight check-in opens")
+check_node(t, "ring-critical", "ring-snooze", role="button", label="Snooze 5 min")
+check_node(t, "ring-critical", "ring-dismiss", role="button", label="Dismiss")
+check_node(t, "ring-critical", "ring-audio-error", present=False)
+check_node(t, "ring-critical", "nav-notes", present=False)  # background pruned behind the modal
+ok(len(a11y_nodes(t)) < 20, "ring-critical: a11y tree should be limited to the modal")
+
+# ----- empty workspace ---------------------------------------------------------------------
+t = load("empty")
+require_keys(t, "empty", ["notes-empty", "new-note-empty", "nav-notes", "pages-list"])
+ok("note-title" not in el_keys(t), "empty: no editor should be mounted")
+check_node(t, "empty", "nav-notes", role="button", label="Notes (0)", state="selected")
+check_node(t, "empty", "nav-todos", role="button", label="To-dos (0)")
+check_node(t, "empty", "nav-alarms", role="button", label="Alarms (0)")
+check_node(t, "empty", "new-note-empty", role="button", label="New page")
+ok(any_a11y_contains(t, "No pages yet"), "empty: empty-state copy should be present")
+ok(by_key(t, "page-1") is None, "empty: no pages should be listed")
+
+if failures:
+    print(f"FAILED {len(failures)} of {checks} tree checks:")
+    for f in failures:
+        print("  -", f)
+    sys.exit(1)
+print(f"OK: {checks} headless tree assertions passed across 11 scenes")
