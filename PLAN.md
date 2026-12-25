@@ -199,7 +199,7 @@ Each step is followed in order, ends with a green build/tests and (where visual)
 | 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
 | 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
 | 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
-| 8 Headless verification | ✅ done | 91 unit + 20 integration tests, 25 scene snaps + 4 scripted flows, 679 tree assertions; verify.sh green. |
+| 8 Headless verification | ✅ done | 92 unit + 21 integration tests, 25 scene snaps + 4 scripted flows, 712 tree assertions; verify.sh green. |
 | 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
 ## 7. Addendum — launch at startup (requested after plan approval)
 
@@ -232,8 +232,8 @@ enabled by default:
 ## 8. Results (final)
 
 - **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  **91 unit tests + 20 headless integration tests** (`App::headless_runtime`), 25 scene snapshots,
-  4 scripted-input flows, and **679** element/accessibility-tree assertions across 13 scenes.
+  **92 unit tests + 21 headless integration tests** (`App::headless_runtime`), 25 scene snapshots,
+  4 scripted-input flows, and **712** element/accessibility-tree assertions across 13 scenes.
 - **Screenshots:** 29 PNGs in `docs/screenshots/` (including `notes-edit.png`, `groups-dark.png`, `releases-dark.png`,
   `alarm-calendar.png`, `update-available.png`, `settings-update.png`) (dark + light, default Preview,
   Edit toolbar, What's New release notes & author, empty states, alarm editor, snoozed list, all four
@@ -641,3 +641,56 @@ The user asked that pages can be in a group.
 - [x] **Verification:** `scripts/verify.sh` green — **91 unit + 20 integration = 111 tests**, 25
       scene snapshots + 4 scripted flows (29 PNGs), **679** tree assertions across 13 scenes; Windows
       cross-check passes; local release binary, AppImage and `~/.local/bin/sol` rebuilt at v0.4.0.
+
+
+## 21. Addendum — Windows update check TLS fix (v0.4.1)
+
+User screenshot from Windows v0.3.1 showed: “Update failed: Couldn't reach GitHub … Unknown Scheme:
+cannot make HTTPS request because no TLS backend is configured”.
+
+- [x] **Cause:** ureq 2's native-tls feature is never picked up implicitly — its default connector
+      only exists when the tls (rustls) feature is compiled. On Windows we had switched to
+      native-tls (Schannel) to avoid a C toolchain in cross-checks, but http_agent never attached a
+      TlsConnector, so every HTTPS request fell into ureq's NoTlsConfig stub.
+- [x] **Fix:** updater::http_agent now constructs ureq::native_tls::TlsConnector::new() (Windows
+      Schannel, OS certificate store) and passes it via .tls_connector(Arc::new(connector)) on
+      Windows; Linux/macOS keep ureq's built-in rustls default. Windows-only unit test
+      windows_native_tls_connector_builds_for_https_updates checks the connector builds and the
+      agent constructs.
+- [x] **Version & notes:** bumped 0.4.0 to 0.4.1; src/releases.rs adds **v0.4.1** (Windows update fix & page reordering) (What's New (6)) above v0.4.0…v0.1.0; README documents the TLS backend split and
+      that users on Windows v0.3.1/v0.4.0 should install v0.4.1 once manually before in-app updates
+      resume. Updater mocks stay at v0.5.0.
+- [x] **Verification:** scripts/verify.sh green — **91 unit + 20 integration = 111 tests**, 25 scene
+      snapshots + 4 scripted flows (29 PNGs), **686** tree assertions across 13 scenes; Windows
+      cargo check --target x86_64-pc-windows-gnu --all-targets green. Actual HTTPS update check on
+      a Windows host remains to be confirmed after the release (CI runs the connector unit test).
+
+
+## 22. Addendum — reorder sidebar pages and groups (requested after v0.4.0)
+
+User feedback on the sidebar: “it should be re-orderable. groups and pages.”
+
+- [x] **Model (`src/model.rs`):** `Note.order: i64` (serde default 0) joins the sidebar sort key
+      (pinned first, then manual order, then most recent edit, then id). New
+      `can_move_note(note_id, delta)` / `move_note_in_group(note_id, delta)` reorder pages inside
+      their current group only within the same pinned state (pinned pages stay above unpinned ones)
+      and write explicit order indexes for that group without touching `updated_ms`;
+      `move_page_group(id, delta)` swaps neighbouring groups in store order. Moving a page to
+      another group resets its order to 0 so it joins at the end. Old notes/stores deserialize with
+      order 0.
+- [x] **App & sidebar UI:** `State::move_note` and `State::move_group` persist via `touch()`.
+      Sidebar `page_row` gains `page-up-{id}` / `page-down-{id}` chevron buttons (grouped and
+      ungrouped, dimmed at boundaries or across the pinned boundary; hidden while searching) and
+      group rows gain `group-up-{id}` / `group-down-{id}` buttons (dimmed at ends).
+- [x] **Release notes:** v0.4.1 entry becomes **Windows update fix & page reordering** with a new
+      “Page & group reordering” section; README/PLAN updated (feature list, What's New label,
+      counts).
+- [x] **Tests:** model test `groups_and_pages_reorder_and_persist_their_manual_order` (group
+      swaps/end guards, page swaps, pinned boundary, unchanged `updated_ms`, JSON round-trip,
+      old-note default) and integration test
+      `sidebar_pages_and_groups_can_be_reordered_with_arrow_buttons` (arrow clicks, pinned
+      boundary after pinning, persisted order, arrows hidden while searching). `check_trees.py`
+      asserts the new reorder buttons across scenes.
+- [x] **Verification:** `scripts/verify.sh` green — **92 unit + 21 integration = 113 tests**, 25
+      scene snapshots + 4 scripted flows (29 PNGs), **712** tree assertions across 13 scenes; Windows
+      `cargo check --target x86_64-pc-windows-gnu --all-targets` green; local release rebuilt.

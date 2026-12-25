@@ -1123,6 +1123,20 @@ impl State {
         );
     }
 
+    /// Moves a page up (-1) or down (+1) within its group's visible order.
+    pub fn move_note(&mut self, id: u64, delta: i32) {
+        if self.store.move_note_in_group(id, delta) {
+            self.touch();
+        }
+    }
+
+    /// Moves a sidebar group up (-1) or down (+1) among groups.
+    pub fn move_group(&mut self, id: u64, delta: i32) {
+        if self.store.move_page_group(id, delta) {
+            self.touch();
+        }
+    }
+
     /// Toggles a group between expanded and collapsed in the sidebar (persisted).
     pub fn toggle_group(&mut self, id: u64) {
         let Some(collapsed) = self.store.page_group(id).map(|g| g.collapsed) else {

@@ -51,6 +51,37 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.4.1",
+        tag: "v0.4.1",
+        date: "December 25, 2026",
+        title: "Windows update fix & page reordering",
+        summary: "Fixes the Windows update-check TLS error, and pages and groups can now be reordered with arrow buttons in the sidebar.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Page & group reordering",
+                items: &[
+                    "Pages can be reordered up or down inside their group (or Ungrouped) with the arrow buttons on each sidebar row; pinned pages stay above unpinned ones.",
+                    "Groups can be moved up or down among the other groups using the arrow buttons on the group row.",
+                    "Manual order is saved with your data and stays put when a page is edited; search results stay flat without reorder controls.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Fixes",
+                items: &[
+                    "Windows builds now explicitly attach the native Schannel TLS connector to update checks and downloads, so Check for updates reaches GitHub again instead of failing with “no TLS backend is configured”.",
+                    "If you are on v0.3.1 or v0.4.0 on Windows, install this version once from the installer; automatic updates work from here on.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Everything from v0.4.0",
+                items: &[
+                    "Collapsible sidebar page groups: create, rename, delete (pages are kept), move pages between groups or Ungrouped, start new pages inside a group and search across every group.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.4.0",
         tag: "v0.4.0",
         date: "December 25, 2026",

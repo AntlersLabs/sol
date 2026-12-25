@@ -199,6 +199,10 @@ pub struct Note {
     /// Optional sidebar group id; None = ungrouped. Missing in older files defaults to None.
     #[serde(default)]
     pub group_id: Option<u64>,
+    /// Manual sidebar order within its group (lower first). All-zero default keeps the original
+    /// pinned-first, most-recently-edited ordering until the user reorders pages.
+    #[serde(default)]
+    pub order: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +374,7 @@ impl Store {
             created_ms: now_ms,
             updated_ms: now_ms,
             group_id: None,
+            order: 0,
         });
         s.next_id = 2;
         s
@@ -404,6 +409,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             created_ms: now_ms - 30 * day,
             updated_ms: now_ms - 4 * min,
             group_id: None,
+            order: 0,
         });
         s.notes.push(Note {
             id: 2,
@@ -420,6 +426,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             created_ms: now_ms - 7 * day,
             updated_ms: now_ms - 3 * hour,
             group_id: None,
+            order: 0,
         });
         s.notes.push(Note {
             id: 3,
@@ -433,6 +440,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             created_ms: now_ms - 20 * day,
             updated_ms: now_ms - 2 * day,
             group_id: None,
+            order: 0,
         });
         s.notes.push(Note {
             id: 4,
@@ -450,6 +458,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             created_ms: now_ms - 14 * day,
             updated_ms: now_ms - 5 * day,
             group_id: None,
+            order: 0,
         });
         s.notes.push(Note {
             id: 5,
@@ -459,6 +468,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             created_ms: now_ms - 16 * day,
             updated_ms: now_ms - 16 * day,
             group_id: None,
+            order: 0,
         });
         s.next_id = 6;
 
@@ -620,6 +630,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             created_ms: now_ms,
             updated_ms: now_ms,
             group_id: None,
+            order: 0,
         });
         id
     }
@@ -629,16 +640,74 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         Some(self.notes.remove(idx))
     }
 
-    /// Pinned notes first, then most recently edited. Ties keep creation order.
+    /// Pinned notes first, then manual order (default 0), then most recently edited. Ties keep
+    /// creation order.
     pub fn notes_in_sidebar_order(&self) -> Vec<&Note> {
         let mut out: Vec<&Note> = self.notes.iter().collect();
         out.sort_by(|a, b| {
             b.pinned
                 .cmp(&a.pinned)
+                .then(a.order.cmp(&b.order))
                 .then(b.updated_ms.cmp(&a.updated_ms))
                 .then(a.id.cmp(&b.id))
         });
         out
+    }
+
+    /// Whether the page can move up/down among its current group's pages. Pinned pages stay
+    /// above unpinned ones, so reordering never crosses the pinned boundary.
+    pub fn can_move_note(&self, note_id: u64, delta: i32) -> bool {
+        let Some(note) = self.note(note_id) else {
+            return false;
+        };
+        let ids: Vec<u64> = self
+            .notes_in_group(note.group_id)
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        let Some(pos) = ids.iter().position(|&id| id == note_id) else {
+            return false;
+        };
+        let target = pos as isize + delta as isize;
+        if target < 0 || target >= ids.len() as isize {
+            return false;
+        }
+        self.note(ids[target as usize])
+            .is_some_and(|neighbor| neighbor.pinned == note.pinned)
+    }
+
+    /// Moves a page up (-1) or down (+1) in its group's visible order, persisting explicit
+    /// order values for that group. Returns false at the ends or across the pinned boundary.
+    pub fn move_note_in_group(&mut self, note_id: u64, delta: i32) -> bool {
+        if !self.can_move_note(note_id, delta) {
+            return false;
+        }
+        let group = self.note(note_id).and_then(|n| n.group_id);
+        let mut ids: Vec<u64> = self.notes_in_group(group).iter().map(|n| n.id).collect();
+        let Some(pos) = ids.iter().position(|&id| id == note_id) else {
+            return false;
+        };
+        let target = (pos as isize + delta as isize) as usize;
+        ids.swap(pos, target);
+        for (index, id) in ids.into_iter().enumerate() {
+            if let Some(note) = self.note_mut(id) {
+                note.order = index as i64;
+            }
+        }
+        true
+    }
+
+    /// Moves a sidebar group up (-1) or down (+1). Returns false at the ends.
+    pub fn move_page_group(&mut self, id: u64, delta: i32) -> bool {
+        let Some(index) = self.groups.iter().position(|g| g.id == id) else {
+            return false;
+        };
+        let target = index as isize + delta as isize;
+        if target < 0 || target >= self.groups.len() as isize {
+            return false;
+        }
+        self.groups.swap(index, target as usize);
+        true
     }
 
     /// Notes directly inside one group (or ungrouped when group is None), in sidebar order.
@@ -719,6 +788,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         match self.note_mut(note_id) {
             Some(note) if note.group_id != group => {
                 note.group_id = group;
+                note.order = 0;
                 true
             }
             _ => false,
@@ -1244,6 +1314,84 @@ mod tests {
         assert_eq!(s.note(2).unwrap().group_id, None);
         assert_eq!(s.notes.len(), 5, "pages are never deleted with a group");
         assert!(!s.delete_page_group(work));
+    }
+
+    #[test]
+    fn groups_and_pages_reorder_and_persist_their_manual_order() {
+        let mut s = Store::empty();
+        let one = s.add_page_group(0, "One");
+        let two = s.add_page_group(0, "Two");
+        let three = s.add_page_group(0, "Three");
+        assert!(s.move_page_group(two, -1));
+        assert_eq!(
+            s.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![two, one, three]
+        );
+        assert!(!s.move_page_group(two, -1));
+        assert!(s.move_page_group(one, 1));
+        assert_eq!(
+            s.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![two, three, one]
+        );
+        assert!(!s.move_page_group(one, 1));
+
+        // Three pages moved into group one (newest edited first until reordered).
+        let a = s.add_note(10, "A", "");
+        let b = s.add_note(20, "B", "");
+        let c = s.add_note(30, "C", "");
+        for id in [a, b, c] {
+            assert!(s.move_note_to_group(id, Some(one)));
+        }
+        let ids = |s: &Store| {
+            s.notes_in_group(Some(one))
+                .iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&s), vec![c, b, a]);
+        assert!(!s.can_move_note(c, -1));
+        assert!(s.can_move_note(c, 1));
+        assert!(s.move_note_in_group(a, -1));
+        assert_eq!(ids(&s), vec![c, a, b]);
+        assert_eq!(s.note(c).unwrap().order, 0);
+        assert_eq!(s.note(a).unwrap().order, 1);
+        assert_eq!(s.note(b).unwrap().order, 2);
+        assert!(s.move_note_in_group(c, 1));
+        assert_eq!(ids(&s), vec![a, c, b]);
+
+        // Reordering does not touch updated_ms and survives JSON round-trip.
+        let updated_before = s.note(a).unwrap().updated_ms;
+        s.note_mut(a).unwrap().pinned = true;
+        assert!(!s.move_note_in_group(a, 1)); // pinned boundary: blocked
+        // (a is pinned and alone at the top; moving it down crosses to unpinned => no-op)
+        assert_eq!(ids(&s), vec![a, c, b]);
+        assert_eq!(s.note(a).unwrap().updated_ms, updated_before);
+        // Unpinned pages still swap freely.
+        assert!(s.move_note_in_group(b, -1));
+        assert_eq!(ids(&s), vec![a, b, c]);
+
+        let json = serde_json::to_string(&s).unwrap();
+        let loaded: Store = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded, s);
+        assert_eq!(
+            loaded
+                .notes_in_group(Some(one))
+                .iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>(),
+            vec![a, b, c]
+        );
+        assert_eq!(
+            loaded.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![two, three, one]
+        );
+
+        // Old notes without an order field default to 0.
+        let old =
+            r#"{"id":9,"title":"Old","body":"","pinned":false,"created_ms":0,"updated_ms":0}"#;
+        let note: Note = serde_json::from_str(old).unwrap();
+        assert_eq!(note.order, 0);
+        assert_eq!(note.group_id, None);
     }
 
     #[test]

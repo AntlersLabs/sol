@@ -1968,6 +1968,136 @@ fn notes_formatting_toolbar_kbd_hints_and_shortcuts() {
 }
 
 #[test]
+fn sidebar_pages_and_groups_can_be_reordered_with_arrow_buttons() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    rt.update(|s, tx| {
+        let now = s.now_ms();
+        s.store.add_page_group(now, "Work");
+        s.store.add_page_group(now, "Personal");
+        s.store.add_page_group(now, "Archive");
+        let work = s.store.groups[0].id;
+        s.store.move_note_to_group(2, Some(work));
+        s.store.move_note_to_group(3, Some(work));
+        s.store.move_note_to_group(4, Some(work));
+        tx.instant();
+    });
+    rt.frame(DT);
+    let work = rt.state.store.groups[0].id;
+    let personal = rt.state.store.groups[1].id;
+    let archive = rt.state.store.groups[2].id;
+
+    let group_names = |rt: &Runtime<State>| {
+        rt.state
+            .store
+            .groups
+            .iter()
+            .map(|g| g.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(group_names(&rt), vec!["Work", "Personal", "Archive"]);
+
+    // Group arrows: down swaps with the next group; at the end it is a no-op; up moves back.
+    rt.click(&format!("group-down-{work}"));
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
+    rt.click(&format!("group-down-{work}"));
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Archive", "Work"]);
+    rt.click(&format!("group-down-{work}")); // already last: no change
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Archive", "Work"]);
+    rt.click(&format!("group-up-{work}"));
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
+    rt.click(&format!("group-up-{personal}")); // already first: no change
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
+    assert_eq!(archive, rt.state.store.groups[2].id);
+
+    // Work's pages initially follow updated time (Product sync, Reading list, Kyoto trip).
+    let group_ids = |rt: &Runtime<State>, gid: u64| {
+        rt.state
+            .store
+            .notes_in_group(Some(gid))
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(group_ids(&rt, work), vec![2, 3, 4]);
+    let updated_before = rt.state.store.note(2).unwrap().updated_ms;
+
+    // Page arrows reorder inside the group and leave updated_ms untouched.
+    rt.click("page-down-2");
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![3, 2, 4]);
+    rt.click("page-up-4");
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![3, 4, 2]);
+    rt.click("page-up-3"); // already at the top: no change
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![3, 4, 2]);
+    assert_eq!(rt.state.store.note(2).unwrap().updated_ms, updated_before);
+    let tree = rt.accessibility_json();
+    for key in [
+        "page-up-3",
+        "page-down-3",
+        "page-up-4",
+        "page-down-4",
+        "page-up-2",
+        "page-down-2",
+    ] {
+        assert!(by_key(&tree, key).is_some(), "missing reorder button {key}");
+    }
+
+    // Reorder persists in the store JSON.
+    let json = serde_json::to_string(&rt.state.store).unwrap();
+    let loaded: sol::model::Store = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        loaded
+            .notes_in_group(Some(work))
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        vec![3, 4, 2]
+    );
+
+    // Pinned pages stay above unpinned ones: Scratchpad (ungrouped, unpinned) cannot move above
+    // pinned Welcome. Pinning Scratchpad lets the two pinned pages swap with the arrows.
+    rt.click("page-5");
+    rt.frame(DT);
+    rt.click("page-up-5");
+    rt.frame(DT);
+    let ungrouped_ids = |rt: &Runtime<State>| {
+        rt.state
+            .store
+            .notes_in_group(None)
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ungrouped_ids(&rt), vec![1, 5]);
+    rt.click("note-pin");
+    rt.frame(DT);
+    assert!(rt.state.store.note(5).unwrap().pinned);
+    assert_eq!(ungrouped_ids(&rt), vec![1, 5]);
+    rt.click("page-down-1");
+    rt.frame(DT);
+    assert_eq!(ungrouped_ids(&rt), vec![5, 1]);
+    rt.click("page-up-1");
+    rt.frame(DT);
+    assert_eq!(ungrouped_ids(&rt), vec![1, 5]);
+
+    // While searching, results stay flat and the reorder arrows are hidden.
+    rt.click("note-search");
+    rt.frame(DT);
+    type_text(&mut rt, "Kyoto");
+    rt.frame(DT);
+    assert!(rt.find("page-4").is_some());
+    assert!(rt.find("page-up-4").is_none());
+}
+
+#[test]
 fn system_notification_actions_snooze_and_dismiss_the_alarm() {
     let click = |action: Option<&str>| Click {
         id: "sol-alarm".into(),
@@ -2068,11 +2198,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (five bundled releases: 0.4.0 … 0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (six bundled releases: 0.4.1 … 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.4.1").is_some());
     assert!(rt.find("release-0.4.0").is_some());
     assert!(rt.find("release-0.3.1").is_some());
     assert!(rt.find("release-0.3.0").is_some());
@@ -2081,7 +2212,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (5)");
+    assert_eq!(name_of(nav), "What's New (6)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -2091,19 +2222,35 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         "What's New"
     );
     assert!(contains_text(
-        by_key(&tree, "release-tag-0.4.0").expect("version pill"),
+        by_key(&tree, "release-tag-0.4.1").expect("version pill"),
+        "v0.4.1"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.4.1").expect("release title")),
+        "Windows update fix & page reordering"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.4.1").expect("release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.4.1"));
+    assert!(contains_text(&tree, "You're running Sol v0.4.1"));
+    assert!(contains_text(
+        &tree,
+        "Fixes the Windows update-check TLS error, and pages and groups can now be reordered"
+    ));
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.4.0").expect("v0.4.0 version pill"),
         "v0.4.0"
     ));
     assert_eq!(
-        name_of(by_key(&tree, "release-title-0.4.0").expect("release title")),
+        name_of(by_key(&tree, "release-title-0.4.0").expect("v0.4.0 release title")),
         "Page groups"
     );
     assert_eq!(
-        name_of(by_key(&tree, "release-author-line-0.4.0").expect("release byline")),
+        name_of(by_key(&tree, "release-author-line-0.4.0").expect("v0.4.0 release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.4.0"));
-    assert!(contains_text(&tree, "You're running Sol v0.4.0"));
     assert!(contains_text(
         &tree,
         "Organize pages into collapsible groups"
@@ -2155,6 +2302,11 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
 
     // What's new highlights from v0.3.0 and the carried-over v0.2.0 / v0.1.0 notes.
     for needle in [
+        "Pages can be reordered up or down inside their group",
+        "Groups can be moved up or down among the other groups",
+        "Manual order is saved with your data",
+        "Windows builds now explicitly attach the native Schannel TLS connector",
+        "If you are on v0.3.1 or v0.4.0 on Windows",
         "New group button next to Pages creates a named group",
         "Rename or delete a group from its row",
         "Search finds matching pages across every group",

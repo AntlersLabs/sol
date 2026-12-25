@@ -213,10 +213,18 @@ pub fn asset_matches(name: &str, platform: Platform) -> bool {
 }
 
 fn http_agent(timeout: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    let builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
-        .timeout(timeout)
-        .build()
+        .timeout(timeout);
+    // On Linux/macOS ureq's compiled-in rustls connector is used by default. On Windows the
+    // native-tls (Schannel) backend must be attached explicitly, otherwise ureq has no TLS
+    // connector and every HTTPS request fails with "no TLS backend is configured".
+    #[cfg(target_os = "windows")]
+    let builder = match ureq::native_tls::TlsConnector::new() {
+        Ok(connector) => builder.tls_connector(std::sync::Arc::new(connector)),
+        Err(_) => builder,
+    };
+    builder.build()
 }
 
 /// Checks the latest GitHub release. `Ok(None)` means Sol is up to date; `Ok(Some(info))` means a
@@ -803,6 +811,17 @@ mod tests {
         };
         assert_eq!(run_helper(&missing), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_native_tls_connector_builds_for_https_updates() {
+        let connector = ureq::native_tls::TlsConnector::new();
+        assert!(
+            connector.is_ok(),
+            "Windows Schannel TLS connector must be available for HTTPS update checks"
+        );
+        let _agent = http_agent(Duration::from_secs(1));
     }
 
     #[test]

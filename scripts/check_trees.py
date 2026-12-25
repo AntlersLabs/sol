@@ -140,6 +140,8 @@ require_keys(t, "groups", ["pages-list", "new-group", "new-note", "note-group",
                            "group-18", "group-row-18", "group-toggle-18", "group-name-18",
                            "group-count-18", "group-rename-18", "group-delete-18",
                            "group-new-page-18", "group-19", "group-row-19", "group-toggle-19",
+                           "group-up-18", "group-down-18", "group-up-19", "group-down-19",
+                           "page-up-2", "page-down-2",
                            "group-name-19", "group-count-19", "page-1", "page-2", "page-3",
                            "page-5"])
 ok("page-4" not in el_keys(t), "groups: pages inside a collapsed group are hidden")
@@ -153,6 +155,12 @@ check_node(t, "groups", "group-name-18", label="Work")
 check_node(t, "groups", "group-count-18", label="2")
 check_node(t, "groups", "group-rename-18", role="button", label="Rename group Work")
 check_node(t, "groups", "group-delete-18", role="button", label="Delete group Work")
+check_node(t, "groups", "group-up-18", role="button", label="Move group Work up")
+check_node(t, "groups", "group-down-18", role="button", label="Move group Work down")
+check_node(t, "groups", "group-up-19", role="button", label="Move group Personal up")
+check_node(t, "groups", "group-down-19", role="button", label="Move group Personal down")
+check_node(t, "groups", "page-up-2", role="button", label="Move page 2 up")
+check_node(t, "groups", "page-down-2", role="button", label="Move page 2 down")
 check_node(t, "groups", "group-new-page-18", role="button", label="New page in Work")
 check_node(t, "groups", "group-row-19", role="group", label="Group Personal")
 check_node(t, "groups", "group-toggle-19", role="button", label="Expand group Personal")
@@ -164,18 +172,21 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.4.0",
-                             "release-tag-0.4.0", "release-title-0.4.0", "release-author-line-0.4.0",
+                             "releases-title", "releases-meta", "release-author", "release-0.4.1",
+                             "release-tag-0.4.1", "release-title-0.4.1", "release-author-line-0.4.1",
+                             "release-0.4.0", "release-tag-0.4.0", "release-title-0.4.0",
                              "release-0.3.1", "release-tag-0.3.1", "release-title-0.3.1",
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (5)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (6)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.4.1", label="v0.4.1")
+check_node(t, "releases", "release-title-0.4.1", label="Windows update fix & page reordering")
+check_node(t, "releases", "release-author-line-0.4.1", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.4.0", label="v0.4.0")
 check_node(t, "releases", "release-title-0.4.0", label="Page groups")
-check_node(t, "releases", "release-author-line-0.4.0", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.3.1", label="v0.3.1")
 check_node(t, "releases", "release-title-0.3.1", label="SOL icon, clean title bar & alarm notifications")
 check_node(t, "releases", "release-tag-0.3.0", label="v0.3.0")
@@ -183,16 +194,18 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.4.0"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.4.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.4.1"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.4.1"), "releases: meta should show the running version")
 ok(any_a11y_contains(t, "Fahad Bhuiyan"), "releases: author card should name the author")
 ok(any_a11y_contains(t, "@eXeis-ixt"), "releases: author card should show the handle")
 ok(any_a11y_contains(t, "Author & maintainer"), "releases: author card should show the role")
 ok(any_a11y_contains(t, "AntlersLabs"), "releases: author card should show the organisation")
 ok(any_a11y_contains(t, "github.com/AntlersLabs/sol"), "releases: author card should show the repository")
+ok(any_a11y_contains(t, "Pages can be reordered up or down inside their group"), "releases: v0.4.1 page reorder highlight should be listed")
+ok(any_a11y_contains(t, "Groups can be moved up or down among the other groups"), "releases: v0.4.1 group reorder highlight should be listed")
+ok(any_a11y_contains(t, "Windows builds now explicitly attach the native Schannel TLS connector"), "releases: v0.4.1 TLS fix should be listed")
+ok(any_a11y_contains(t, "If you are on v0.3.1 or v0.4.0 on Windows"), "releases: v0.4.1 reinstall hint should be listed")
 ok(any_a11y_contains(t, "New group button next to Pages creates a named group"), "releases: v0.4.0 groups highlight should be listed")
-ok(any_a11y_contains(t, "Rename or delete a group from its row"), "releases: v0.4.0 delete highlight should be listed")
-ok(any_a11y_contains(t, "Search finds matching pages across every group"), "releases: v0.4.0 search highlight should be listed")
 ok(any_a11y_contains(t, "Alarm rings now pop up a system notification with buttons"), "releases: v0.3.1 notifications highlight should be listed")
 ok(any_a11y_contains(t, "Download Sol-0.3.0-Windows-x64-Setup.exe"), "releases: v0.3.0 installer highlight should be listed")
 ok(any_a11y_contains(t, "Closing the window hides Sol in the system tray instead of quitting"), "releases: v0.2.0 highlight should be listed")

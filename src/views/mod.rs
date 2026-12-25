@@ -469,7 +469,13 @@ fn search_box(s: &State, p: &Palette) -> El {
     )
 }
 
-fn page_row(s: &State, note: &crate::model::Note, p: &Palette, grouped: bool) -> El {
+fn page_row(
+    s: &State,
+    note: &crate::model::Note,
+    p: &Palette,
+    grouped: bool,
+    reorderable: bool,
+) -> El {
     let id = note.id;
     let selected = s.section == Section::Notes && s.selected_note == Some(id);
     let title = if note.title.trim().is_empty() {
@@ -514,6 +520,37 @@ fn page_row(s: &State, note: &crate::model::Note, p: &Palette, grouped: bool) ->
                 .grow(1.0)
                 .truncate(),
         );
+    if reorderable {
+        let can_up = s.store.can_move_note(id, -1);
+        let can_down = s.store.can_move_note(id, 1);
+        let mut up = icon_button(
+            format!("page-up-{id}"),
+            format!("Move page {id} up"),
+            Icon::ChevronUp,
+            22.0,
+            12.0,
+            p.text_tertiary,
+            p,
+        )
+        .on_press(move |s: &mut State| s.move_note(id, -1));
+        if !can_up {
+            up = up.opacity(0.32);
+        }
+        let mut down = icon_button(
+            format!("page-down-{id}"),
+            format!("Move page {id} down"),
+            Icon::ChevronDown,
+            22.0,
+            12.0,
+            p.text_tertiary,
+            p,
+        )
+        .on_press(move |s: &mut State| s.move_note(id, 1));
+        if !can_down {
+            down = down.opacity(0.32);
+        }
+        item = item.child(up).child(down);
+    }
     if note.pinned {
         item = item.child(icon(Icon::Pin, 12.0, p.text_tertiary));
     }
@@ -525,6 +562,34 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
     let name = group.name.clone();
     let collapsed = group.collapsed;
     let notes = s.store.notes_in_group(Some(id));
+    let group_index = s.store.groups.iter().position(|g| g.id == id).unwrap_or(0);
+    let group_count = s.store.groups.len();
+    let mut group_up = icon_button(
+        format!("group-up-{id}"),
+        format!("Move group {name} up"),
+        Icon::ChevronUp,
+        22.0,
+        12.0,
+        p.text_tertiary,
+        p,
+    )
+    .on_press(move |s: &mut State| s.move_group(id, -1));
+    if group_index == 0 {
+        group_up = group_up.opacity(0.32);
+    }
+    let mut group_down = icon_button(
+        format!("group-down-{id}"),
+        format!("Move group {name} down"),
+        Icon::ChevronDown,
+        22.0,
+        12.0,
+        p.text_tertiary,
+        p,
+    )
+    .on_press(move |s: &mut State| s.move_group(id, 1));
+    if group_index + 1 >= group_count {
+        group_down = group_down.opacity(0.32);
+    }
     let header = row()
         .key(format!("group-row-{id}"))
         .role("group")
@@ -533,7 +598,7 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
         .h(30.0)
         .pl(3.0)
         .pr(3.0)
-        .gap(3.0)
+        .gap(2.0)
         .center_y()
         .child(
             icon_button(
@@ -570,6 +635,8 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
                 .font(CAPTION)
                 .color(p.text_tertiary),
         )
+        .child(group_up)
+        .child(group_down)
         .child(
             icon_button(
                 format!("group-rename-{id}"),
@@ -603,7 +670,7 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
         .child(header);
     if !collapsed {
         for note in notes {
-            block = block.child(page_row(s, note, p, true));
+            block = block.child(page_row(s, note, p, true, true));
         }
         if s.store.notes_in_group(Some(id)).is_empty() {
             block = block.child(
@@ -663,7 +730,7 @@ fn pages_list(s: &State, p: &Palette) -> El {
             );
         } else {
             for note in notes {
-                list = list.child(page_row(s, note, p, false));
+                list = list.child(page_row(s, note, p, false, false));
             }
         }
     } else {
@@ -680,7 +747,7 @@ fn pages_list(s: &State, p: &Palette) -> El {
             );
         }
         for note in ungrouped {
-            list = list.child(page_row(s, note, p, false));
+            list = list.child(page_row(s, note, p, false, true));
         }
         for group in &s.store.groups {
             list = list.child(group_block(s, group, p));
