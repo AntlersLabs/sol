@@ -51,6 +51,32 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.5.0",
+        tag: "v0.5.0",
+        date: "December 25, 2026",
+        title: "Groups for to-dos & alarms, and motion polish",
+        summary: "To-dos and alarms can now live in collapsible groups, and the UI gains spring entrances, a pulsing alarm glow, rolling countdown digits and animated theme switching.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Groups for to-dos & alarms",
+                items: &[
+                    "To-dos can be grouped: create groups from the To-dos toolbar, start new to-dos inside a group with New to-do in …, or move any to-do with its folder button. Groups collapse, rename, reorder and delete without deleting the to-dos.",
+                    "Alarms can be grouped too: create alarm groups from the Alarms toolbar, pick a group right inside the alarm editor, or move existing alarms with the folder button.",
+                    "The To-dos add row has a group pill so several to-dos can be added straight into the same group. Deleting a group keeps every to-do and alarm and moves it back to Ungrouped; group order and collapse state are saved, and older stores load with empty groups.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Motion & visual polish",
+                items: &[
+                    "Dialogs, backdrops and toasts spring in with fade and scale, while section switches and Preview ↔ Edit crossfade softly with a small rise.",
+                    "The ringing alarm pulses with a priority-coloured glow and a breathing priority dot; theme switching animates the palette colours.",
+                    "The next-alarm countdown and the to-do progress percentage roll changed digits smoothly; primary buttons gain a subtle highlight, buttons scale on press, and the sidebar brand and update banner pick up soft accent gradients. Motion follows the system Reduce Motion setting.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.4.2",
         tag: "v0.4.2",
         date: "December 25, 2026",

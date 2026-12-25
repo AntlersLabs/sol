@@ -13,9 +13,9 @@ use chrono::{Local, TimeZone};
 use rune::rune_json::Value;
 use rune::{CloseResponse, Env, Key, KeyEvent, Mods, Runtime, TrayItem};
 use rune_notify::Click;
-use sol::app::{Section, State, UpdatePhase};
+use sol::app::{GroupPick, Section, State, UpdatePhase};
 use sol::entry;
-use sol::model::{Priority, ThemePref, TodoFilter, TodoSort};
+use sol::model::{GroupKind, Priority, ThemePref, TodoFilter, TodoSort};
 use sol::storage::Storage;
 use sol::tray::TrayCommand;
 use sol::updater;
@@ -1187,6 +1187,7 @@ fn due_alarms_ring_one_at_a_time_in_priority_order() {
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: now,
+                group_id: None,
             },
         )
     };
@@ -1554,20 +1555,20 @@ fn wait_for_update(rt: &mut Runtime<State>, done: impl Fn(UpdatePhase) -> bool) 
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.5.0-Windows-x64.exe",
+            "Sol-0.6.0-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.5.0-x86_64-linux",
+            "Sol-0.6.0-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.5.0",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.5.0",
+            "tag_name": "v0.6.0",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.6.0",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1615,8 +1616,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error
     );
     let info = rt.state.update.info.clone().expect("update info");
-    assert_eq!(info.tag, "v0.5.0");
-    assert_eq!(info.version, "0.5.0");
+    assert_eq!(info.tag, "v0.6.0");
+    assert_eq!(info.version, "0.6.0");
     assert_eq!(info.asset_name, asset_name);
     assert_eq!(info.asset_size, payload.len() as u64);
 
@@ -1626,8 +1627,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     let button = by_key(&tree, "update-install").expect("Update button in a11y tree");
     assert_eq!(button.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(button), "Update to v0.5.0");
-    assert!(contains_text(&tree, "Update v0.5.0 available"));
+    assert_eq!(name_of(button), "Update to v0.6.0");
+    assert!(contains_text(&tree, "Update v0.6.0 available"));
 
     // Settings shows the update section with the same status and its own action button.
     rt.click("open-settings");
@@ -1635,7 +1636,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     assert_eq!(
         name_of(by_key(&tree, "update-status").expect("update status")),
-        "Sol v0.5.0 is available."
+        "Sol v0.6.0 is available."
     );
     let settings_button = by_key(&tree, "update-install-settings").expect("settings update button");
     assert_eq!(
@@ -2402,11 +2403,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (seven bundled releases: 0.4.2 … 0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (eight bundled releases: 0.5.0 … 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.5.0").is_some());
     assert!(rt.find("release-0.4.2").is_some());
     assert!(rt.find("release-0.4.1").is_some());
     assert!(rt.find("release-0.4.0").is_some());
@@ -2417,7 +2419,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (7)");
+    assert_eq!(name_of(nav), "What's New (8)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -2427,6 +2429,24 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         "What's New"
     );
     assert!(contains_text(
+        by_key(&tree, "release-tag-0.5.0").expect("v0.5.0 version pill"),
+        "v0.5.0"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.5.0").expect("v0.5.0 release title")),
+        "Groups for to-dos & alarms, and motion polish"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.5.0").expect("v0.5.0 release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.5.0"));
+    assert!(contains_text(&tree, "You're running Sol v0.5.0"));
+    assert!(contains_text(
+        &tree,
+        "To-dos and alarms can now live in collapsible groups"
+    ));
+    assert!(contains_text(
         by_key(&tree, "release-tag-0.4.2").expect("v0.4.2 version pill"),
         "v0.4.2"
     ));
@@ -2434,16 +2454,6 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "release-title-0.4.2").expect("v0.4.2 release title")),
         "Clickable links & scrollable editor"
     );
-    assert_eq!(
-        name_of(by_key(&tree, "release-author-line-0.4.2").expect("v0.4.2 release byline")),
-        "By Fahad Bhuiyan"
-    );
-    assert!(contains_text(&tree, "Latest release · v0.4.2"));
-    assert!(contains_text(&tree, "You're running Sol v0.4.2"));
-    assert!(contains_text(
-        &tree,
-        "Preview links now open in your browser, Preview text can be selected and copied"
-    ));
     assert!(contains_text(
         by_key(&tree, "release-tag-0.4.1").expect("v0.4.1 version pill"),
         "v0.4.1"
@@ -2523,6 +2533,10 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
 
     // What's new highlights from v0.3.0 and the carried-over v0.2.0 / v0.1.0 notes.
     for needle in [
+        "To-dos can be grouped: create groups from the To-dos toolbar",
+        "Alarms can be grouped too: create alarm groups from the Alarms toolbar",
+        "Dialogs, backdrops and toasts spring in with fade and scale",
+        "The ringing alarm pulses with a priority-coloured glow",
         "Bare https:// and http:// URLs plus Markdown [label](url) and mailto: links are now clickable",
         "Preview text is selectable: drag across paragraphs",
         "The Edit body grows with the note and the page scrolls with the mouse wheel",
@@ -2577,10 +2591,10 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     // When a newer release is known, the tab points to it above the bundled notes.
     rt.update(|s, tx| {
         s.update.info = Some(sol::updater::UpdateInfo {
-            tag: "v0.5.0".into(),
-            version: "0.5.0".into(),
-            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.5.0".into(),
-            asset_name: "Sol-0.5.0-x86_64-linux".into(),
+            tag: "v0.6.0".into(),
+            version: "0.6.0".into(),
+            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.6.0".into(),
+            asset_name: "Sol-0.6.0-x86_64-linux".into(),
             asset_url: "https://example.invalid/Sol".into(),
             asset_size: 10,
             asset_digest: None,
@@ -2593,7 +2607,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     rt.frame(DT);
     let tree = rt.accessibility_json();
     let notice = by_key(&tree, "release-update-notice").expect("update notice");
-    assert!(contains_text(notice, "v0.5.0 is available"));
+    assert!(contains_text(notice, "v0.6.0 is available"));
     assert!(contains_text(notice, "A newer release is ready to install"));
     rt.update(|s, tx| {
         s.update.info = None;
@@ -2702,7 +2716,7 @@ fn page_groups_create_rename_move_collapse_search_and_delete() {
     );
     rt.click("note-group");
     rt.frame(DT);
-    assert_eq!(rt.state.group_picker, Some(2));
+    assert_eq!(rt.state.group_picker, Some(GroupPick::Page(2)));
     let tree = rt.accessibility_json();
     assert!(by_key(&tree, "group-picker-dialog").is_some());
     assert!(has_state(
@@ -2834,6 +2848,565 @@ fn page_groups_create_rename_move_collapse_search_and_delete() {
             .toast
             .as_ref()
             .is_some_and(|(m, _)| m.contains("pages kept"))
+    );
+}
+
+#[test]
+fn motion_effects_modal_toast_theme_ring_and_mode_transitions() {
+    let mut rt = demo();
+    rt.frame(0.0);
+
+    // Settings dialog enters with a fade/scale transition and settles.
+    rt.click("open-settings");
+    rt.frame(DT);
+    assert!(rt.find("settings-dialog").is_some());
+    assert!(
+        rt.animating,
+        "modal entrance transition should be animating"
+    );
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    assert!(!rt.animating, "modal entrance should settle");
+    assert_eq!(
+        rt.presented("settings-dialog").expect("settled dialog").0[2],
+        480.0
+    );
+
+    // Theme switching uses the colour spring: the palette changes and colour motion runs.
+    rt.click("theme-light");
+    rt.frame(DT);
+    assert!(!rt.state.dark(true), "theme switched to Light");
+    assert!(
+        rt.animating,
+        "colour motion should animate the palette change"
+    );
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    assert!(!rt.animating, "colour spring should settle");
+    rt.click("settings-done");
+    rt.frame(DT);
+    assert!(!rt.state.settings_open);
+    assert!(rt.find("settings-dialog").is_none());
+
+    // Cycling the theme from the sidebar shows the spring-in toast.
+    rt.click("theme-toggle");
+    rt.frame(DT);
+    assert!(rt.find("toast").is_some(), "theme toast should appear");
+    assert!(rt.animating, "toast entrance should animate");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+
+    // Preview <-> Edit pane transitions.
+    rt.click("nav-notes");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    rt.click("mode-write");
+    rt.frame(DT);
+    assert!(rt.find("note-body").is_some());
+    assert!(rt.animating, "Edit pane entrance should animate");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    rt.click("mode-preview");
+    rt.frame(DT);
+    assert!(rt.find("note-preview").is_some());
+    assert!(rt.animating, "Preview pane entrance should animate");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+
+    // Section switch (Ctrl+2 to To-dos) fades/rises the incoming page.
+    command(&mut rt, '2');
+    assert!(rt.animating, "section entrance should animate");
+    rt.frame(DT);
+    assert_eq!(rt.state.section, Section::Todos);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+
+    // The next-alarm countdown is rendered with rolling text.
+    rt.click("nav-alarms");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "next-countdown").is_some());
+    assert!(contains_text(&tree, "in 59m 30s"));
+
+    // Ringing overlay runs a continuous pulse/glow loop until dismissed.
+    set_clock(&mut rt, local_ms(2026, 12, 25, 9, 30, 0));
+    assert_eq!(rt.state.ring.as_ref().map(|r| r.alarm_id), Some(14));
+    assert!(rt.find("ring-overlay").is_some());
+    for _ in 0..90 {
+        rt.frame(DT);
+    }
+    assert!(
+        rt.animating,
+        "ringing card pulse loop should keep animating"
+    );
+    rt.click("ring-dismiss");
+    rt.frame(DT);
+    assert!(rt.state.ring.is_none());
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    assert!(
+        !rt.animating,
+        "after dismissing, pulse loop and exits should rest"
+    );
+}
+
+#[test]
+fn todo_groups_create_add_move_collapse_sort_and_delete() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    rt.click("nav-todos");
+    rt.frame(DT);
+
+    // Toolbar offers New group; the add row has a target-group pill defaulting to Ungrouped.
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "new-todo-group").expect("New group button")),
+        "New group"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "todo-group-target").expect("group target pill")),
+        "Group for new to-dos: Ungrouped. Click to change"
+    );
+
+    // Create a group through the modal.
+    rt.click("new-todo-group");
+    rt.frame(DT);
+    assert!(rt.state.group_editor.is_some());
+    assert!(contains_text(&rt.accessibility_json(), "New group"));
+    type_text(&mut rt, "Work");
+    press_enter(&mut rt);
+    rt.frame(DT);
+    let work = rt
+        .state
+        .store
+        .todo_groups
+        .iter()
+        .find(|g| g.name == "Work")
+        .expect("Work to-do group created")
+        .id;
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, &format!("todo-group-row-{work}")).is_some());
+    assert_eq!(
+        name_of(by_key(&tree, &format!("todo-group-name-{work}")).unwrap()),
+        "Work"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, &format!("todo-group-count-{work}")).unwrap()),
+        "0"
+    );
+    assert!(by_key(&tree, &format!("todo-group-empty-{work}")).is_some());
+    assert_eq!(
+        name_of(by_key(&tree, &format!("todo-group-toggle-{work}")).unwrap()),
+        "Collapse group Work"
+    );
+
+    // New to-do in Work targets the group, expands it and focuses the add input.
+    rt.click(&format!("todo-group-new-{work}"));
+    rt.frame(DT);
+    assert_eq!(rt.state.todo_new_group, Some(work));
+    type_text(&mut rt, "Ship release notes");
+    press_enter(&mut rt);
+    rt.frame(DT);
+    let first = rt.state.store.todos.last().unwrap().clone();
+    assert_eq!(first.title, "Ship release notes");
+    assert_eq!(first.group_id, Some(work));
+    assert_eq!(rt.state.todo_new_group, Some(work), "target stays sticky");
+
+    // Add another to-do in the same group, then pick Ungrouped for a third.
+    type_text(&mut rt, "Update changelog");
+    press_enter(&mut rt);
+    rt.frame(DT);
+    let second = rt.state.store.todos.last().unwrap().clone();
+    assert_eq!(second.group_id, Some(work));
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, &format!("todo-group-count-{work}")).unwrap()),
+        "2"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, &format!("todo-move-{}", first.id)).unwrap()),
+        "Move to-do to group"
+    );
+
+    rt.click("todo-group-target");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "group-picker-dialog").is_some());
+    assert!(contains_text(&tree, "Group for new to-dos"));
+    assert!(has_state(
+        by_key(&tree, &format!("pick-group-{work}")).expect("current group option"),
+        "selected"
+    ));
+    rt.click("pick-group-none");
+    rt.frame(DT);
+    assert_eq!(rt.state.todo_new_group, None);
+    type_text(&mut rt, "Loose task");
+    press_enter(&mut rt);
+    rt.frame(DT);
+    let loose = rt.state.store.todos.last().unwrap().clone();
+    assert_eq!(loose.group_id, None);
+
+    // Move an existing ungrouped to-do into Work via its row folder button.
+    rt.click("todo-move-10");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(contains_text(&tree, "Move to-do to group"));
+    rt.click(&format!("pick-group-{work}"));
+    rt.frame(DT);
+    assert_eq!(rt.state.store.todo(10).unwrap().group_id, Some(work));
+    assert_eq!(
+        name_of(
+            by_key(
+                &rt.accessibility_json(),
+                &format!("todo-group-count-{work}")
+            )
+            .unwrap()
+        ),
+        "3"
+    );
+
+    // Create a second group from the picker while moving loose into it.
+    rt.click(&format!("todo-move-{}", loose.id));
+    rt.frame(DT);
+    rt.click("pick-group-new");
+    rt.frame(DT);
+    assert!(rt.state.group_editor.is_some());
+    type_text(&mut rt, "Errands");
+    rt.click("group-save");
+    rt.frame(DT);
+    let errands = rt
+        .state
+        .store
+        .todo_groups
+        .iter()
+        .find(|g| g.name == "Errands")
+        .expect("Errands created from picker")
+        .id;
+    assert_eq!(
+        rt.state.store.todo(loose.id).unwrap().group_id,
+        Some(errands)
+    );
+
+    // Reorder groups up/down; group counts and order update.
+    let group_ids = |rt: &Runtime<State>| {
+        rt.state
+            .store
+            .todo_groups
+            .iter()
+            .map(|g| g.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(group_ids(&rt), vec![work, errands]);
+    rt.click(&format!("todo-group-up-{errands}"));
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt), vec![errands, work]);
+    rt.click(&format!("todo-group-down-{errands}"));
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt), vec![work, errands]);
+
+    // Manual sort reorders inside the group without touching ungrouped rows.
+    rt.click("sort-manual");
+    rt.frame(DT);
+    let group_ids_before: Vec<u64> = rt
+        .state
+        .visible_todos_in_group(Some(work))
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(group_ids_before, vec![10, first.id, second.id]);
+    let u = rt.state.visible_todos_in_group(None);
+    let ungrouped_before: Vec<u64> = u.iter().map(|t| t.id).collect();
+    rt.click(&format!("todo-down-{}", group_ids_before[0]));
+    rt.frame(DT);
+    let group_ids_after: Vec<u64> = rt
+        .state
+        .visible_todos_in_group(Some(work))
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(group_ids_after, vec![first.id, 10, second.id]);
+    let ungrouped_after: Vec<u64> = rt
+        .state
+        .visible_todos_in_group(None)
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ungrouped_before, ungrouped_after);
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, &format!("todo-group-{work}")).is_some());
+
+    // Rename Work -> Office.
+    rt.click(&format!("todo-group-rename-{work}"));
+    rt.frame(DT);
+    assert_eq!(rt.state.group_editor.as_ref().unwrap().name.text, "Work");
+    rt.update(|s, tx| {
+        s.group_editor.as_mut().unwrap().name.replace_text("Office");
+        tx.instant();
+    });
+    rt.click("group-save");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.store.group(GroupKind::Todos, work).unwrap().name,
+        "Office"
+    );
+
+    // Collapse hides rows and the New to-do action; expanding brings them back.
+    rt.click(&format!("todo-group-toggle-{work}"));
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .store
+            .group(GroupKind::Todos, work)
+            .unwrap()
+            .collapsed
+    );
+    assert!(rt.find(&format!("todo-row-{}", first.id)).is_none());
+    assert!(rt.find(&format!("todo-group-new-{work}")).is_none());
+    assert_eq!(
+        name_of(
+            by_key(
+                &rt.accessibility_json(),
+                &format!("todo-group-toggle-{work}")
+            )
+            .unwrap()
+        ),
+        "Expand group Office"
+    );
+    rt.click(&format!("todo-group-toggle-{work}"));
+    rt.frame(DT);
+    assert!(rt.find(&format!("todo-row-{}", first.id)).is_some());
+
+    // Move a to-do back out to Ungrouped through its picker.
+    rt.click(&format!("todo-move-{}", first.id));
+    rt.frame(DT);
+    rt.click("pick-group-none");
+    rt.frame(DT);
+    assert_eq!(rt.state.store.todo(first.id).unwrap().group_id, None);
+
+    // Deleting a group keeps its to-dos and ungroups them.
+    rt.click(&format!("todo-group-delete-{work}"));
+    rt.frame(DT);
+    assert!(rt.state.store.group(GroupKind::Todos, work).is_none());
+    assert_eq!(rt.state.store.todo(second.id).unwrap().group_id, None);
+    assert_eq!(rt.state.store.todo(10).unwrap().group_id, None);
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(m, _)| m.contains("to-dos kept"))
+    );
+}
+
+#[test]
+fn alarm_groups_create_assign_collapse_reorder_and_delete() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    // A taller viewport keeps every group row and control clickable without scrolling.
+    rt.set_viewport((1240.0, 1400.0), 1.0);
+    rt.frame(DT);
+    rt.click("nav-alarms");
+    rt.frame(DT);
+
+    // New group button in the alarms toolbar.
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "new-alarm-group").expect("New group button")),
+        "New group"
+    );
+    rt.click("new-alarm-group");
+    rt.frame(DT);
+    assert!(rt.state.group_editor.is_some());
+    type_text(&mut rt, "Mornings");
+    press_enter(&mut rt);
+    rt.frame(DT);
+    let mornings = rt
+        .state
+        .store
+        .alarm_groups
+        .iter()
+        .find(|g| g.name == "Mornings")
+        .expect("Mornings group created")
+        .id;
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, &format!("alarm-group-row-{mornings}")).is_some());
+    assert_eq!(
+        name_of(by_key(&tree, &format!("alarm-group-name-{mornings}")).unwrap()),
+        "Mornings"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, &format!("alarm-group-count-{mornings}")).unwrap()),
+        "0"
+    );
+    assert!(by_key(&tree, &format!("alarm-group-empty-{mornings}")).is_some());
+
+    // New alarm in Mornings opens the editor with that group selected.
+    rt.click(&format!("alarm-group-new-{mornings}"));
+    rt.frame(DT);
+    let ed = rt.state.alarm_editor.as_ref().expect("editor open");
+    assert_eq!(ed.group_id, Some(mornings));
+    let tree = rt.accessibility_json();
+    assert!(has_state(
+        by_key(&tree, &format!("alarm-group-option-{mornings}")).expect("group chip"),
+        "selected"
+    ));
+    assert!(!has_state(
+        by_key(&tree, "alarm-group-option-none").expect("ungrouped chip"),
+        "selected"
+    ));
+    rt.click("alarm-label");
+    rt.frame(DT);
+    type_text(&mut rt, "Wake up");
+    rt.click("alarm-save");
+    rt.frame(DT);
+    let saved = rt.state.store.alarms.last().unwrap().clone();
+    assert_eq!(saved.label, "Wake up");
+    assert_eq!(saved.group_id, Some(mornings));
+    assert_eq!(
+        name_of(
+            by_key(
+                &rt.accessibility_json(),
+                &format!("alarm-group-count-{mornings}")
+            )
+            .unwrap()
+        ),
+        "1"
+    );
+    assert_eq!(
+        name_of(
+            by_key(
+                &rt.accessibility_json(),
+                &format!("alarm-move-{}", saved.id)
+            )
+            .unwrap()
+        ),
+        "Move alarm to group"
+    );
+
+    // Editing an existing alarm shows its group and lets us change it with the chips.
+    rt.click("alarm-edit-14");
+    rt.frame(DT);
+    assert_eq!(rt.state.alarm_editor.as_ref().unwrap().group_id, None);
+    rt.click(&format!("alarm-group-option-{mornings}"));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().group_id,
+        Some(mornings)
+    );
+    rt.click("alarm-save");
+    rt.frame(DT);
+    assert_eq!(rt.state.store.alarm(14).unwrap().group_id, Some(mornings));
+
+    // Move another alarm in through the row folder picker.
+    rt.click("alarm-move-13");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(contains_text(&tree, "Move alarm to group"));
+    rt.click(&format!("pick-group-{mornings}"));
+    rt.frame(DT);
+    assert_eq!(rt.state.store.alarm(13).unwrap().group_id, Some(mornings));
+    assert_eq!(
+        name_of(
+            by_key(
+                &rt.accessibility_json(),
+                &format!("alarm-group-count-{mornings}")
+            )
+            .unwrap()
+        ),
+        "3"
+    );
+
+    // Rename, reorder and collapse.
+    rt.click(&format!("alarm-group-rename-{mornings}"));
+    rt.frame(DT);
+    rt.update(|s, tx| {
+        s.group_editor.as_mut().unwrap().name.replace_text("Early");
+        tx.instant();
+    });
+    rt.click("group-save");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state
+            .store
+            .group(GroupKind::Alarms, mornings)
+            .unwrap()
+            .name,
+        "Early"
+    );
+    rt.click(&format!("alarm-group-toggle-{mornings}"));
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .store
+            .group(GroupKind::Alarms, mornings)
+            .unwrap()
+            .collapsed
+    );
+    assert!(rt.find("alarm-row-14").is_none());
+    assert!(rt.find(&format!("alarm-group-new-{mornings}")).is_none());
+    rt.click(&format!("alarm-group-toggle-{mornings}"));
+    rt.frame(DT);
+    assert!(rt.find("alarm-row-14").is_some());
+
+    // Second group + reordering groups.
+    rt.click("new-alarm-group");
+    rt.frame(DT);
+    type_text(&mut rt, "Evening");
+    press_enter(&mut rt);
+    rt.frame(DT);
+    let evening = rt
+        .state
+        .store
+        .alarm_groups
+        .iter()
+        .find(|g| g.name == "Evening")
+        .unwrap()
+        .id;
+    assert_eq!(
+        rt.state
+            .store
+            .alarm_groups
+            .iter()
+            .map(|g| g.id)
+            .collect::<Vec<_>>(),
+        vec![mornings, evening]
+    );
+    rt.click(&format!("alarm-group-up-{evening}"));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state
+            .store
+            .alarm_groups
+            .iter()
+            .map(|g| g.id)
+            .collect::<Vec<_>>(),
+        vec![evening, mornings]
+    );
+
+    // Move an alarm out to Ungrouped; deleting a group keeps its alarms.
+    rt.click("alarm-move-13");
+    rt.frame(DT);
+    rt.click("pick-group-none");
+    rt.frame(DT);
+    assert_eq!(rt.state.store.alarm(13).unwrap().group_id, None);
+    rt.click(&format!("alarm-group-delete-{mornings}"));
+    rt.frame(DT);
+    assert!(rt.state.store.group(GroupKind::Alarms, mornings).is_none());
+    assert_eq!(rt.state.store.alarm(14).unwrap().group_id, None);
+    assert_eq!(rt.state.store.alarm(saved.id).unwrap().group_id, None);
+    assert!(rt.state.store.alarm(14).is_some());
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(m, _)| m.contains("alarms kept"))
     );
 }
 

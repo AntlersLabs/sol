@@ -3,8 +3,8 @@
 
 use rune::tok::{TextStyle, motion};
 use rune::{
-    Align, Color, Cursor, El, KeyEvent, Link, LinkPaint, ScrollSpec, Span, Tx, col, el, rich, row,
-    text, text_input,
+    Align, Color, Cursor, Curve, Easing, El, KeyEvent, Link, LinkPaint, ScrollSpec, Span,
+    Transition, Tx, col, el, rich, row, text, text_input,
 };
 
 use crate::app::State;
@@ -192,32 +192,62 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(divider(p));
 
     if s.note_preview {
-        page = page
-            .child(preview(&draft.body.text, p))
-            .child(preview_hint(p));
-    } else {
-        page = page.child(format_bar(p)).child(
-            text_input(&draft.body, BODY_EDIT)
-                .key("note-body")
-                .label("Page body")
-                .placeholder(
-                    "Write here — the formatting bar above keeps Markdown out of your way.",
-                    p.text_tertiary,
-                )
-                .color(p.text)
-                .fill(p.canvas)
-                .border(0.0, Color::TRANSPARENT)
-                .caret(p.accent, p.accent_soft)
-                .spellcheck(false)
-                .return_inserts_newline(true)
-                .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-                    s.handle_editor_key(ev, tx)
-                })
+        page = page.child(
+            col()
+                .key("note-preview-pane")
                 .w_full()
-                .min_h(420.0)
-                .px(0.0)
-                .py(0.0)
-                .on_edit_opt(move |s: &mut State| s.note_drafts.get_mut(&id).map(|d| &mut d.body)),
+                .gap(12.0)
+                .transition(Transition::asymmetric(
+                    Transition::opacity().combined(Transition::scale(0.99)),
+                    Transition::none(),
+                ))
+                .transition_motion(
+                    Curve::tween(0.18, Easing::EASE_OUT),
+                    Curve::tween(0.1, Easing::EASE_IN),
+                )
+                .child(preview(&draft.body.text, p))
+                .child(preview_hint(p)),
+        );
+    } else {
+        page = page.child(
+            col()
+                .key("note-edit-pane")
+                .w_full()
+                .gap(12.0)
+                .transition(Transition::asymmetric(
+                    Transition::opacity().combined(Transition::offset(0.0, 6.0)),
+                    Transition::none(),
+                ))
+                .transition_motion(
+                    Curve::tween(0.18, Easing::EASE_OUT),
+                    Curve::tween(0.1, Easing::EASE_IN),
+                )
+                .child(format_bar(p))
+                .child(
+                    text_input(&draft.body, BODY_EDIT)
+                        .key("note-body")
+                        .label("Page body")
+                        .placeholder(
+                            "Write here — the formatting bar above keeps Markdown out of your way.",
+                            p.text_tertiary,
+                        )
+                        .color(p.text)
+                        .fill(p.canvas)
+                        .border(0.0, Color::TRANSPARENT)
+                        .caret(p.accent, p.accent_soft)
+                        .spellcheck(false)
+                        .return_inserts_newline(true)
+                        .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+                            s.handle_editor_key(ev, tx)
+                        })
+                        .w_full()
+                        .min_h(420.0)
+                        .px(0.0)
+                        .py(0.0)
+                        .on_edit_opt(move |s: &mut State| {
+                            s.note_drafts.get_mut(&id).map(|d| &mut d.body)
+                        }),
+                ),
         );
     }
 

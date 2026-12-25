@@ -199,7 +199,7 @@ Each step is followed in order, ends with a green build/tests and (where visual)
 | 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
 | 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
 | 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
-| 8 Headless verification | ✅ done | 93 unit + 22 integration tests, 26 scene snaps + 4 scripted flows, 773 tree assertions; verify.sh green. |
+| 8 Headless verification | ✅ done | 95 unit + 25 integration tests, 28 scene snaps + 4 scripted flows, 960 tree assertions; verify.sh green. |
 | 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
 ## 7. Addendum — launch at startup (requested after plan approval)
 
@@ -232,9 +232,9 @@ enabled by default:
 ## 8. Results (final)
 
 - **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  **93 unit tests + 22 headless integration tests** (`App::headless_runtime`), 25 scene snapshots,
-  4 scripted-input flows, and **773** element/accessibility-tree assertions across 14 scenes.
-- **Screenshots:** 30 PNGs in `docs/screenshots/` (including `notes-edit.png`, `links-dark.png`, `groups-dark.png`, `releases-dark.png`,
+  **95 unit tests + 25 headless integration tests** (`App::headless_runtime`), 28 scene snapshots,
+  4 scripted-input flows, and **960** element/accessibility-tree assertions across 16 scenes.
+- **Screenshots:** 32 PNGs in `docs/screenshots/` (including `notes-edit.png`, `links-dark.png`, `groups-dark.png`, `todo-groups-dark.png`, `alarms-groups-dark.png`, `releases-dark.png`,
   `alarm-calendar.png`, `update-available.png`, `settings-update.png`) (dark + light, default Preview,
   Edit toolbar, What's New release notes & author, empty states, alarm editor, snoozed list, all four
   ringing priorities, settings with startup toggle, and 4 scripted flows).
@@ -772,3 +772,69 @@ clickable (links) and selectable to copy. fix it please”.
       ~/.local/bin/sol rebuilt at v0.4.2.
 - [ ] **Release v0.4.2:** awaiting explicit approval to commit/push main, push tag v0.4.2 and
       publish; signed only if SignPath variables are configured, otherwise unsigned path.
+
+
+## 25. Addendum — to-do & alarm groups, and motion polish (v0.5.0)
+
+User request: “Todos can be in a group too, as well as the alarms. and use those high imapct
+addtionals mate.” (the high-impact Rune motion/effects list: modal/toast springs, ring pulse/glow,
+theme colour animation, rolling countdown digits, Preview ↔ Edit transitions, press scale and
+gradients.)
+
+- [x] **Model (`src/model.rs`):** generalized PageGroup into Group (type alias kept) with GroupKind
+      { Pages, Todos, Alarms }; added Store.todo_groups and Store.alarm_groups (serde default) and
+      Todo.group_id / Alarm.group_id (serde default None). Generic helpers add_group, rename_group,
+      delete_group (keeps items, clears group_id), set_group_collapsed, move_group, groups_of/group;
+      move_todo_to_group and move_alarm_to_group validate the target list; page wrappers stay.
+      repair() dedups ids across all three lists, fixes empty names, clears per-kind orphans and
+      includes all group ids in next_id. Old stores load with empty todo/alarm groups.
+- [x] **App & dialogs (`src/app.rs`, `src/views/groups.rs`):** GroupPick { Page, Todo, Alarm,
+      NewTodo } drives the shared picker; State.group_picker is Option<GroupPick>, GroupEditor
+      carries kind + assign, State.todo_new_group targets new to-dos, AlarmEditor.group_id stores
+      the editor group chip. Picker/editor titles, hints, placeholders, counts, icons and focus
+      returns adapt per kind; creating from a picker assigns the item or sets the NewTodo target.
+      Add/rename/delete/save/reorder/collapse actions and toasts are kind-aware; deleting a group
+      resets matching targets. New helpers open_new_group_of, open_rename_group_of,
+      open_group_picker_for, pick_group(…, tx), new_todo_in_group, open_new_alarm_in_group,
+      alarm_edit_set_group.
+- [x] **To-dos UI (`src/views/todos.rs`):** toolbar New group button; add-row group target pill
+      (todo-group-target) opens the NewTodo picker; list renders ungrouped rows then per-group
+      blocks with indented rows, header (toggle, folder, name, count, up/down, edit, trash), empty
+      hint and New to-do in … action; every row has a folder move button (todo-move-{id}). Manual
+      reorder (move_todo) stays inside its group via visible_todos_in_group; progress percentage
+      uses rune-kit RollingText.
+- [x] **Alarms UI (`src/views/alarms.rs`):** toolbar New group button; grouped list with the same
+      header controls, empty hint, New alarm in … action and row folder move button
+      (alarm-move-{id}); alarm editor gains a Group chip row (alarm-group-option-none +
+      alarm-group-option-{id}); next-alarm countdown uses RollingText with a combined a11y label
+      and value-based roll (poll calls tx.animated() on sub-hour second ticks). Ringing card gets
+      a repeating scale pulse (RING_PULSE), breathing priority dot (RING_DOT) and priority radial
+      glow backdrop; ring and all modal cards/backdrops use entrance transitions.
+- [x] **Motion & polish:** widgets::modal_backdrop/modal_card (fade + scale 0.96, eased enter,
+      enter_in_instant) on settings, alarm editor, calendar, ring, group editor and picker; toast
+      rises/fades/scales in; sections and Preview ↔ Edit panes crossfade/rise (instant removal
+      keeps existing tests); theme toggle/settings choices call set_theme_tx/cycle_theme_tx with
+      tx.color_motion(motion::CALM); icon/ghost/filter buttons scale on press; primary buttons get
+      a soft top gradient; sidebar brand and update banner get subtle radial accent gradients.
+- [x] **Dependency & scenes:** added rune-kit (same pinned Rune rev, default-features = false) for
+      RollingText; new scenes todo-groups (Work 2 / Errands 1, target Work) and alarm-groups
+      (Mornings 2 / Evenings 1) → docs/screenshots/todo-groups-dark.png and
+      alarms-groups-dark.png; alarm-editor shows Group chips; ring-critical shows the glow.
+      check_trees adds group blocks and updated editor/update/releases assertions.
+- [x] **Tests:** model tests todo_and_alarm_groups_crud_assign_reorder_and_persist and
+      old_stores_default_todo_and_alarm_groups_to_empty; integration tests
+      todo_groups_create_add_move_collapse_sort_and_delete,
+      alarm_groups_create_assign_collapse_reorder_and_delete and
+      motion_effects_modal_toast_theme_ring_and_mode_transitions (modal/toast/colour springs,
+      pane/section transitions, rolling countdown, continuous ring pulse settling on dismiss).
+      Existing tests updated for GroupPick and v0.6.0 updater mocks.
+- [x] **Version, notes & docs:** bumped 0.4.2 → 0.5.0 (Cargo.toml/Cargo.lock, installer/sol.iss);
+      src/releases.rs adds v0.5.0 “Groups for to-dos & alarms, and motion polish” (eight bundled
+      releases, What's New (8)); updater mocks target v0.6.0; README/PLAN updated (95 unit + 25
+      integration = 120 tests, 28 scene snapshots + 4 flows = 32 PNGs, 960 tree assertions across
+      16 scenes).
+- [x] **Verification:** scripts/verify.sh green; Windows cross-check with rune-kit; screenshots
+      inspected (todo-groups, alarms-groups, alarm-editor, ring-critical glow, releases); local
+      release binary, AppImage and ~/.local/bin/sol rebuilt at v0.5.0.
+- [ ] **Release v0.5.0:** awaiting explicit approval to commit/push main, push tag v0.5.0 and
+      publish; signed only if SignPath variables are configured.

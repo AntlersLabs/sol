@@ -7,7 +7,10 @@ pub mod releases;
 pub mod todos;
 
 use rune::tok::motion;
-use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, Cursor, Curve, Easing, El, ScrollSpec, SurfaceFit, Transition, Tx, col, el, row, text,
+    text_input,
+};
 
 use crate::app::{Section, State, UpdatePhase};
 use crate::icons::{Icon, icon};
@@ -27,6 +30,25 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         Section::Alarms => alarms::view(s, &p),
         Section::Releases => releases::view(s, &p),
     };
+    let page = col()
+        .key(match s.section {
+            Section::Notes => "section-notes",
+            Section::Todos => "section-todos",
+            Section::Alarms => "section-alarms",
+            Section::Releases => "section-releases",
+        })
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .transition(Transition::asymmetric(
+            Transition::opacity().combined(Transition::offset(0.0, 8.0)),
+            Transition::none(),
+        ))
+        .transition_motion(
+            Curve::tween(0.2, Easing::EASE_OUT),
+            Curve::tween(0.1, Easing::EASE_IN),
+        )
+        .child(page);
     #[cfg(not(target_os = "windows"))]
     let shell = row().key("shell").w_full().h_full().min_h(0.0);
     #[cfg(target_os = "windows")]
@@ -75,6 +97,16 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
                 .fill(p.panel)
                 .border(1.0, p.border_strong)
                 .shadow(6.0, 18.0, p.shadow)
+                .transition(
+                    Transition::offset(0.0, 14.0)
+                        .combined(Transition::scale(0.96))
+                        .combined(Transition::opacity()),
+                )
+                .transition_motion(
+                    Curve::tween(0.22, Easing::EASE_OUT),
+                    Curve::tween(0.14, Easing::EASE_IN),
+                )
+                .enter_in_instant()
                 .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent))
                 .child(text(message.clone()).font(LABEL).color(p.text)),
         );
@@ -177,6 +209,14 @@ fn update_banner(s: &State, p: &Palette) -> Option<El> {
         .radius(10.0)
         .fill(p.accent_soft)
         .border(1.0, p.accent.alpha(0.4))
+        .radial_gradient(
+            [0.0, 0.0],
+            230.0,
+            [
+                (0.0, p.accent.alpha(if p.dark { 0.24 } else { 0.16 })),
+                (1.0, Color::TRANSPARENT),
+            ],
+        )
         .child(
             row()
                 .w_full()
@@ -340,6 +380,14 @@ fn brand(s: &State, p: &Palette) -> El {
         .pb(12.0)
         .gap(10.0)
         .center_y()
+        .radial_gradient(
+            [0.0, 0.0],
+            210.0,
+            [
+                (0.0, p.accent.alpha(if p.dark { 0.13 } else { 0.08 })),
+                (1.0, Color::TRANSPARENT),
+            ],
+        )
         .child(mark)
         .child(
             col()
@@ -799,7 +847,7 @@ fn sidebar_footer(s: &State, p: &Palette, _system_dark: bool) -> El {
         .hover_fill(p.subtle)
         .press_fill(p.panel_press)
         .motion(motion::SNAPPY)
-        .on_press(|s: &mut State| s.cycle_theme())
+        .on_press(|s: &mut State, tx: &mut Tx| s.cycle_theme_tx(tx))
         .child(icon(theme_icon, 15.0, p.text_secondary))
         .child(text(theme_pref.label()).font(LABEL).color(p.text_secondary));
 
@@ -892,15 +940,18 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
                 .gap(6.0)
                 .child(
                     setting_choice("theme-system", "System", theme == ThemePref::System, p)
-                        .on_press(|s: &mut State| s.set_theme(ThemePref::System)),
+                        .on_press(|s: &mut State, tx: &mut Tx| {
+                            s.set_theme_tx(ThemePref::System, tx)
+                        }),
                 )
                 .child(
                     setting_choice("theme-dark", "Dark", theme == ThemePref::Dark, p)
-                        .on_press(|s: &mut State| s.set_theme(ThemePref::Dark)),
+                        .on_press(|s: &mut State, tx: &mut Tx| s.set_theme_tx(ThemePref::Dark, tx)),
                 )
                 .child(
-                    setting_choice("theme-light", "Light", theme == ThemePref::Light, p)
-                        .on_press(|s: &mut State| s.set_theme(ThemePref::Light)),
+                    setting_choice("theme-light", "Light", theme == ThemePref::Light, p).on_press(
+                        |s: &mut State, tx: &mut Tx| s.set_theme_tx(ThemePref::Light, tx),
+                    ),
                 ),
         )
         .child(
@@ -1183,9 +1234,5 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
             ),
         ));
 
-    el().key("settings-backdrop")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim)
-        .child(dialog)
+    modal_backdrop("settings-backdrop", p).child(modal_card(dialog))
 }

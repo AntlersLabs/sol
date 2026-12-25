@@ -1,11 +1,29 @@
-//! Page-group dialogs: create/rename a group and pick which group a page belongs to.
+//! Group dialogs: create/rename a page, to-do or alarm group and pick the group an item belongs to.
 
+use rune::tok::motion;
 use rune::{Align, Color, Cursor, El, Tx, col, el, row, text, text_input};
 
-use crate::app::State;
+use crate::app::{GroupPick, State};
 use crate::icons::{Icon, icon};
+use crate::model::GroupKind;
 use crate::theme::*;
 use crate::widgets::*;
+
+fn rename_key(kind: GroupKind, id: u64) -> String {
+    match kind {
+        GroupKind::Pages => format!("group-rename-{id}"),
+        GroupKind::Todos => format!("todo-group-rename-{id}"),
+        GroupKind::Alarms => format!("alarm-group-rename-{id}"),
+    }
+}
+
+fn new_group_key(kind: GroupKind) -> &'static str {
+    match kind {
+        GroupKind::Pages => "new-group",
+        GroupKind::Todos => "new-todo-group",
+        GroupKind::Alarms => "new-alarm-group",
+    }
+}
 
 /// Modal for creating a new group or renaming an existing one.
 pub fn editor_overlay(s: &State, p: &Palette) -> El {
@@ -15,27 +33,47 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
     let editing = ed.id.is_some();
     let title = if editing { "Rename group" } else { "New group" };
     let hint = if editing {
-        "Choose a new name for this group."
-    } else if ed.assign_note.is_some() {
-        "Name the group — the page will move into it."
+        "Choose a new name for this group.".to_string()
+    } else if let Some(assign) = ed.assign {
+        match assign {
+            GroupPick::Page(_) => "Name the group — the page will move into it.".to_string(),
+            GroupPick::Todo(_) => "Name the group — the to-do will move into it.".to_string(),
+            GroupPick::Alarm(_) => "Name the group — the alarm will move into it.".to_string(),
+            GroupPick::NewTodo => "Name the group — new to-dos will go into it.".to_string(),
+        }
     } else {
-        "Group pages together in the sidebar. Pages can be moved between groups at any time."
-    };
-    let return_focus = match ed.id {
-        Some(id) => format!("group-rename-{id}"),
-        None => {
-            if ed.assign_note.is_some() {
-                "note-group".to_string()
-            } else {
-                "new-group".to_string()
+        match ed.kind {
+            GroupKind::Pages => {
+                "Group pages together in the sidebar. Pages can be moved between groups at any time.".to_string()
+            }
+            GroupKind::Todos => {
+                "Group to-dos together. To-dos can be moved between groups at any time.".to_string()
+            }
+            GroupKind::Alarms => {
+                "Group alarms together. Alarms can be moved between groups at any time.".to_string()
             }
         }
+    };
+    let placeholder = match ed.kind {
+        GroupKind::Pages => "e.g. Work, Personal, Ideas",
+        GroupKind::Todos => "e.g. Work, Errands, Someday",
+        GroupKind::Alarms => "e.g. Mornings, Work, Weekends",
+    };
+    let return_focus = match ed.id {
+        Some(id) => rename_key(ed.kind, id),
+        None => match ed.assign {
+            Some(GroupPick::Page(_)) => "note-group".to_string(),
+            Some(GroupPick::Todo(id)) => format!("todo-move-{id}"),
+            Some(GroupPick::Alarm(id)) => format!("alarm-move-{id}"),
+            Some(GroupPick::NewTodo) => "todo-group-target".to_string(),
+            None => new_group_key(ed.kind).to_string(),
+        },
     };
 
     let name_field = text_input(&ed.name, BODY_EDIT)
         .key("group-name")
         .label("Group name")
-        .placeholder("e.g. Work, Personal, Ideas", p.text_tertiary)
+        .placeholder(placeholder, p.text_tertiary)
         .color(p.text)
         .caret(p.accent, p.accent_soft)
         .required(true)
@@ -156,27 +194,97 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
             ),
     );
 
-    el().key("group-editor-backdrop")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim)
-        .child(dialog)
+    modal_backdrop("group-editor-backdrop", p)
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.close_group_editor();
+            tx.instant();
+        })
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.close_group_editor();
+            tx.instant();
+        })
+        .child(modal_card(dialog))
 }
 
-/// Modal listing "Ungrouped" and every group so the selected page can be moved.
+/// Modal listing "Ungrouped" and every group of the target's kind so an item can be moved.
 pub fn picker_overlay(s: &State, p: &Palette) -> El {
-    let Some(note_id) = s.group_picker else {
+    let Some(target) = s.group_picker else {
         return el();
     };
-    let Some(note) = s.store.note(note_id) else {
-        return el();
+    let kind = target.kind();
+    let singular = match kind {
+        GroupKind::Pages => "page",
+        GroupKind::Todos => "to-do",
+        GroupKind::Alarms => "alarm",
     };
-    let current = note.group_id;
-    let page_title = if note.title.trim().is_empty() {
-        "Untitled".to_string()
-    } else {
-        note.title.trim().to_string()
+    let ungrouped_icon = match kind {
+        GroupKind::Pages => Icon::Note,
+        GroupKind::Todos => Icon::Checklist,
+        GroupKind::Alarms => Icon::Bell,
     };
+    let (title, subtitle, item_title, current, return_focus): (
+        &str,
+        String,
+        String,
+        Option<u64>,
+        String,
+    ) = match target {
+        GroupPick::Page(note_id) => {
+            let Some(note) = s.store.note(note_id) else {
+                return el();
+            };
+            let title = if note.title.trim().is_empty() {
+                "Untitled".to_string()
+            } else {
+                note.title.trim().to_string()
+            };
+            (
+                "Move page to group",
+                format!("Choose a group for '{title}'."),
+                title,
+                note.group_id,
+                "note-group".to_string(),
+            )
+        }
+        GroupPick::Todo(todo_id) => {
+            let Some(todo) = s.store.todo(todo_id) else {
+                return el();
+            };
+            (
+                "Move to-do to group",
+                format!("Choose a group for '{}'.", todo.title),
+                todo.title.clone(),
+                todo.group_id,
+                format!("todo-move-{todo_id}"),
+            )
+        }
+        GroupPick::Alarm(alarm_id) => {
+            let Some(alarm) = s.store.alarm(alarm_id) else {
+                return el();
+            };
+            let label = if alarm.label.trim().is_empty() {
+                "Alarm".to_string()
+            } else {
+                alarm.label.trim().to_string()
+            };
+            (
+                "Move alarm to group",
+                format!("Choose a group for '{label}'."),
+                label,
+                alarm.group_id,
+                format!("alarm-move-{alarm_id}"),
+            )
+        }
+        GroupPick::NewTodo => (
+            "Group for new to-dos",
+            "Choose a group for the next to-do you add.".to_string(),
+            String::new(),
+            s.todo_new_group
+                .filter(|gid| s.store.group(GroupKind::Todos, *gid).is_some()),
+            "todo-group-target".to_string(),
+        ),
+    };
+    let _ = item_title;
 
     let option =
         |key: String, label: String, detail: String, selected: bool, icon_kind: Icon| -> El {
@@ -204,6 +312,7 @@ pub fn picker_overlay(s: &State, p: &Palette) -> El {
                 })
                 .hover_fill(if selected { p.accent_soft } else { p.subtle })
                 .press_fill(p.panel_press)
+                .motion(motion::SNAPPY)
                 .child(icon(
                     icon_kind,
                     15.0,
@@ -223,27 +332,61 @@ pub fn picker_overlay(s: &State, p: &Palette) -> El {
             row_el
         };
 
-    let mut list = col().w_full().gap(2.0).child(
-        option(
-            "pick-group-none".to_string(),
-            "Ungrouped".to_string(),
+    let ungrouped_detail = match target {
+        GroupPick::NewTodo => {
+            if current.is_none() {
+                "Current · add without a group".to_string()
+            } else {
+                "Add without a group".to_string()
+            }
+        }
+        _ => {
             if current.is_none() {
                 "Current · show at the top level".to_string()
             } else {
                 "Top level".to_string()
-            },
+            }
+        }
+    };
+    let mut list = col().w_full().gap(2.0).child(
+        option(
+            "pick-group-none".to_string(),
+            "Ungrouped".to_string(),
+            ungrouped_detail,
             current.is_none(),
-            Icon::Note,
+            ungrouped_icon,
         )
         .on_press(|s: &mut State, tx: &mut Tx| {
-            s.pick_group(None);
+            s.pick_group(None, tx);
             tx.instant();
         }),
     );
-    for group in &s.store.groups {
+    for group in s.store.groups_of(kind) {
         let id = group.id;
-        let count = s.store.notes_in_group(Some(id)).len();
-        let detail = format!("{count} {}", if count == 1 { "page" } else { "pages" });
+        let count = match kind {
+            GroupKind::Pages => s
+                .store
+                .notes
+                .iter()
+                .filter(|n| n.group_id == Some(id))
+                .count(),
+            GroupKind::Todos => s
+                .store
+                .todos
+                .iter()
+                .filter(|t| t.group_id == Some(id))
+                .count(),
+            GroupKind::Alarms => s
+                .store
+                .alarms
+                .iter()
+                .filter(|a| a.group_id == Some(id))
+                .count(),
+        };
+        let detail = format!(
+            "{count} {}",
+            if count == 1 { singular } else { kind.plural() }
+        );
         list = list.child(
             option(
                 format!("pick-group-{id}"),
@@ -253,14 +396,28 @@ pub fn picker_overlay(s: &State, p: &Palette) -> El {
                 Icon::Folder,
             )
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                s.pick_group(Some(id));
+                s.pick_group(Some(id), tx);
                 tx.instant();
             }),
         );
     }
-    if s.store.groups.is_empty() {
+    if s.store.groups_of(kind).is_empty() {
+        let empty = match target {
+            GroupPick::NewTodo => {
+                "No groups yet — create one below and new to-dos go straight into it."
+            }
+            GroupPick::Page(_) => {
+                "No groups yet — create one below and this page moves straight into it."
+            }
+            GroupPick::Todo(_) => {
+                "No groups yet — create one below and this to-do moves straight into it."
+            }
+            GroupPick::Alarm(_) => {
+                "No groups yet — create one below and this alarm moves straight into it."
+            }
+        };
         list = list.child(
-            text("No groups yet — create one below and this page moves straight into it.")
+            text(empty)
                 .key("group-picker-empty")
                 .font(CAPTION)
                 .color(p.text_tertiary)
@@ -289,7 +446,7 @@ pub fn picker_overlay(s: &State, p: &Palette) -> El {
             s.close_group_picker();
             tx.instant();
         })
-        .focus_return("note-group")
+        .focus_return(return_focus.clone())
         .child(
             row()
                 .w_full()
@@ -302,19 +459,14 @@ pub fn picker_overlay(s: &State, p: &Palette) -> El {
                         .grow(1.0)
                         .shrink()
                         .child(
-                            text("Move page to group")
+                            text(title)
                                 .key("group-picker-title")
                                 .role("heading")
                                 .level(2)
                                 .font(TITLE_LG)
                                 .color(p.text),
                         )
-                        .child(
-                            text(format!("Choose a group for '{page_title}'."))
-                                .font(BODY_MD)
-                                .color(p.text_secondary)
-                                .wrap(),
-                        ),
+                        .child(text(subtitle).font(BODY_MD).color(p.text_secondary).wrap()),
                 )
                 .child(
                     icon_button(
@@ -370,9 +522,10 @@ pub fn picker_overlay(s: &State, p: &Palette) -> El {
                 ),
         );
 
-    el().key("group-picker-backdrop")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim)
-        .child(dialog)
+    modal_backdrop("group-picker-backdrop", p)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.close_group_picker();
+            tx.instant();
+        })
+        .child(modal_card(dialog))
 }

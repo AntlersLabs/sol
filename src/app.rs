@@ -90,6 +90,8 @@ pub struct AlarmEditor {
     /// Month currently shown in the calendar popup.
     pub calendar_year: i32,
     pub calendar_month: u32,
+    /// Alarm group chosen in the editor (None = ungrouped).
+    pub group_id: Option<u64>,
     pub error: Option<String>,
 }
 
@@ -141,13 +143,37 @@ impl Default for UpdateUi {
     }
 }
 
-/// Editor state for creating or renaming a page group.
+/// What a group picker/dialog is acting on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupPick {
+    /// Move a page into the chosen page group.
+    Page(u64),
+    /// Move a to-do into the chosen to-do group.
+    Todo(u64),
+    /// Move an alarm into the chosen alarm group.
+    Alarm(u64),
+    /// Choose the target group for the next to-do added from the add row.
+    NewTodo,
+}
+
+impl GroupPick {
+    pub fn kind(self) -> GroupKind {
+        match self {
+            GroupPick::Page(_) => GroupKind::Pages,
+            GroupPick::Todo(_) | GroupPick::NewTodo => GroupKind::Todos,
+            GroupPick::Alarm(_) => GroupKind::Alarms,
+        }
+    }
+}
+
+/// Editor state for creating or renaming a group (pages, to-dos or alarms).
 pub struct GroupEditor {
+    pub kind: GroupKind,
     /// None = creating a new group, Some(id) = renaming that group.
     pub id: Option<u64>,
     pub name: TextEdit,
-    /// When creating from the page's "Move to group" dialog, move this note into the new group.
-    pub assign_note: Option<u64>,
+    /// When creating from a picker, move this item (or set the new-to-do target) into the new group.
+    pub assign: Option<GroupPick>,
     pub error: Option<String>,
 }
 
@@ -169,13 +195,15 @@ pub struct State {
     pub note_preview: bool,
     /// Group create/rename dialog (None when closed).
     pub group_editor: Option<GroupEditor>,
-    /// Note id whose "Move page to group" picker dialog is open.
-    pub group_picker: Option<u64>,
+    /// What the open group picker dialog is moving/choosing (None when closed).
+    pub group_picker: Option<GroupPick>,
 
     // To-dos
     pub todo_new: TextEdit,
     /// Priority applied to the next added to-do (cycled with the pill in the add row).
     pub todo_new_priority: Priority,
+    /// To-do group for the next added to-do (None = ungrouped).
+    pub todo_new_group: Option<u64>,
     pub todo_edit: Option<(u64, TextEdit)>,
     pub todo_filter: TodoFilter,
 
@@ -353,6 +381,7 @@ impl State {
             group_picker: None,
             todo_new: TextEdit::default(),
             todo_new_priority: Priority::Medium,
+            todo_new_group: None,
             todo_edit: None,
             todo_filter: TodoFilter::Active,
             alarm_editor: None,
@@ -881,6 +910,7 @@ impl State {
         if second != self.last_second {
             self.last_second = second;
             if ticking {
+                tx.animated();
                 changed = true;
             }
         }
@@ -1092,9 +1122,9 @@ impl State {
         tx.announce("New page created", LiveRegion::Polite);
     }
 
-    // ----- page groups -------------------------------------------------------
+    // ----- groups (pages, to-dos, alarms) ------------------------------------
 
-    /// Creates an empty page already inside an existing group, selects it and focuses its title.
+    /// Creates an empty page already inside an existing page group, selects it and focuses its title.
     pub fn new_note_in_group(&mut self, group_id: u64, tx: &mut Tx) {
         let Some(group_name) = self.store.page_group(group_id).map(|g| g.name.clone()) else {
             return;
@@ -1130,44 +1160,63 @@ impl State {
         }
     }
 
-    /// Moves a sidebar group up (-1) or down (+1) among groups.
+    /// Moves a page group up (-1) or down (+1) among page groups.
     pub fn move_group(&mut self, id: u64, delta: i32) {
-        if self.store.move_page_group(id, delta) {
+        self.move_group_of(GroupKind::Pages, id, delta);
+    }
+
+    pub fn move_group_of(&mut self, kind: GroupKind, id: u64, delta: i32) {
+        if self.store.move_group(kind, id, delta) {
             self.touch();
         }
     }
 
-    /// Toggles a group between expanded and collapsed in the sidebar (persisted).
+    /// Toggles a page group between expanded and collapsed in the sidebar (persisted).
     pub fn toggle_group(&mut self, id: u64) {
-        let Some(collapsed) = self.store.page_group(id).map(|g| g.collapsed) else {
+        self.toggle_group_of(GroupKind::Pages, id);
+    }
+
+    pub fn toggle_group_of(&mut self, kind: GroupKind, id: u64) {
+        let Some(collapsed) = self.store.group(kind, id).map(|g| g.collapsed) else {
             return;
         };
-        if self.store.set_page_group_collapsed(id, !collapsed) {
+        if self.store.set_group_collapsed(kind, id, !collapsed) {
             self.touch();
         }
     }
 
-    /// Opens the New group dialog; with `assign_note`, the note is moved into the new group on save.
+    /// Opens the New group dialog for pages (kept for the sidebar's New group button).
     pub fn open_new_group(&mut self, assign_note: Option<u64>, tx: &mut Tx) {
+        self.open_new_group_of(GroupKind::Pages, assign_note.map(GroupPick::Page), tx);
+    }
+
+    /// Opens the New group dialog for any kind; an optional picker target is assigned on save.
+    pub fn open_new_group_of(&mut self, kind: GroupKind, assign: Option<GroupPick>, tx: &mut Tx) {
         self.group_picker = None;
         self.group_editor = Some(GroupEditor {
+            kind,
             id: None,
             name: TextEdit::default(),
-            assign_note,
+            assign,
             error: None,
         });
         tx.focus("group-name", false);
     }
 
     pub fn open_rename_group(&mut self, id: u64, tx: &mut Tx) {
-        let Some(name) = self.store.page_group(id).map(|g| g.name.clone()) else {
+        self.open_rename_group_of(GroupKind::Pages, id, tx);
+    }
+
+    pub fn open_rename_group_of(&mut self, kind: GroupKind, id: u64, tx: &mut Tx) {
+        let Some(name) = self.store.group(kind, id).map(|g| g.name.clone()) else {
             return;
         };
         self.group_picker = None;
         self.group_editor = Some(GroupEditor {
+            kind,
             id: Some(id),
             name: TextEdit::new(name),
-            assign_note: None,
+            assign: None,
             error: None,
         });
         tx.focus("group-name", false);
@@ -1178,7 +1227,7 @@ impl State {
     }
 
     /// Saves the group dialog. Rejects empty names with an inline error; otherwise creates or
-    /// renames the group, optionally moves the note that opened the dialog into it, and closes.
+    /// renames the group, applies any picker target, and closes.
     pub fn save_group_editor(&mut self) -> bool {
         let Some(editor) = self.group_editor.as_ref() else {
             return false;
@@ -1191,18 +1240,32 @@ impl State {
             return false;
         }
         let editing_id = editor.id;
-        let assign_note = editor.assign_note;
+        let assign = editor.assign;
+        let kind = editor.kind;
         match editing_id {
             Some(id) => {
-                if self.store.rename_page_group(id, &name) {
+                if self.store.rename_group(kind, id, &name) {
                     self.touch();
                     self.toast(format!("Group renamed to '{name}'"));
                 }
             }
             None => {
-                let id = self.store.add_page_group(self.now_ms(), name.clone());
-                if let Some(note_id) = assign_note {
-                    self.store.move_note_to_group(note_id, Some(id));
+                let id = self.store.add_group(kind, self.now_ms(), name.clone());
+                match assign {
+                    Some(GroupPick::Page(note_id)) => {
+                        self.store.move_note_to_group(note_id, Some(id));
+                    }
+                    Some(GroupPick::Todo(todo_id)) => {
+                        self.store.move_todo_to_group(todo_id, Some(id));
+                    }
+                    Some(GroupPick::Alarm(alarm_id)) => {
+                        self.store.move_alarm_to_group(alarm_id, Some(id));
+                        self.store.set_group_collapsed(kind, id, false);
+                    }
+                    Some(GroupPick::NewTodo) => {
+                        self.todo_new_group = Some(id);
+                    }
+                    None => {}
                 }
                 self.touch();
                 self.toast(format!("Group '{name}' created"));
@@ -1214,15 +1277,38 @@ impl State {
     }
 
     pub fn delete_group(&mut self, id: u64) {
-        let Some(name) = self.store.page_group(id).map(|g| g.name.clone()) else {
+        self.delete_group_of(GroupKind::Pages, id);
+    }
+
+    pub fn delete_group_of(&mut self, kind: GroupKind, id: u64) {
+        let Some(name) = self.store.group(kind, id).map(|g| g.name.clone()) else {
             return;
         };
-        if self.store.delete_page_group(id) {
-            if self.group_editor.as_ref().is_some_and(|e| e.id == Some(id)) {
+        if self.store.delete_group(kind, id) {
+            if self
+                .group_editor
+                .as_ref()
+                .is_some_and(|e| e.kind == kind && e.id == Some(id))
+            {
                 self.group_editor = None;
             }
+            match kind {
+                GroupKind::Pages => {}
+                GroupKind::Todos => {
+                    if self.todo_new_group == Some(id) {
+                        self.todo_new_group = None;
+                    }
+                }
+                GroupKind::Alarms => {
+                    if let Some(ed) = self.alarm_editor.as_mut()
+                        && ed.group_id == Some(id)
+                    {
+                        ed.group_id = None;
+                    }
+                }
+            }
             self.touch();
-            self.toast(format!("Group '{name}' deleted · pages kept"));
+            self.toast(format!("Group '{name}' deleted · {} kept", kind.plural()));
         }
     }
 
@@ -1231,8 +1317,13 @@ impl State {
         let Some(note_id) = self.selected_note else {
             return;
         };
+        self.open_group_picker_for(GroupPick::Page(note_id), tx);
+    }
+
+    /// Opens the group picker for any target (page, to-do, alarm, or the next-new-to-do target).
+    pub fn open_group_picker_for(&mut self, target: GroupPick, tx: &mut Tx) {
         self.group_editor = None;
-        self.group_picker = Some(note_id);
+        self.group_picker = Some(target);
         let _ = tx;
     }
 
@@ -1240,25 +1331,74 @@ impl State {
         self.group_picker = None;
     }
 
-    /// Assigns the note whose picker is open to a group (or None for ungrouped).
-    pub fn pick_group(&mut self, group: Option<u64>) {
-        let Some(note_id) = self.group_picker.take() else {
+    /// Applies the open picker's choice (None = ungrouped) to its target.
+    pub fn pick_group(&mut self, group: Option<u64>, tx: &mut Tx) {
+        let Some(target) = self.group_picker.take() else {
             return;
         };
-        if self.store.move_note_to_group(note_id, group) {
-            self.touch();
-            let message = match group.and_then(|id| self.store.page_group(id)) {
-                Some(group) => format!("Moved to '{}'", group.name),
-                None => "Moved out of group".to_string(),
-            };
-            self.toast(message);
+        let kind = target.kind();
+        let group = group.filter(|id| self.store.group(kind, *id).is_some());
+        match target {
+            GroupPick::Page(note_id) => {
+                if self.store.move_note_to_group(note_id, group) {
+                    self.touch();
+                    let message = match group.and_then(|id| self.store.page_group(id)) {
+                        Some(group) => format!("Moved to '{}'", group.name),
+                        None => "Moved out of group".to_string(),
+                    };
+                    self.toast(message);
+                }
+            }
+            GroupPick::Todo(todo_id) => {
+                if self.store.move_todo_to_group(todo_id, group) {
+                    if let Some(gid) = group {
+                        self.store.set_group_collapsed(GroupKind::Todos, gid, false);
+                    }
+                    self.touch();
+                    let message = match group.and_then(|id| self.store.group(GroupKind::Todos, id))
+                    {
+                        Some(group) => format!("To-do moved to '{}'", group.name),
+                        None => "To-do moved out of group".to_string(),
+                    };
+                    self.toast(message);
+                }
+            }
+            GroupPick::Alarm(alarm_id) => {
+                if self.store.move_alarm_to_group(alarm_id, group) {
+                    if let Some(gid) = group {
+                        self.store
+                            .set_group_collapsed(GroupKind::Alarms, gid, false);
+                    }
+                    self.touch();
+                    let message = match group.and_then(|id| self.store.group(GroupKind::Alarms, id))
+                    {
+                        Some(group) => format!("Alarm moved to '{}'", group.name),
+                        None => "Alarm moved out of group".to_string(),
+                    };
+                    self.toast(message);
+                }
+            }
+            GroupPick::NewTodo => {
+                self.todo_new_group = group;
+                if let Some(gid) = group {
+                    self.store.set_group_collapsed(GroupKind::Todos, gid, false);
+                }
+                tx.focus("todo-input", false);
+                let message = match group.and_then(|id| self.store.group(GroupKind::Todos, id)) {
+                    Some(group) => format!("New to-dos go to '{}'", group.name),
+                    None => "New to-dos stay ungrouped".to_string(),
+                };
+                self.toast(message);
+            }
         }
     }
 
-    /// Opens the New group dialog from the picker so the note moves into the new group.
+    /// Opens the New group dialog from the picker so the picked item moves into the new group.
     pub fn new_group_from_picker(&mut self, tx: &mut Tx) {
-        let note_id = self.group_picker.take();
-        self.open_new_group(note_id, tx);
+        let Some(target) = self.group_picker.take() else {
+            return;
+        };
+        self.open_new_group_of(target.kind(), Some(target), tx);
     }
 
     pub fn delete_note(&mut self, id: u64) {
@@ -1351,14 +1491,55 @@ impl State {
         todos
     }
 
+    /// Targets an existing to-do group for the next to-do added and focuses the add input.
+    pub fn new_todo_in_group(&mut self, group_id: u64, tx: &mut Tx) {
+        let Some(group_name) = self
+            .store
+            .group(GroupKind::Todos, group_id)
+            .map(|g| g.name.clone())
+        else {
+            return;
+        };
+        self.todo_new_group = Some(group_id);
+        self.todo_filter = TodoFilter::Active;
+        if self
+            .store
+            .set_group_collapsed(GroupKind::Todos, group_id, false)
+        {
+            self.touch();
+        }
+        tx.focus("todo-input", false);
+        tx.announce(format!("New to-dos go in {group_name}"), LiveRegion::Polite);
+    }
+
+    pub fn visible_todos_in_group(&self, group: Option<u64>) -> Vec<&Todo> {
+        self.visible_todos()
+            .into_iter()
+            .filter(|t| t.group_id == group)
+            .collect()
+    }
+
     pub fn add_todo(&mut self, tx: &mut Tx) {
         let title = self.todo_new.text.trim().to_string();
         if title.is_empty() {
             return;
         }
         let now = self.now_ms();
-        self.store
+        let target = self
+            .todo_new_group
+            .filter(|gid| self.store.group(GroupKind::Todos, *gid).is_some());
+        if self.todo_new_group.is_some() && target.is_none() {
+            self.todo_new_group = None;
+        }
+        let id = self
+            .store
             .add_todo_with_priority(title, self.todo_new_priority, now);
+        if target.is_some() {
+            self.store.move_todo_to_group(id, target);
+            if let Some(gid) = target {
+                self.store.set_group_collapsed(GroupKind::Todos, gid, false);
+            }
+        }
         self.todo_new.replace_text("");
         if self.todo_filter == TodoFilter::Completed {
             self.todo_filter = TodoFilter::Active;
@@ -1395,9 +1576,16 @@ impl State {
         }
     }
 
-    /// Moves a to-do up (-1) or down (+1) among the currently visible rows (Manual sort).
+    /// Moves a to-do up (-1) or down (+1) among the visible rows of its own group (Manual sort).
     pub fn move_todo(&mut self, id: u64, delta: i32) {
-        let ids: Vec<u64> = self.visible_todos().iter().map(|t| t.id).collect();
+        let Some(group) = self.store.todo(id).map(|t| t.group_id) else {
+            return;
+        };
+        let ids: Vec<u64> = self
+            .visible_todos_in_group(group)
+            .iter()
+            .map(|t| t.id)
+            .collect();
         let Some(pos) = ids.iter().position(|&x| x == id) else {
             return;
         };
@@ -1474,9 +1662,19 @@ impl State {
     // ----- alarms ------------------------------------------------------------
 
     pub fn open_new_alarm(&mut self) {
+        self.open_new_alarm_in_group(None);
+    }
+
+    /// Opens the New alarm editor with an optional alarm group preselected.
+    pub fn open_new_alarm_in_group(&mut self, group_id: Option<u64>) {
         let now = self.now_ms();
         let (hour, minute) = default_new_alarm_time(now);
         let date = default_once_date(now, hour, minute);
+        let group_id = group_id.filter(|gid| self.store.group(GroupKind::Alarms, *gid).is_some());
+        if let Some(gid) = group_id {
+            self.store
+                .set_group_collapsed(GroupKind::Alarms, gid, false);
+        }
         self.alarm_editor = Some(AlarmEditor {
             id: None,
             hour,
@@ -1489,6 +1687,7 @@ impl State {
             calendar_open: false,
             calendar_year: date.year(),
             calendar_month: date.month(),
+            group_id,
             error: None,
         });
         self.settings_open = false;
@@ -1516,6 +1715,7 @@ impl State {
             calendar_open: false,
             calendar_year: date.year(),
             calendar_month: date.month(),
+            group_id: alarm.group_id,
             error: None,
         });
         self.settings_open = false;
@@ -1555,6 +1755,14 @@ impl State {
     pub fn alarm_edit_set_repeat(&mut self, repeat: Repeat) {
         if let Some(ed) = &mut self.alarm_editor {
             ed.repeat = repeat;
+        }
+    }
+
+    /// Sets the alarm editor's group (None = ungrouped); ignores unknown group ids.
+    pub fn alarm_edit_set_group(&mut self, group: Option<u64>) {
+        let group = group.filter(|gid| self.store.group(GroupKind::Alarms, *gid).is_some());
+        if let Some(ed) = &mut self.alarm_editor {
+            ed.group_id = group;
         }
     }
 
@@ -1650,6 +1858,9 @@ impl State {
             label
         };
         let priority = ed.priority;
+        let group_id = ed
+            .group_id
+            .filter(|gid| self.store.group(GroupKind::Alarms, *gid).is_some());
         let id = ed.id;
         match id {
             Some(id) => {
@@ -1661,6 +1872,7 @@ impl State {
                     alarm.repeat = repeat;
                     alarm.once_date = once_date;
                     alarm.snooze_until_ms = None;
+                    alarm.group_id = group_id;
                     self.handled.insert(id, now);
                 }
                 self.alarm_editor = None;
@@ -1681,8 +1893,13 @@ impl State {
                         enabled: true,
                         snooze_until_ms: None,
                         created_ms: now,
+                        group_id,
                     },
                 );
+                if let Some(gid) = group_id {
+                    self.store
+                        .set_group_collapsed(GroupKind::Alarms, gid, false);
+                }
                 self.handled.insert(new_id, now);
                 self.alarm_editor = None;
                 self.touch();
@@ -1782,6 +1999,20 @@ impl State {
     pub fn cycle_theme(&mut self) {
         let next = self.store.settings.theme.next();
         self.set_theme(next);
+        self.toast(format!("Theme: {}", next.label()));
+    }
+
+    /// Sets the theme and animates the palette colours with the calm colour spring.
+    pub fn set_theme_tx(&mut self, theme: ThemePref, tx: &mut Tx) {
+        if self.store.settings.theme != theme {
+            self.set_theme(theme);
+            tx.color_motion(rune::tok::motion::CALM);
+        }
+    }
+
+    pub fn cycle_theme_tx(&mut self, tx: &mut Tx) {
+        let next = self.store.settings.theme.next();
+        self.set_theme_tx(next, tx);
         self.toast(format!("Theme: {}", next.label()));
     }
 

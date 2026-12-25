@@ -177,16 +177,38 @@ pub fn day_initial(day: Weekday) -> &'static str {
 
 /// A named folder in the sidebar that pages can belong to. Deleting a group never deletes pages;
 /// they simply become ungrouped.
+/// Which list a group belongs to: pages in the sidebar, to-dos or alarms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupKind {
+    Pages,
+    Todos,
+    Alarms,
+}
+
+impl GroupKind {
+    pub fn plural(self) -> &'static str {
+        match self {
+            GroupKind::Pages => "pages",
+            GroupKind::Todos => "to-dos",
+            GroupKind::Alarms => "alarms",
+        }
+    }
+}
+
+/// A named, collapsible, reorderable group for pages, to-dos or alarms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageGroup {
+pub struct Group {
     pub id: u64,
     pub name: String,
-    /// Collapsed in the sidebar (persisted with the store).
+    /// Collapsed in its list (persisted with the store).
     #[serde(default)]
     pub collapsed: bool,
     #[serde(default)]
     pub created_ms: i64,
 }
+
+/// Backwards-compatible name for page groups.
+pub type PageGroup = Group;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
@@ -215,6 +237,9 @@ pub struct Todo {
     pub priority: Priority,
     pub created_ms: i64,
     pub completed_ms: Option<i64>,
+    /// Optional to-do group id; None = ungrouped. Missing in older files defaults to None.
+    #[serde(default)]
+    pub group_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +258,9 @@ pub struct Alarm {
     /// While set, the alarm rings at this instant regardless of its weekly schedule.
     pub snooze_until_ms: Option<i64>,
     pub created_ms: i64,
+    /// Optional alarm group id; None = ungrouped. Missing in older files defaults to None.
+    #[serde(default)]
+    pub group_id: Option<u64>,
 }
 
 impl Alarm {
@@ -329,10 +357,15 @@ pub struct Store {
     pub schema: u32,
     pub next_id: u64,
     pub notes: Vec<Note>,
+    /// Page groups (the original group list; field name kept for old stores).
     #[serde(default)]
-    pub groups: Vec<PageGroup>,
+    pub groups: Vec<Group>,
     pub todos: Vec<Todo>,
+    #[serde(default)]
+    pub todo_groups: Vec<Group>,
     pub alarms: Vec<Alarm>,
+    #[serde(default)]
+    pub alarm_groups: Vec<Group>,
     pub settings: Settings,
 }
 
@@ -345,7 +378,9 @@ impl Store {
             notes: Vec::new(),
             groups: Vec::new(),
             todos: Vec::new(),
+            todo_groups: Vec::new(),
             alarms: Vec::new(),
+            alarm_groups: Vec::new(),
             settings: Settings::default(),
         }
     }
@@ -501,6 +536,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
                 priority,
                 created_ms: now_ms - age_h * hour,
                 completed_ms: done.then_some(now_ms - done_age_h * hour),
+                group_id: None,
             });
         }
 
@@ -551,6 +587,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
                 enabled,
                 snooze_until_ms: None,
                 created_ms: now_ms - 9 * day,
+                group_id: None,
             });
         }
         s
@@ -569,21 +606,42 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         for alarm in &mut self.alarms {
             alarm.repeat.0 &= Repeat::ALL_DAYS;
         }
-        // Page groups: unique ids, non-empty names, and notes only point at existing groups.
-        let mut seen_groups = std::collections::HashSet::new();
-        self.groups.retain(|g| seen_groups.insert(g.id));
-        for group in &mut self.groups {
-            let trimmed = group.name.trim().to_string();
-            group.name = if trimmed.is_empty() {
-                "Group".to_string()
-            } else {
-                trimmed
-            };
+        // Groups: unique ids across all three lists, non-empty names, and items only point at
+        // groups that exist in their own list.
+        fn clean_groups(
+            groups: &mut Vec<Group>,
+            seen: &mut std::collections::HashSet<u64>,
+        ) -> std::collections::HashSet<u64> {
+            groups.retain(|g| seen.insert(g.id));
+            let mut valid = std::collections::HashSet::new();
+            for group in groups.iter_mut() {
+                let trimmed = group.name.trim().to_string();
+                group.name = if trimmed.is_empty() {
+                    "Group".to_string()
+                } else {
+                    trimmed
+                };
+                valid.insert(group.id);
+            }
+            valid
         }
-        let valid_groups = seen_groups;
+        let mut seen_groups = std::collections::HashSet::new();
+        let valid_pages = clean_groups(&mut self.groups, &mut seen_groups);
+        let valid_todos = clean_groups(&mut self.todo_groups, &mut seen_groups);
+        let valid_alarms = clean_groups(&mut self.alarm_groups, &mut seen_groups);
         for note in &mut self.notes {
-            if note.group_id.is_some_and(|id| !valid_groups.contains(&id)) {
+            if note.group_id.is_some_and(|id| !valid_pages.contains(&id)) {
                 note.group_id = None;
+            }
+        }
+        for todo in &mut self.todos {
+            if todo.group_id.is_some_and(|id| !valid_todos.contains(&id)) {
+                todo.group_id = None;
+            }
+        }
+        for alarm in &mut self.alarms {
+            if alarm.group_id.is_some_and(|id| !valid_alarms.contains(&id)) {
+                alarm.group_id = None;
             }
         }
         let max_id = self
@@ -591,6 +649,8 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             .iter()
             .map(|n| n.id)
             .chain(self.groups.iter().map(|g| g.id))
+            .chain(self.todo_groups.iter().map(|g| g.id))
+            .chain(self.alarm_groups.iter().map(|g| g.id))
             .chain(self.todos.iter().map(|t| t.id))
             .chain(self.alarms.iter().map(|a| a.id))
             .max()
@@ -697,19 +757,6 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         true
     }
 
-    /// Moves a sidebar group up (-1) or down (+1). Returns false at the ends.
-    pub fn move_page_group(&mut self, id: u64, delta: i32) -> bool {
-        let Some(index) = self.groups.iter().position(|g| g.id == id) else {
-            return false;
-        };
-        let target = index as isize + delta as isize;
-        if target < 0 || target >= self.groups.len() as isize {
-            return false;
-        }
-        self.groups.swap(index, target as usize);
-        true
-    }
-
     /// Notes directly inside one group (or ungrouped when group is None), in sidebar order.
     pub fn notes_in_group(&self, group: Option<u64>) -> Vec<&Note> {
         self.notes_in_sidebar_order()
@@ -718,16 +765,36 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             .collect()
     }
 
-    // ----- page groups -----------------------------------------------------
+    // ----- groups (pages, to-dos, alarms) ------------------------------------
 
-    pub fn page_group(&self, id: u64) -> Option<&PageGroup> {
-        self.groups.iter().find(|g| g.id == id)
+    fn groups_ref(&self, kind: GroupKind) -> &Vec<Group> {
+        match kind {
+            GroupKind::Pages => &self.groups,
+            GroupKind::Todos => &self.todo_groups,
+            GroupKind::Alarms => &self.alarm_groups,
+        }
     }
 
-    pub fn add_page_group(&mut self, now_ms: i64, name: impl Into<String>) -> u64 {
+    fn groups_mut(&mut self, kind: GroupKind) -> &mut Vec<Group> {
+        match kind {
+            GroupKind::Pages => &mut self.groups,
+            GroupKind::Todos => &mut self.todo_groups,
+            GroupKind::Alarms => &mut self.alarm_groups,
+        }
+    }
+
+    pub fn groups_of(&self, kind: GroupKind) -> &[Group] {
+        self.groups_ref(kind)
+    }
+
+    pub fn group(&self, kind: GroupKind, id: u64) -> Option<&Group> {
+        self.groups_ref(kind).iter().find(|g| g.id == id)
+    }
+
+    pub fn add_group(&mut self, kind: GroupKind, now_ms: i64, name: impl Into<String>) -> u64 {
         let id = self.alloc_id();
         let name = name.into().trim().to_string();
-        self.groups.push(PageGroup {
+        self.groups_mut(kind).push(Group {
             id,
             name: if name.is_empty() {
                 "Group".to_string()
@@ -740,12 +807,12 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         id
     }
 
-    pub fn rename_page_group(&mut self, id: u64, name: &str) -> bool {
+    pub fn rename_group(&mut self, kind: GroupKind, id: u64, name: &str) -> bool {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return false;
         }
-        match self.groups.iter_mut().find(|g| g.id == id) {
+        match self.groups_mut(kind).iter_mut().find(|g| g.id == id) {
             Some(group) if group.name != trimmed => {
                 group.name = trimmed.to_string();
                 true
@@ -754,28 +821,86 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         }
     }
 
-    /// Deletes a group; its pages are kept and become ungrouped.
-    pub fn delete_page_group(&mut self, id: u64) -> bool {
-        let Some(index) = self.groups.iter().position(|g| g.id == id) else {
+    /// Deletes a group; items in it are kept and become ungrouped.
+    pub fn delete_group(&mut self, kind: GroupKind, id: u64) -> bool {
+        let Some(index) = self.groups_ref(kind).iter().position(|g| g.id == id) else {
             return false;
         };
-        self.groups.remove(index);
-        for note in &mut self.notes {
-            if note.group_id == Some(id) {
-                note.group_id = None;
+        self.groups_mut(kind).remove(index);
+        match kind {
+            GroupKind::Pages => {
+                for note in &mut self.notes {
+                    if note.group_id == Some(id) {
+                        note.group_id = None;
+                    }
+                }
+            }
+            GroupKind::Todos => {
+                for todo in &mut self.todos {
+                    if todo.group_id == Some(id) {
+                        todo.group_id = None;
+                    }
+                }
+            }
+            GroupKind::Alarms => {
+                for alarm in &mut self.alarms {
+                    if alarm.group_id == Some(id) {
+                        alarm.group_id = None;
+                    }
+                }
             }
         }
         true
     }
 
-    pub fn set_page_group_collapsed(&mut self, id: u64, collapsed: bool) -> bool {
-        match self.groups.iter_mut().find(|g| g.id == id) {
+    pub fn set_group_collapsed(&mut self, kind: GroupKind, id: u64, collapsed: bool) -> bool {
+        match self.groups_mut(kind).iter_mut().find(|g| g.id == id) {
             Some(group) if group.collapsed != collapsed => {
                 group.collapsed = collapsed;
                 true
             }
             _ => false,
         }
+    }
+
+    /// Moves a group up (-1) or down (+1) among groups of its kind. Returns false at the ends.
+    pub fn move_group(&mut self, kind: GroupKind, id: u64, delta: i32) -> bool {
+        let groups = self.groups_mut(kind);
+        let Some(index) = groups.iter().position(|g| g.id == id) else {
+            return false;
+        };
+        let target = index as isize + delta as isize;
+        if target < 0 || target >= groups.len() as isize {
+            return false;
+        }
+        groups.swap(index, target as usize);
+        true
+    }
+
+    // ----- page groups -----------------------------------------------------
+
+    pub fn page_group(&self, id: u64) -> Option<&Group> {
+        self.group(GroupKind::Pages, id)
+    }
+
+    pub fn add_page_group(&mut self, now_ms: i64, name: impl Into<String>) -> u64 {
+        self.add_group(GroupKind::Pages, now_ms, name)
+    }
+
+    pub fn rename_page_group(&mut self, id: u64, name: &str) -> bool {
+        self.rename_group(GroupKind::Pages, id, name)
+    }
+
+    pub fn delete_page_group(&mut self, id: u64) -> bool {
+        self.delete_group(GroupKind::Pages, id)
+    }
+
+    pub fn set_page_group_collapsed(&mut self, id: u64, collapsed: bool) -> bool {
+        self.set_group_collapsed(GroupKind::Pages, id, collapsed)
+    }
+
+    pub fn move_page_group(&mut self, id: u64, delta: i32) -> bool {
+        self.move_group(GroupKind::Pages, id, delta)
     }
 
     /// Moves a note into a group (or out when group is None). Returns true only if it changed.
@@ -829,6 +954,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             priority,
             created_ms: now_ms,
             completed_ms: None,
+            group_id: None,
         });
         id
     }
@@ -855,6 +981,22 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
     }
 
     /// Removes every completed to-do; returns how many were removed.
+    /// Moves a to-do into a to-do group (or out when group is None). Returns true only if changed.
+    pub fn move_todo_to_group(&mut self, todo_id: u64, group: Option<u64>) -> bool {
+        if let Some(group_id) = group
+            && !self.todo_groups.iter().any(|g| g.id == group_id)
+        {
+            return false;
+        }
+        match self.todo_mut(todo_id) {
+            Some(todo) if todo.group_id != group => {
+                todo.group_id = group;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn clear_completed(&mut self) -> usize {
         let before = self.todos.len();
         self.todos.retain(|t| !t.done);
@@ -893,6 +1035,22 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
     pub fn delete_alarm(&mut self, id: u64) -> Option<Alarm> {
         let idx = self.alarms.iter().position(|a| a.id == id)?;
         Some(self.alarms.remove(idx))
+    }
+
+    /// Moves an alarm into an alarm group (or out when group is None). Returns true only if changed.
+    pub fn move_alarm_to_group(&mut self, alarm_id: u64, group: Option<u64>) -> bool {
+        if let Some(group_id) = group
+            && !self.alarm_groups.iter().any(|g| g.id == group_id)
+        {
+            return false;
+        }
+        match self.alarm_mut(alarm_id) {
+            Some(alarm) if alarm.group_id != group => {
+                alarm.group_id = group;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Enables or disables an alarm. Disabling clears any pending snooze.
@@ -1240,6 +1398,7 @@ mod tests {
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: 0,
+                group_id: None,
             },
         );
         assert!(n < t && t < a);
@@ -1437,6 +1596,7 @@ mod tests {
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: 0,
+                group_id: None,
             },
         );
         s.alarm_mut(id).unwrap().snooze_until_ms = Some(1234);
@@ -1463,6 +1623,7 @@ mod tests {
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: 0,
+                group_id: None,
             },
         );
         let json = serde_json::to_string(&store).unwrap();
@@ -1545,6 +1706,134 @@ mod tests {
             format_due(next_year.timestamp_millis(), now.timestamp_millis()),
             "Jan 5, 2027, 09:30"
         );
+    }
+
+    #[test]
+    fn todo_and_alarm_groups_crud_assign_reorder_and_persist() {
+        let mut s = Store::empty();
+        let todo_a = s.add_todo("a", 0);
+        let todo_b = s.add_todo("b", 0);
+        let alarm_a = s.add_alarm(
+            0,
+            Alarm {
+                id: 0,
+                label: "Morning".into(),
+                hour: 7,
+                minute: 0,
+                priority: Priority::Medium,
+                repeat: Repeat(Repeat::ALL_DAYS),
+                once_date: None,
+                enabled: true,
+                snooze_until_ms: None,
+                created_ms: 0,
+                group_id: None,
+            },
+        );
+        let alarm_b = s.add_alarm(
+            0,
+            Alarm {
+                id: 0,
+                label: "Night".into(),
+                hour: 22,
+                minute: 0,
+                priority: Priority::Low,
+                repeat: Repeat::NONE,
+                once_date: None,
+                enabled: false,
+                snooze_until_ms: None,
+                created_ms: 0,
+                group_id: None,
+            },
+        );
+        let work = s.add_group(GroupKind::Todos, 1, "Work");
+        let errands = s.add_group(GroupKind::Todos, 2, "Errands");
+        let mornings = s.add_group(GroupKind::Alarms, 3, "Mornings");
+        let nights = s.add_group(GroupKind::Alarms, 4, "Nights");
+        assert_eq!(s.groups_of(GroupKind::Todos).len(), 2);
+        assert_eq!(s.groups_of(GroupKind::Alarms).len(), 2);
+        // Group ids are globally unique across kinds and items.
+        let ids = [
+            todo_a, todo_b, alarm_a, alarm_b, work, errands, mornings, nights,
+        ];
+        let mut uniq = ids.to_vec();
+        uniq.sort_unstable();
+        uniq.dedup();
+        assert_eq!(uniq.len(), ids.len());
+
+        assert!(s.rename_group(GroupKind::Todos, work, "Office"));
+        assert_eq!(s.group(GroupKind::Todos, work).unwrap().name, "Office");
+        assert!(!s.rename_group(GroupKind::Todos, work, "   "));
+        assert!(s.move_group(GroupKind::Todos, work, 1));
+        assert_eq!(
+            s.groups_of(GroupKind::Todos)
+                .iter()
+                .map(|g| g.id)
+                .collect::<Vec<_>>(),
+            vec![errands, work]
+        );
+        assert!(!s.move_group(GroupKind::Todos, work, 1));
+        assert!(s.set_group_collapsed(GroupKind::Alarms, mornings, true));
+        assert!(s.group(GroupKind::Alarms, mornings).unwrap().collapsed);
+
+        // Assignment validates the target group's kind.
+        assert!(!s.move_todo_to_group(todo_a, Some(mornings)));
+        assert!(!s.move_alarm_to_group(alarm_a, Some(work)));
+        assert!(s.move_todo_to_group(todo_a, Some(work)));
+        assert!(s.move_todo_to_group(todo_b, Some(work)));
+        assert!(s.move_alarm_to_group(alarm_a, Some(mornings)));
+        assert!(s.move_alarm_to_group(alarm_b, Some(nights)));
+        assert_eq!(s.todo(todo_a).unwrap().group_id, Some(work));
+        assert_eq!(s.alarm(alarm_a).unwrap().group_id, Some(mornings));
+        assert!(
+            !s.move_todo_to_group(todo_a, Some(work)),
+            "no-op returns false"
+        );
+
+        let json = serde_json::to_string(&s).unwrap();
+        let loaded: Store = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded, s);
+
+        // Deleting a group keeps its items and ungroups them; other kinds are untouched.
+        assert!(s.delete_group(GroupKind::Todos, work));
+        assert_eq!(s.todo(todo_a).unwrap().group_id, None);
+        assert_eq!(s.todo(todo_b).unwrap().group_id, None);
+        assert!(s.todo(todo_a).is_some() && s.todo(todo_b).is_some());
+        assert_eq!(s.alarm(alarm_a).unwrap().group_id, Some(mornings));
+        assert!(s.delete_group(GroupKind::Alarms, mornings));
+        assert_eq!(s.alarm(alarm_a).unwrap().group_id, None);
+
+        // Repair clears orphaned group references and duplicate ids across kinds.
+        s.todo_mut(todo_a).unwrap().group_id = Some(nights);
+        s.alarm_mut(alarm_a).unwrap().group_id = Some(999_999);
+        s.todo_groups.push(Group {
+            id: errands,
+            name: "Duplicate".into(),
+            collapsed: false,
+            created_ms: 0,
+        });
+        s.todo_groups.push(Group {
+            id: 500,
+            name: "  ".into(),
+            collapsed: false,
+            created_ms: 0,
+        });
+        assert!(s.repair());
+        assert_eq!(s.todo(todo_a).unwrap().group_id, None);
+        assert_eq!(s.alarm(alarm_a).unwrap().group_id, None);
+        assert_eq!(s.todo_groups.len(), 2);
+        assert_eq!(s.todo_groups[1].name, "Group");
+        assert!(s.next_id > 500);
+    }
+
+    #[test]
+    fn old_stores_default_todo_and_alarm_groups_to_empty() {
+        let old = r#"{"schema":2,"next_id":3,"notes":[],"todos":[{"id":1,"title":"Old todo","done":false,"priority":"Medium","created_ms":0,"completed_ms":null}],"alarms":[{"id":2,"label":"Old alarm","hour":7,"minute":0,"priority":"Low","repeat":0,"enabled":true,"snooze_until_ms":null,"created_ms":0}],"settings":{"theme":"dark","volume":70,"muted":false}}"#;
+        let mut store: Store = serde_json::from_str(old).expect("old store parses");
+        assert!(store.todo_groups.is_empty());
+        assert!(store.alarm_groups.is_empty());
+        assert_eq!(store.todos[0].group_id, None);
+        assert_eq!(store.alarms[0].group_id, None);
+        assert!(!store.repair());
     }
 
     #[test]

@@ -195,7 +195,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.4.2",
+                             "releases-title", "releases-meta", "release-author", "release-0.5.0",
+                             "release-tag-0.5.0", "release-title-0.5.0", "release-author-line-0.5.0",
+                             "release-0.4.2",
                              "release-tag-0.4.2", "release-title-0.4.2", "release-author-line-0.4.2",
                              "release-0.4.1",
                              "release-tag-0.4.1", "release-title-0.4.1", "release-author-line-0.4.1",
@@ -204,9 +206,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (7)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (8)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.5.0", label="v0.5.0")
+check_node(t, "releases", "release-title-0.5.0", label="Groups for to-dos & alarms, and motion polish")
+check_node(t, "releases", "release-author-line-0.5.0", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.4.2", label="v0.4.2")
 check_node(t, "releases", "release-title-0.4.2", label="Clickable links & scrollable editor")
 check_node(t, "releases", "release-author-line-0.4.2", label="By Fahad Bhuiyan")
@@ -222,8 +227,8 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.4.2"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.4.2"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.5.0"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.5.0"), "releases: meta should show the running version")
 ok(any_a11y_contains(t, "Fahad Bhuiyan"), "releases: author card should name the author")
 ok(any_a11y_contains(t, "@eXeis-ixt"), "releases: author card should show the handle")
 ok(any_a11y_contains(t, "Author & maintainer"), "releases: author card should show the role")
@@ -231,6 +236,10 @@ ok(any_a11y_contains(t, "AntlersLabs"), "releases: author card should show the o
 ok(any_a11y_contains(t, "github.com/AntlersLabs/sol"), "releases: author card should show the repository")
 ok(any_a11y_contains(t, "Pages can be reordered up or down inside their group"), "releases: v0.4.1 page reorder highlight should be listed")
 ok(any_a11y_contains(t, "Groups can be moved up or down among the other groups"), "releases: v0.4.1 group reorder highlight should be listed")
+ok(any_a11y_contains(t, "To-dos can be grouped: create groups from the To-dos toolbar"), "releases: v0.5.0 to-do groups highlight should be listed")
+ok(any_a11y_contains(t, "Alarms can be grouped too: create alarm groups from the Alarms toolbar"), "releases: v0.5.0 alarm groups highlight should be listed")
+ok(any_a11y_contains(t, "Dialogs, backdrops and toasts spring in with fade and scale"), "releases: v0.5.0 motion highlight should be listed")
+ok(any_a11y_contains(t, "The ringing alarm pulses with a priority-coloured glow"), "releases: v0.5.0 ring glow highlight should be listed")
 ok(any_a11y_contains(t, "Bare https:// and http:// URLs plus Markdown [label](url) and mailto: links are now clickable"), "releases: v0.4.2 link highlight should be listed")
 ok(any_a11y_contains(t, "Preview text is selectable: drag across paragraphs"), "releases: v0.4.2 selection highlight should be listed")
 ok(any_a11y_contains(t, "The Edit body grows with the note and the page scrolls with the mouse wheel"), "releases: v0.4.2 scroll fix should be listed")
@@ -242,11 +251,12 @@ ok(any_a11y_contains(t, "Alarm rings now pop up a system notification with butto
 ok(any_a11y_contains(t, "Download Sol-0.3.0-Windows-x64-Setup.exe"), "releases: v0.3.0 installer highlight should be listed")
 ok(any_a11y_contains(t, "Closing the window hides Sol in the system tray instead of quitting"), "releases: v0.2.0 highlight should be listed")
 ok(any_a11y_contains(t, "Formatted Preview opens by default"), "releases: v0.1.0 history should be listed")
-ok(not any_a11y_contains(t, "v0.5.0 is available"), "releases: no update notice when no update is pending")
+ok(not any_a11y_contains(t, "v0.6.0 is available"), "releases: no update notice when no update is pending")
 
 # ----- to-dos ------------------------------------------------------------------------------
 t = load("todos")
 require_keys(t, "todos", ["todos-view", "todo-add-row", "todo-input", "todo-add", "todo-priority-add",
+                          "todo-group-target", "new-todo-group", "todo-move-6", "todo-move-7",
                           "todo-filters", "filter-active", "filter-completed", "sort-priority", "sort-manual",
                           "clear-completed", "todo-list", "todo-progress-pct", "todo-priority-6", "todo-priority-7",
                           "todo-priority-9", "todo-check-6", "todo-edit-btn-6", "todo-delete-6", "todo-row-6",
@@ -258,6 +268,9 @@ check_node(t, "todos", "nav-todos", role="button", label="To-dos (5)", state="se
 check_node(t, "todos", "todo-input", role="text-input", label="Add a to-do")
 check_node(t, "todos", "todo-add", role="button", label="Add")
 check_node(t, "todos", "todo-priority-add", role="button", label="New to-do priority: Medium. Click to change")
+check_node(t, "todos", "todo-group-target", role="button", label="Group for new to-dos: Ungrouped. Click to change")
+check_node(t, "todos", "new-todo-group", role="button", label="New group")
+check_node(t, "todos", "todo-move-6", role="button", label="Move to-do to group")
 check_node(t, "todos", "filter-active", role="button", label="Active (5)", state="selected")
 check_node(t, "todos", "filter-completed", role="button", label="Completed (2)", not_state="selected")
 check_node(t, "todos", "sort-priority", role="button", label="Priority", state="selected")
@@ -277,9 +290,40 @@ ok(row_order == ["todo-row-6", "todo-row-7", "todo-row-10", "todo-row-12", "todo
 ok(not any(k.startswith(("todo-up-", "todo-down-")) for k in el_keys(t)),
    "todos: manual reorder buttons are hidden while Priority sort is selected")
 
+# ----- to-do groups -------------------------------------------------------------------------
+t = load("todo-groups")
+require_keys(t, "todo-groups", ["todos-view", "todo-list", "new-todo-group", "todo-group-target",
+                                "todo-group-18", "todo-group-row-18", "todo-group-toggle-18",
+                                "todo-group-name-18", "todo-group-count-18", "todo-group-up-18",
+                                "todo-group-down-18", "todo-group-rename-18", "todo-group-delete-18",
+                                "todo-group-new-18", "todo-group-19", "todo-group-row-19",
+                                "todo-group-toggle-19", "todo-group-name-19", "todo-group-count-19",
+                                "todo-group-new-19", "todo-row-6", "todo-row-7", "todo-row-10",
+                                "todo-row-12", "todo-move-6", "todo-move-10"])
+check_node(t, "todo-groups", "nav-todos", role="button", label="To-dos (5)", state="selected")
+check_node(t, "todo-groups", "todo-group-target", role="button", label="Group for new to-dos: Work. Click to change")
+check_node(t, "todo-groups", "todo-group-18", role="group", label="To-do group Work")
+check_node(t, "todo-groups", "todo-group-toggle-18", role="button", label="Collapse group Work")
+check_node(t, "todo-groups", "todo-group-name-18", label="Work")
+check_node(t, "todo-groups", "todo-group-count-18", label="2")
+check_node(t, "todo-groups", "todo-group-up-18", role="button", label="Move group Work up")
+check_node(t, "todo-groups", "todo-group-down-18", role="button", label="Move group Work down")
+check_node(t, "todo-groups", "todo-group-rename-18", role="button", label="Rename group Work")
+check_node(t, "todo-groups", "todo-group-delete-18", role="button", label="Delete group Work")
+check_node(t, "todo-groups", "todo-group-new-18", role="button", label="New to-do in Work")
+check_node(t, "todo-groups", "todo-group-19", role="group", label="To-do group Errands")
+check_node(t, "todo-groups", "todo-group-toggle-19", role="button", label="Collapse group Errands")
+check_node(t, "todo-groups", "todo-group-name-19", label="Errands")
+check_node(t, "todo-groups", "todo-group-count-19", label="1")
+check_node(t, "todo-groups", "todo-group-new-19", role="button", label="New to-do in Errands")
+check_node(t, "todo-groups", "todo-move-6", role="button", label="Move to-do to group")
+ok("todo-group-empty-18" not in el_keys(t), "todo-groups: non-empty group shows no empty hint")
+ok("todo-group-empty-19" not in el_keys(t), "todo-groups: non-empty Errands group shows no empty hint")
+
 # ----- alarms ------------------------------------------------------------------------------
 t = load("alarms")
 require_keys(t, "alarms", ["alarms-view", "alarms-clock", "next-alarm", "alarm-list", "new-alarm",
+                           "new-alarm-group", "next-countdown", "alarm-move-14",
                            "alarm-row-13", "alarm-row-14", "alarm-row-15", "alarm-row-16", "alarm-row-17",
                            "alarm-switch-13", "alarm-switch-14", "alarm-switch-15", "alarm-switch-16", "alarm-switch-17",
                            "alarm-edit-14", "alarm-delete-14", "alarm-detail-14", "alarm-label-14", "alarm-detail-17"])
@@ -288,6 +332,8 @@ check_node(t, "alarms", "alarms-clock", label="08:30")
 ok(any_a11y_contains(t, "Team standup"), "alarms: next-alarm should name Team standup")
 ok(any_a11y_contains(t, "Today, 09:30"), "alarms: next-alarm should show Today, 09:30")
 check_node(t, "alarms", "new-alarm", role="button", label="New alarm")
+check_node(t, "alarms", "new-alarm-group", role="button", label="New group")
+check_node(t, "alarms", "alarm-move-14", role="button", label="Move alarm to group")
 check_node(t, "alarms", "alarm-row-14", role="group", label="Alarm 09:30: Team standup")
 check_node(t, "alarms", "alarm-row-16", role="group", label="Alarm 14:15: Flight check-in opens")
 check_node(t, "alarms", "alarm-switch-14", role="switch", label="Enable alarm Team standup", state="checked")
@@ -298,17 +344,46 @@ ok(any_a11y_contains(t, "in 59m 30s"), "alarms: live countdown should read 'in 5
 ok(any_a11y_contains(t, "High"), "alarms: priority text should be exposed (not colour-only)")
 ok(any_a11y_contains(t, "Critical"), "alarms: critical priority text should be exposed")
 
+# ----- alarm groups -------------------------------------------------------------------------
+t = load("alarm-groups")
+require_keys(t, "alarm-groups", ["alarms-view", "alarm-list", "new-alarm-group", "next-countdown",
+                                 "alarm-group-18", "alarm-group-row-18", "alarm-group-toggle-18",
+                                 "alarm-group-name-18", "alarm-group-count-18", "alarm-group-up-18",
+                                 "alarm-group-down-18", "alarm-group-rename-18", "alarm-group-delete-18",
+                                 "alarm-group-new-18", "alarm-group-19", "alarm-group-row-19",
+                                 "alarm-group-toggle-19", "alarm-group-name-19", "alarm-group-count-19",
+                                 "alarm-group-new-19", "alarm-row-13", "alarm-row-14", "alarm-row-15",
+                                 "alarm-row-16", "alarm-row-17", "alarm-move-14", "alarm-move-15"])
+check_node(t, "alarm-groups", "nav-alarms", role="button", label="Alarms (4)", state="selected")
+check_node(t, "alarm-groups", "alarm-group-18", role="group", label="Alarm group Mornings")
+check_node(t, "alarm-groups", "alarm-group-toggle-18", role="button", label="Collapse group Mornings")
+check_node(t, "alarm-groups", "alarm-group-name-18", label="Mornings")
+check_node(t, "alarm-groups", "alarm-group-count-18", label="2")
+check_node(t, "alarm-groups", "alarm-group-up-18", role="button", label="Move group Mornings up")
+check_node(t, "alarm-groups", "alarm-group-down-18", role="button", label="Move group Mornings down")
+check_node(t, "alarm-groups", "alarm-group-rename-18", role="button", label="Rename group Mornings")
+check_node(t, "alarm-groups", "alarm-group-delete-18", role="button", label="Delete group Mornings")
+check_node(t, "alarm-groups", "alarm-group-new-18", role="button", label="New alarm in Mornings")
+check_node(t, "alarm-groups", "alarm-group-19", role="group", label="Alarm group Evenings")
+check_node(t, "alarm-groups", "alarm-group-count-19", label="1")
+check_node(t, "alarm-groups", "alarm-group-new-19", role="button", label="New alarm in Evenings")
+check_node(t, "alarm-groups", "alarm-move-14", role="button", label="Move alarm to group")
+ok("alarm-group-empty-18" not in el_keys(t), "alarm-groups: non-empty group shows no empty hint")
+ok(any_a11y_contains(t, "Team standup"), "alarm-groups: grouped next alarm should still name Team standup")
+
 # ----- alarm editor (edit modal) ------------------------------------------------------------
 t = load("alarm-editor")
 require_keys(t, "alarm-editor", ["alarm-editor", "alarm-editor-backdrop", "alarm-editor-title", "alarm-editor-close",
                                  "alarm-time", "alarm-hour-down", "alarm-hour-up", "alarm-minute-down", "alarm-minute-up",
-                                 "alarm-label", "priority-low", "priority-medium", "priority-high", "priority-critical",
+                                 "alarm-label", "alarm-group-options", "alarm-group-option-none",
+                                 "priority-low", "priority-medium", "priority-high", "priority-critical",
                                  "test-sound", "day-mon", "day-tue", "day-wed", "day-thu", "day-fri", "day-sat", "day-sun",
                                  "repeat-everyday", "repeat-once", "alarm-editor-delete", "alarm-cancel", "alarm-save",
                                  "alarm-date"])
 check_node(t, "alarm-editor", "alarm-editor", role="dialog", label="Edit alarm", state="modal")
 check_node(t, "alarm-editor", "alarm-time", role="text-input", label="Alarm time, 24-hour HH:MM", value="09:30")
 check_node(t, "alarm-editor", "alarm-label", role="text-input", label="Alarm label", value="Team standup")
+check_node(t, "alarm-editor", "alarm-group-option-none", role="button", label="Ungrouped", state="selected")
 check_node(t, "alarm-editor", "priority-high", role="button", label="High priority", state="selected")
 check_node(t, "alarm-editor", "priority-low", role="button", label="Low priority", not_state="selected")
 check_node(t, "alarm-editor", "day-mon", role="button", label="Monday on", state="selected")
@@ -366,15 +441,15 @@ check_node(t, "settings", "note-title", present=False)
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.5.0 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.6.0 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.5.0")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.6.0")
 
 # ----- settings showing an available update ---------------------------------------------------
 t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.5.0 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.6.0 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
 
 # ----- ringing overlay (critical) ----------------------------------------------------------
@@ -406,4 +481,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 14 scenes")
+print(f"OK: {checks} headless tree assertions passed across 16 scenes")

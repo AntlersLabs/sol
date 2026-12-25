@@ -39,9 +39,11 @@ snap preview notes-preview.png
 snap light notes-light.png
 snap empty notes-empty.png
 snap todos todos-dark.png
+snap todo-groups todo-groups-dark.png
 snap todos-light todos-light.png
 snap todos-empty todos-empty.png
 snap alarms alarms-dark.png
+snap alarm-groups alarms-groups-dark.png
 snap alarms-light alarms-light.png
 snap alarm-editor alarm-editor.png
 snap new-alarm alarm-new.png
@@ -71,7 +73,7 @@ flow alarms scripts/headless/alarm.json saved flow-alarm.png
 flow ring-high scripts/headless/ring-snooze.json snoozed flow-snoozed.png
 
 echo "==> element trees -> $TREES"
-for scene in notes notes-edit links groups todos alarms alarm-editor alarm-calendar settings settings-update update-available releases ring-critical empty; do
+for scene in notes notes-edit links groups todos todo-groups alarms alarm-groups alarm-editor alarm-calendar settings settings-update update-available releases ring-critical empty; do
   "$BIN" --scene "$scene" --tree "$TREES/$scene.json" --settle >/dev/null 2>&1
 done
 python3 scripts/check_trees.py "$TREES"

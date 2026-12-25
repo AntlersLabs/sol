@@ -7,11 +7,12 @@ use rune::{
     text, text_input,
 };
 
-use crate::app::State;
+use crate::app::{GroupPick, State};
 use crate::icons::{Icon, icon};
-use crate::model::{Todo, TodoFilter, TodoSort};
+use crate::model::{Group, GroupKind, Todo, TodoFilter, TodoSort};
 use crate::theme::*;
 use crate::widgets::*;
+use rune_kit::{Kit, RollingText};
 
 pub fn view(s: &State, p: &Palette) -> El {
     let active = s.store.active_todo_count();
@@ -42,12 +43,29 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .child(text("To-dos").font(LABEL).color(p.text_secondary)),
         )
         .child(
-            button("todo-new", "New to-do", Some(Icon::Plus), true, p).on_press(
-                |s: &mut State, tx: &mut Tx| {
-                    s.todo_filter = TodoFilter::Active;
-                    tx.focus("todo-input", false);
-                },
-            ),
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    ghost_button(
+                        "new-todo-group",
+                        "New group",
+                        Some(Icon::FolderPlus),
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.open_new_group_of(GroupKind::Todos, None, tx)
+                    }),
+                )
+                .child(
+                    button("todo-new", "New to-do", Some(Icon::Plus), true, p).on_press(
+                        |s: &mut State, tx: &mut Tx| {
+                            s.todo_filter = TodoFilter::Active;
+                            tx.focus("todo-input", false);
+                        },
+                    ),
+                ),
         );
 
     let summary = col()
@@ -80,16 +98,18 @@ pub fn view(s: &State, p: &Palette) -> El {
         .center_y()
         .child(meter.grow(1.0))
         .child(
-            text(format!("{pct}%"))
-                .key("todo-progress-pct")
-                .font(LABEL)
-                .color(if done > 0 {
-                    p.text_secondary
-                } else {
-                    p.text_tertiary
-                })
-                .w(40.0)
-                .align(Align::End),
+            row().w(44.0).justify_end().child(
+                RollingText::new("todo-progress-pct", format!("{pct}%"))
+                    .value(pct as f64)
+                    .font(LABEL)
+                    .color(if done > 0 {
+                        p.text_secondary
+                    } else {
+                        p.text_tertiary
+                    })
+                    .spring(rune::Spring::new(0.28, 0.0))
+                    .build(&Kit::neutral(p.dark)),
+            ),
         );
 
     // Add row: the priority pill picks the priority of the next added to-do.
@@ -130,6 +150,60 @@ pub fn view(s: &State, p: &Palette) -> El {
         )
         .child(icon(Icon::ChevronDown, 12.0, add_priority_color));
 
+    let target_group = s
+        .todo_new_group
+        .and_then(|gid| s.store.group(GroupKind::Todos, gid));
+    let target_name = target_group
+        .map(|g| g.name.clone())
+        .unwrap_or_else(|| "Ungrouped".to_string());
+    let target_tint = if target_group.is_some() {
+        p.accent
+    } else {
+        p.text_secondary
+    };
+    let group_button = row()
+        .key("todo-group-target")
+        .role("button")
+        .label(format!(
+            "Group for new to-dos: {target_name}. Click to change"
+        ))
+        .help("Group for the next to-do — click to change")
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .h(34.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(999.0)
+        .fill(if target_group.is_some() {
+            p.accent_soft
+        } else {
+            p.panel_hover
+        })
+        .border(
+            1.0,
+            if target_group.is_some() {
+                p.accent.alpha(0.4)
+            } else {
+                p.border
+            },
+        )
+        .hover_fill(p.panel_hover)
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .press_scale(0.96)
+        .on_press(|s: &mut State, tx: &mut Tx| s.open_group_picker_for(GroupPick::NewTodo, tx))
+        .child(icon(Icon::Folder, 13.0, target_tint))
+        .child(
+            text(target_name)
+                .font(LABEL)
+                .color(target_tint)
+                .max_w(96.0)
+                .truncate(),
+        );
+
     let add_row = row()
         .key("todo-add-row")
         .w_full()
@@ -158,6 +232,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .on_edit(|s: &mut State| &mut s.todo_new)
                 .on_submit(|s: &mut State, tx: &mut Tx| s.add_todo(tx)),
         )
+        .child(group_button)
         .child(priority_button)
         .child(
             button("todo-add", "Add", None, true, p)
@@ -201,7 +276,6 @@ pub fn view(s: &State, p: &Palette) -> El {
     }
 
     let todos = s.visible_todos();
-    let row_count = todos.len();
     let mut list = col().key("todo-list").w_full().gap(2.0);
     if total == 0 {
         list = list.child(empty_state(
@@ -233,8 +307,14 @@ pub fn view(s: &State, p: &Palette) -> El {
                 ),
         );
     } else {
-        for (index, todo) in todos.into_iter().enumerate() {
-            list = list.child(todo_row(s, todo, index, row_count, manual, p));
+        let ungrouped = s.visible_todos_in_group(None);
+        let ungrouped_count = ungrouped.len();
+        for (index, todo) in ungrouped.into_iter().enumerate() {
+            list = list.child(todo_row(s, todo, index, ungrouped_count, manual, p));
+        }
+        let groups = s.store.groups_of(GroupKind::Todos);
+        for (gi, group) in groups.iter().enumerate() {
+            list = list.child(todo_group_block(s, group, gi, groups.len(), manual, p));
         }
     }
 
@@ -275,6 +355,165 @@ pub fn view(s: &State, p: &Palette) -> El {
                         .child(page),
                 ),
         )
+}
+
+fn todo_group_block(
+    s: &State,
+    group: &Group,
+    group_index: usize,
+    group_count: usize,
+    manual: bool,
+    p: &Palette,
+) -> El {
+    let gid = group.id;
+    let name = group.name.clone();
+    let collapsed = group.collapsed;
+    let items = s.visible_todos_in_group(Some(gid));
+    let count = items.len();
+    let mut up = icon_button(
+        format!("todo-group-up-{gid}"),
+        format!("Move group {name} up"),
+        Icon::ChevronUp,
+        24.0,
+        13.0,
+        p.text_tertiary,
+        p,
+    )
+    .on_press(move |s: &mut State| s.move_group_of(GroupKind::Todos, gid, -1));
+    if group_index == 0 {
+        up = up.opacity(0.32);
+    }
+    let mut down = icon_button(
+        format!("todo-group-down-{gid}"),
+        format!("Move group {name} down"),
+        Icon::ChevronDown,
+        24.0,
+        13.0,
+        p.text_tertiary,
+        p,
+    )
+    .on_press(move |s: &mut State| s.move_group_of(GroupKind::Todos, gid, 1));
+    if group_index + 1 >= group_count {
+        down = down.opacity(0.32);
+    }
+    let header = row()
+        .key(format!("todo-group-row-{gid}"))
+        .w_full()
+        .h(34.0)
+        .px(8.0)
+        .gap(4.0)
+        .center_y()
+        .radius(8.0)
+        .hover_fill(p.subtle)
+        .motion(motion::SNAPPY)
+        .child(
+            icon_button(
+                format!("todo-group-toggle-{gid}"),
+                format!(
+                    "{} group {name}",
+                    if collapsed { "Expand" } else { "Collapse" }
+                ),
+                if collapsed {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                24.0,
+                14.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(move |s: &mut State| s.toggle_group_of(GroupKind::Todos, gid)),
+        )
+        .child(icon(Icon::Folder, 14.0, p.text_tertiary))
+        .child(
+            text(name.clone())
+                .key(format!("todo-group-name-{gid}"))
+                .font(SIDEBAR_SELECTED)
+                .color(p.text)
+                .grow(1.0)
+                .shrink()
+                .truncate(),
+        )
+        .child(
+            text(count.to_string())
+                .key(format!("todo-group-count-{gid}"))
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+        .child(up)
+        .child(down)
+        .child(
+            icon_button(
+                format!("todo-group-rename-{gid}"),
+                format!("Rename group {name}"),
+                Icon::Edit,
+                24.0,
+                13.0,
+                p.text_tertiary,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.open_rename_group_of(GroupKind::Todos, gid, tx)
+            }),
+        )
+        .child(
+            icon_button(
+                format!("todo-group-delete-{gid}"),
+                format!("Delete group {name}"),
+                Icon::Trash,
+                24.0,
+                13.0,
+                p.text_tertiary,
+                p,
+            )
+            .on_press(move |s: &mut State| s.delete_group_of(GroupKind::Todos, gid)),
+        );
+
+    let mut block = col()
+        .key(format!("todo-group-{gid}"))
+        .role("group")
+        .label(format!("To-do group {name}"))
+        .w_full()
+        .gap(2.0)
+        .pt(8.0)
+        .child(header);
+
+    if collapsed {
+        return block;
+    }
+    if count == 0 {
+        let msg = match s.todo_filter {
+            TodoFilter::Active => "No active to-dos in this group yet.",
+            TodoFilter::Completed => "No completed to-dos in this group yet.",
+        };
+        block = block.child(
+            row()
+                .key(format!("todo-group-empty-{gid}"))
+                .w_full()
+                .pl(36.0)
+                .py(6.0)
+                .child(text(msg).font(CAPTION).color(p.text_tertiary)),
+        );
+    } else {
+        let mut rows = col().w_full().gap(2.0).pl(14.0);
+        for (index, todo) in items.into_iter().enumerate() {
+            rows = rows.child(todo_row(s, todo, index, count, manual, p));
+        }
+        block = block.child(rows);
+    }
+    block.child(
+        row().w_full().pl(14.0).child(
+            ghost_button(
+                format!("todo-group-new-{gid}"),
+                format!("New to-do in {name}"),
+                Some(Icon::Plus),
+                p.text_secondary,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.new_todo_in_group(gid, tx)),
+        ),
+    )
 }
 
 fn todo_row(s: &State, todo: &Todo, index: usize, count: usize, manual: bool, p: &Palette) -> El {
@@ -415,6 +654,17 @@ fn todo_row(s: &State, todo: &Todo, index: usize, count: usize, manual: bool, p:
     }
 
     item = item
+        .child(
+            compact_icon_button(
+                format!("todo-move-{id}"),
+                "Move to-do to group",
+                Icon::Folder,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.open_group_picker_for(GroupPick::Todo(id), tx)
+            }),
+        )
         .child(
             compact_icon_button(format!("todo-edit-btn-{id}"), "Edit to-do", Icon::Edit, p)
                 .on_press(move |s: &mut State, tx: &mut Tx| s.begin_todo_edit(id, tx)),

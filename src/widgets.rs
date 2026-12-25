@@ -1,7 +1,7 @@
 //! Shared Notion-like building blocks: buttons, switches, checkboxes, pills and empty states.
 
 use rune::tok::motion;
-use rune::{Color, Cursor, El, col, el, row, text};
+use rune::{Color, Cursor, Curve, Easing, El, Transition, col, el, row, text};
 
 use crate::icons::{Icon, icon};
 use crate::model::Priority;
@@ -32,6 +32,8 @@ pub fn icon_button(
         .radius(7.0)
         .hover_fill(p.subtle)
         .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .press_scale(0.93)
         .child(icon(kind, icon_size, tint))
 }
 
@@ -82,7 +84,12 @@ pub fn button(
         } else {
             p.panel_press
         })
-        .motion(motion::SNAPPY);
+        .motion(motion::SNAPPY)
+        .press_scale(0.97);
+    if primary {
+        // A soft top-light highlight gives primary buttons a little physical lift.
+        b = b.gradient(Color::WHITE.alpha(0.10), Color::TRANSPARENT);
+    }
     if let Some(kind) = kind {
         b = b.child(icon(kind, 15.0, ink));
     }
@@ -114,7 +121,8 @@ pub fn ghost_button(
         .radius(7.0)
         .hover_fill(p.subtle)
         .press_fill(p.panel_press)
-        .motion(motion::SNAPPY);
+        .motion(motion::SNAPPY)
+        .press_scale(0.97);
     if let Some(kind) = kind {
         b = b.child(icon(kind, 14.0, tint));
     }
@@ -151,6 +159,7 @@ pub fn filter_chip(
         .hover_fill(if selected { p.accent_soft } else { p.subtle })
         .press_fill(p.panel_press)
         .motion(motion::SNAPPY)
+        .press_scale(0.96)
         .child(
             text(label)
                 .font(LABEL)
@@ -286,6 +295,31 @@ pub fn divider(p: &Palette) -> El {
 
 pub fn vertical_divider(p: &Palette) -> El {
     el().w(1.0).h_full().fill(p.border)
+}
+
+/// Full-window dimmed modal backdrop that fades in when mounted.
+pub fn modal_backdrop(key: impl Into<String>, p: &Palette) -> El {
+    let key = key.into();
+    el().key(key)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(p.scrim)
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.18, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_IN),
+        )
+        .enter_in_instant()
+}
+
+/// Entrance motion for a modal card: fade and a slight scale-up from 96%.
+pub fn modal_card(card: El) -> El {
+    card.transition(Transition::opacity().combined(Transition::scale(0.96)))
+        .transition_motion(
+            Curve::tween(0.22, Easing::EASE_OUT),
+            Curve::tween(0.14, Easing::EASE_IN),
+        )
+        .enter_in_instant()
 }
 
 /// Small tracked uppercase section heading ("PAGES", "PRIORITY"…).

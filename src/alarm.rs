@@ -268,6 +268,7 @@ mod tests {
             enabled: true,
             snooze_until_ms: None,
             created_ms: 0,
+            group_id: None,
         }
     }
 
@@ -564,6 +565,7 @@ mod tests {
             enabled: true,
             snooze_until_ms: None,
             created_ms: 0,
+            group_id: None,
         };
         let alarms = vec![
             mk(1, 10, 0, Priority::Low, 0),       // due at 10:00

@@ -4,7 +4,7 @@ use chrono::{NaiveDate, Weekday};
 use rune::{App, AppSpec, CloseResponse, KeyEvent, Tx};
 
 use crate::app::{Ring, Section, State, UpdatePhase};
-use crate::model::{Priority, Store, ThemePref};
+use crate::model::{GroupKind, Priority, Store, ThemePref};
 use crate::views;
 
 /// Windows toast protocol activation: a click on an action opens
@@ -116,6 +116,29 @@ fn scene_groups(s: &mut State) {
     s.store.move_note_to_group(3, Some(work));
     s.store.move_note_to_group(4, Some(personal));
     s.store.set_page_group_collapsed(personal, true);
+    s.toast = None;
+}
+
+fn scene_todo_groups(s: &mut State) {
+    page(s, Section::Todos);
+    let now = s.now_ms();
+    let work = s.store.add_group(GroupKind::Todos, now, "Work");
+    let errands = s.store.add_group(GroupKind::Todos, now, "Errands");
+    s.store.move_todo_to_group(6, Some(work));
+    s.store.move_todo_to_group(7, Some(work));
+    s.store.move_todo_to_group(10, Some(errands));
+    s.todo_new_group = Some(work);
+    s.toast = None;
+}
+
+fn scene_alarm_groups(s: &mut State) {
+    page(s, Section::Alarms);
+    let now = s.now_ms();
+    let mornings = s.store.add_group(GroupKind::Alarms, now, "Mornings");
+    let evenings = s.store.add_group(GroupKind::Alarms, now, "Evenings");
+    s.store.move_alarm_to_group(14, Some(mornings));
+    s.store.move_alarm_to_group(13, Some(mornings));
+    s.store.move_alarm_to_group(15, Some(evenings));
     s.toast = None;
 }
 
@@ -250,16 +273,16 @@ fn scene_update_available(s: &mut State) {
     scene_notes(s);
     let platform = crate::updater::Platform::current();
     let asset_name = match platform {
-        crate::updater::Platform::WindowsExe => "Sol-0.5.0-Windows-x64.exe",
-        crate::updater::Platform::LinuxAppImage => "Sol-0.5.0-x86_64.AppImage",
-        crate::updater::Platform::LinuxBinary => "Sol-0.5.0-x86_64-linux",
+        crate::updater::Platform::WindowsExe => "Sol-0.6.0-Windows-x64.exe",
+        crate::updater::Platform::LinuxAppImage => "Sol-0.6.0-x86_64.AppImage",
+        crate::updater::Platform::LinuxBinary => "Sol-0.6.0-x86_64-linux",
     };
     s.update.info = Some(crate::updater::UpdateInfo {
-        tag: "v0.5.0".into(),
-        version: "0.5.0".into(),
-        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.5.0".into(),
+        tag: "v0.6.0".into(),
+        version: "0.6.0".into(),
+        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.6.0".into(),
         asset_name: asset_name.into(),
-        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.5.0/asset".into(),
+        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.6.0/asset".into(),
         asset_size: 23_000_000,
         asset_digest: None,
         platform,
@@ -324,9 +347,11 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("preview", scene_preview),
     ("light", scene_light),
     ("todos", scene_todos),
+    ("todo-groups", scene_todo_groups),
     ("todos-light", scene_todos_light),
     ("todos-empty", scene_todos_empty),
     ("alarms", scene_alarms),
+    ("alarm-groups", scene_alarm_groups),
     ("alarms-light", scene_alarms_light),
     ("alarm-editor", scene_alarm_editor),
     ("new-alarm", scene_new_alarm),

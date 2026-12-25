@@ -16,6 +16,8 @@ cadence, loudness and colour.
 | ![Notes preview](docs/screenshots/notes-preview.png) | ![Notes edit mode](docs/screenshots/notes-edit.png) |
 | **To-dos** | **Alarms** |
 | ![To-dos](docs/screenshots/todos-dark.png) | ![Alarms](docs/screenshots/alarms-dark.png) |
+| **To-do groups** | **Alarm groups** |
+| ![To-do groups](docs/screenshots/todo-groups-dark.png) | ![Alarm groups](docs/screenshots/alarms-groups-dark.png) |
 | **Ringing — Critical priority** | **Update available** |
 | ![Critical alarm ringing](docs/screenshots/ring-critical.png) | ![Update banner](docs/screenshots/update-available.png) |
 | **What's New — release notes & author** | **Settings** |
@@ -25,9 +27,11 @@ cadence, loudness and colour.
 
 More renders live in [`docs/screenshots/`](docs/screenshots): light theme, empty states, the alarm
 editor, **the calendar date picker (`alarm-calendar.png`)**, **the Edit toolbar with its `kbd`
-shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.png`)**, **clickable links and copyable Preview
-(`links-dark.png`)**, **the What's New release-notes tab (`releases-dark.png`)**, **update available banner (`update-available.png`) and update settings
-(`settings-update.png`)**, snoozed state, every ringing priority, settings and scripted flows.
+shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.png`)**, **to-do and
+alarm groups (`todo-groups-dark.png`, `alarms-groups-dark.png`)**, **clickable links and copyable
+Preview (`links-dark.png`)**, **the What's New release-notes tab (`releases-dark.png`)**, **update
+available banner (`update-available.png`) and update settings (`settings-update.png`)**, snoozed
+state, every ringing priority, settings and scripted flows.
 
 ## Features
 
@@ -97,9 +101,16 @@ shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.
 - Four-level **priority** (Low, Medium, High, Critical) with coloured pills. The pill in the add row picks
   the priority for the next to-do (click to cycle; focus returns to the input), and clicking any row's pill
   changes its priority on the fly.
+- **To-do groups:** **New group** in the To-dos toolbar creates named groups in the list. The group
+  pill in the add row chooses where the next to-dos go (Ungrouped or any group, with **New group…**
+  in its picker), so several to-dos can be added straight into the same group. Each group header
+  shows its count and can collapse/expand (persisted), move up/down, rename or delete — deleting a
+  group keeps its to-dos and moves them back to Ungrouped. **New to-do in …** focuses the add input
+  with that group targeted, and every to-do row has a folder button to move it between groups or
+  back to Ungrouped.
 - **Sortable:** **Priority** (default — Critical → High → Medium → Low, ties keep manual order) or
-  **Manual** (up/down buttons appear on each row and reorder it among the visible rows, skipping completed
-  ones). The sort choice is saved with your settings.
+  **Manual** (up/down buttons appear on each row and reorder it among the visible rows of its own
+  group, skipping completed ones). The sort choice is saved with your settings.
 - **Active / Completed** tabs with live counts. Ticking a to-do fades the row out of the **Active** list and
   moves it to **Completed**; un-ticking it there sends it back to Active. **Clear completed** empties the
   Completed tab.
@@ -110,6 +121,11 @@ shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.
 
 ### Alarms
 - Real local-time alarms with 24-hour time, label, one-shot or weekly repeat days, enable switch, edit and delete.
+- **Alarm groups:** **New group** in the Alarms toolbar creates named alarm groups, and the alarm
+  editor has a **Group** chip row (Ungrouped + every group) so new and edited alarms can be filed
+  directly. Each alarm row has a folder button to move it between groups; group headers show live
+  counts and collapse/expand (persisted), move up/down, rename or delete without deleting alarms.
+  **New alarm in …** opens the editor with that group preselected.
 - **Calendar date picker (new and edit)**: the **Date** row is always shown in the alarm editor,
   including when editing a repeating alarm, and opens a month calendar popup with
   previous/next month navigation (wrapping across years), a highlighted *today*, the selected date in
@@ -124,12 +140,28 @@ shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.
 - Editor with `HH:MM` field + validation, hour and 5-minute steppers, label, priority picker, weekday chips,
   quick `Every day` / `Once` buttons, **Test sound**, and a live description of the selected sound.
 - **Ringing overlay**: priority-coloured card with large time, label, repeat/sound summary, **Snooze 5 min**
-  and **Dismiss** (and a quiet "Audio unavailable" note if the output device cannot be opened).
+  and **Dismiss** (and a quiet "Audio unavailable" note if the output device cannot be opened). The
+  card breathes with a subtle pulse, its priority dot pulses and a priority-coloured radial glow
+  spreads behind it.
   It traps focus, blocks navigation and ignores Escape — you have to choose.
 - Snoozing re-rings after five minutes; dismissing a weekly alarm schedules its next occurrence and a
   one-shot alarm turns itself off. Due alarms ring one at a time, highest priority first.
 - Scheduling sleeps at rest: the next ring is armed with Rune's wall-clock wake API and re-evaluated on
   sleep/wake and clock changes. Missed occurrences ring when the app is awake again.
+
+### Motion & visual polish
+- **Spring entrances:** dialogs and their dimmed backdrops fade/scale in with eased transitions,
+  toasts rise and fade in, and page sections plus the Preview ↔ Edit panes crossfade with a small
+  rise when switched.
+- **Alive while ringing:** the ringing card runs a looping scale pulse with a breathing priority
+  dot and a priority-coloured radial glow, and settles back to rest on Snooze/Dismiss.
+- **Rolling numbers:** the next-alarm countdown (which ticks every second under an hour) and the
+  to-do progress percentage use Rune Kit `RollingText` so changed digits roll instead of snapping.
+- **Colour & touch:** switching themes animates the palette with Rune's calm colour spring; primary
+  buttons carry a soft top-light gradient, buttons scale slightly on press, and the sidebar brand
+  header and update banner use subtle accent gradients.
+- Motion respects the system **Reduce Motion** setting (Rune shortens transitions to fades), and
+  headless screenshots settle to their resting poses.
 
 ### Background operation: system tray & alarms after closing
 - **Closing the window does not stop Sol.** With the default **Keep alarms running when closed**
@@ -167,7 +199,8 @@ shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+4`) shows the bundled release notes for
-  the running build, newest first. Seven releases are bundled: **v0.4.2** (clickable links,
+  the running build, newest first. Eight releases are bundled: **v0.5.0** (groups for to-dos and
+  alarms, spring transitions, ring glow & rolling digits), **v0.4.2** (clickable links,
   selectable/copyable Preview, scrollable Edit & SignPath signing pipeline), **v0.4.1** (Windows
   update-check TLS fix, reorderable pages & groups), **v0.4.0** (page groups in the sidebar),
   **v0.3.1** (actionable alarm notifications, SOL icon everywhere, clean custom Windows title bar),
@@ -283,16 +316,16 @@ you are on v0.3.1 or v0.4.0 on Windows, install v0.4.1 once manually, then in-ap
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.4.2`), commit, then push a tag
-`v0.4.2` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.4.2-x86_64.AppImage`, `Sol-0.4.2-x86_64-linux`, the Windows installer
-`Sol-0.4.2-Windows-x64-Setup.exe`, the portable `Sol-0.4.2-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.5.0`), commit, then push a tag
+`v0.5.0` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.5.0-x86_64.AppImage`, `Sol-0.5.0-x86_64-linux`, the Windows installer
+`Sol-0.5.0-Windows-x64-Setup.exe`, the portable `Sol-0.5.0-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and show the Update button.
 
 ## Architecture
 
 Everything is plain Rust. The app depends on the `rune` crate pinned to a `dev` revision
-(`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), plus `rune-notify` (same pinned Rune revision), `serde`, `serde_json`, `chrono`, `ureq` (HTTPS for update checks/downloads; rustls on
+(`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), plus `rune-notify` and `rune-kit` (same pinned Rune revision; RollingText), `serde`, `serde_json`, `chrono`, `ureq` (HTTPS for update checks/downloads; rustls on
 Linux/macOS, native Windows Schannel on Windows), `sha2` (checksum verification) and `winresource` (Windows icon/version resources).
 
 ```
@@ -427,8 +460,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.4.2-x86_64.AppImage  (~23 MB, self-contained)
-# → dist/Sol-0.4.2-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.5.0-x86_64.AppImage  (~23 MB, self-contained)
+# → dist/Sol-0.5.0-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -437,8 +470,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.4.2-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.4.2-x86_64.AppImage
+./dist/Sol-0.5.0-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.5.0-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -480,20 +513,20 @@ environment variable), not its temporary mount path.
   `install-setup` when signing is configured), which invokes `ISCC.exe installer\sol.iss
   /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner doesn't already have
   it) and packages the portable
-  `Sol-0.4.2-Windows-x64.exe` + `Sol-0.4.2-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.5.0-Windows-x64.exe` + `Sol-0.5.0-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.4.2-x86_64.AppImage`, `Sol-0.4.2-x86_64-linux`); screenshots artifact |
-| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.4.2-Windows-x64-Setup.exe`, `Sol-0.4.2-Windows-x64.exe`, `Sol-0.4.2-Windows-x64.zip`) |
+| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.5.0-x86_64.AppImage`, `Sol-0.5.0-x86_64-linux`); screenshots artifact |
+| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.5.0-Windows-x64-Setup.exe`, `Sol-0.5.0-Windows-x64.exe`, `Sol-0.5.0-Windows-x64.zip`) |
 | `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in), signs the Windows exe/uninstaller-engine/installer through SignPath when configured (`docs/SIGNPATH.md`), and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
 
 The CI workflow runs on every push and uploads build artifacts to the Actions run page; the Release
 workflow runs on a `v*` tag (or manual **Release** dispatch) and publishes those files as downloadable
-GitHub Release assets. `v0.4.2` is the latest release (after `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+GitHub Release assets. `v0.5.0` is the latest release (after `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -512,34 +545,40 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 115 tests, 26 scene snapshots, 4 scripted flows, 773 tree assertions
+# one-shot full check: fmt, clippy, 120 tests, 28 scene snapshots, 4 scripted flows, 960 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`, `todos`, `todos-light`, `todos-empty`, `alarms`,
+Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
 `ring-high`, `ring-critical`, `settings`, `settings-light`, `empty`, `update-available`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 93 unit tests (model incl. **fresh vs demo store, page groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 95 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
-  version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**) + 22 headless integration
+  version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**) + 25 headless integration
   tests on `App::headless_runtime`:
   **page groups (create via New group dialog + validation/Esc, new page in group, move via picker,
   create group from picker, rename, collapse/expand, search across collapsed groups, move to
   Ungrouped, delete group keeping pages)**, **reordering sidebar pages within a group and groups
   among each other via arrow buttons (order persistence, pinned boundaries, no controls while
-  searching)**, **Preview links (markdown and bare URL click → URL request, accessible link nodes),
+  searching)**, **to-do groups (create, New to-do in group with sticky target, target picker,
+  move existing to-do, create group from picker, group reorder, manual reorder within a group,
+  rename, collapse, ungroup, delete keeping to-dos)**, **alarm groups (create, Group chips in the
+  alarm editor, move via picker, rename, collapse, group reorder, ungroup, delete keeping alarms)**,
+  **motion & effects (modal entrance + settle, theme colour spring, toast entrance, Preview ↔ Edit
+  and section transitions, rolling countdown presence, continuous ring pulse settling on dismiss)**,
+  **Preview links (markdown and bare URL click → URL request, accessible link nodes),
   drag-select across paragraphs + Ctrl/Cmd+C to a memory clipboard, Ctrl/Cmd+A whole-preview copy
   with list prefixes, long Edit body wheel scroll and caret-follow typing**,
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
-  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (seven releases, release
+  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (eight releases, release
   highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
   (Snooze 5 min / Dismiss control the ringing alarm, body click opens the hidden window, tray alarm
   commands)**, notes CRUD/search/typing, **notes opening in Preview by default,
@@ -557,9 +596,10 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   window, setting off turns close back into quit), **update check → sidebar Update button + Settings
   status → mock-server download with SHA-256/Digest verification → Restart & update button**, and
   up-to-date / 404 error paths against a local mock GitHub API. All green.
-- **`scripts/verify.sh`:** renders every scene to `docs/screenshots/`, runs four scripted input replays
-  (typing a page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling and saving an alarm;
-  snoozing a ringing alarm) and asserts **773** a11y/element-tree checks across 14 scenes with
+- **`scripts/verify.sh`:** renders every scene (28 snapshots + 4 scripted flows = 32 PNGs in
+  `docs/screenshots/`), runs four scripted input replays (typing a page and previewing it; adding
+  prioritised to-dos, completing one and opening Completed; filling and saving an alarm; snoozing
+  a ringing alarm) and asserts **960** a11y/element-tree checks across 16 scenes with
   `scripts/check_trees.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
@@ -590,6 +630,13 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   wheel-scrolls a 70-line Edit body and verifies typing at the end scrolls the page to keep the
   caret in view. The new `links` scene renders `links-dark.png` (four clickable links, code span,
   quote and list) and its tree assertions; inspect the screenshot for accent/underline styling.
+- **Groups & motion (v0.5.0):** the new `todo-groups` and `alarm-groups` scenes are rendered and
+  checked (group headers, counts, reorder/rename/delete controls, New to-do/alarm rows, RollingText
+  countdown). Headless integration tests `todo_groups_create_add_move_collapse_sort_and_delete`,
+  `alarm_groups_create_assign_collapse_reorder_and_delete` and
+  `motion_effects_modal_toast_theme_ring_and_mode_transitions` exercise the full UI flows and the
+  entrance/colour/pulse transitions (asserting Rune keeps animating during loops and settles
+  afterwards); screenshots were inspected for group layout, the ringing glow and gradients.
 - **Code signing wiring (prepared, awaiting SignPath Foundation approval):** `release.yml`,
   `.github/actions/signpath/action.yml`, `scripts/windows-installer.ps1`, `installer/sol.iss` and
   `signpath/*.xml` contain the two-request signing path for `Sol.exe` + Inno engine + installer,
@@ -597,12 +644,12 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
   must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
   App Control acceptance of a signed release remains to be confirmed on a Windows host.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.4.2-x86_64.AppImage` (24 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.5.0-x86_64.AppImage` (24 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at
   the AppImage file itself. The GitHub workflows automate both this packaging and the Windows build;
-  the CI workflow ran green on GitHub and the `v0.4.2` release assets are built by the Release workflow's
+  the CI workflow ran green on GitHub and the `v0.5.0` release assets are built by the Release workflow's
   Linux and Windows jobs (with `release.yml` checking out the repo before publishing).
 
 **Windows:** the Windows-specific app code is startup registration in `src/autostart.rs`

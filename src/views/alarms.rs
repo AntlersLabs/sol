@@ -2,17 +2,39 @@
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Weekday};
 use rune::tok::motion;
-use rune::{Align, Color, Cursor, El, ScrollSpec, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{
+    Align, Beat, Color, Cursor, Easing, El, ScrollSpec, Sequence, TextStyle, Tx, col, el, row,
+    text, text_input,
+};
 
-use crate::app::{Ring, State};
+use crate::app::{GroupPick, Ring, State};
 use crate::icons::{Icon, icon};
 use crate::model::*;
 use crate::theme::*;
 use crate::widgets::*;
+use rune_kit::{Kit, RollingText};
 
 const DAY_CHIP: TextStyle = TextStyle::new(12.5, 600.0);
 const DAY_CELL: TextStyle = TextStyle::new(13.0, 500.0);
 const DAY_CELL_SELECTED: TextStyle = TextStyle::new(13.0, 700.0);
+
+const RING_PULSE: &[Beat] = &[
+    Beat::new(0.0).scale(1.0),
+    Beat::new(0.9).scale(1.014).easing(Easing::EASE_IN_OUT),
+    Beat::new(1.8).scale(1.0).easing(Easing::EASE_IN_OUT),
+];
+
+const RING_DOT: &[Beat] = &[
+    Beat::new(0.0).opacity(0.55).scale(0.75),
+    Beat::new(0.75)
+        .opacity(1.0)
+        .scale(1.2)
+        .easing(Easing::EASE_IN_OUT),
+    Beat::new(1.5)
+        .opacity(0.55)
+        .scale(0.75)
+        .easing(Easing::EASE_IN_OUT),
+];
 
 pub fn view(s: &State, p: &Palette) -> El {
     let now = s.now_ms();
@@ -35,8 +57,25 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .child(text("Alarms").font(LABEL).color(p.text_secondary)),
         )
         .child(
-            button("new-alarm", "New alarm", Some(Icon::Plus), true, p)
-                .on_press(|s: &mut State| s.open_new_alarm()),
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    ghost_button(
+                        "new-alarm-group",
+                        "New group",
+                        Some(Icon::FolderPlus),
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.open_new_group_of(GroupKind::Alarms, None, tx)
+                    }),
+                )
+                .child(
+                    button("new-alarm", "New alarm", Some(Icon::Plus), true, p)
+                        .on_press(|s: &mut State| s.open_new_alarm()),
+                ),
         );
 
     let heading = row()
@@ -82,8 +121,21 @@ pub fn view(s: &State, p: &Palette) -> El {
             p,
         ));
     } else {
-        for alarm in s.alarms_in_order(now) {
+        let ordered = s.alarms_in_order(now);
+        for alarm in ordered.iter().filter(|a| a.group_id.is_none()).copied() {
             list = list.child(alarm_row(s, alarm, now, p));
+        }
+        let groups = s.store.groups_of(GroupKind::Alarms);
+        for (gi, group) in groups.iter().enumerate() {
+            list = list.child(alarm_group_block(
+                s,
+                group,
+                gi,
+                groups.len(),
+                &ordered,
+                now,
+                p,
+            ));
         }
     }
 
@@ -155,6 +207,8 @@ fn next_alarm_banner(s: &State, now: i64, p: &Palette) -> El {
             );
     };
     let color = p.priority(alarm.priority);
+    let countdown = format_countdown(at, now);
+    let countdown_label = format!("{countdown} · {} priority", alarm.priority.label());
     row()
         .key("next-alarm")
         .w_full()
@@ -192,15 +246,189 @@ fn next_alarm_banner(s: &State, now: i64, p: &Palette) -> El {
                 .gap(2.0)
                 .child(text(format_due(at, now)).font(LABEL).color(p.text))
                 .child(
-                    text(format!(
-                        "{} · {} priority",
-                        format_countdown(at, now),
-                        alarm.priority.label()
-                    ))
-                    .font(CAPTION)
-                    .color(color),
+                    row()
+                        .label(countdown_label)
+                        .gap(4.0)
+                        .center_y()
+                        .child(
+                            RollingText::new("next-countdown", countdown)
+                                .value((at - now) as f64)
+                                .font(CAPTION)
+                                .color(color)
+                                .spring(rune::Spring::new(0.3, 0.0))
+                                .build(&Kit::neutral(p.dark)),
+                        )
+                        .child(
+                            text(format!("· {} priority", alarm.priority.label()))
+                                .font(CAPTION)
+                                .color(color),
+                        ),
                 ),
         )
+}
+
+fn alarm_group_block(
+    s: &State,
+    group: &Group,
+    group_index: usize,
+    group_count: usize,
+    ordered: &[&Alarm],
+    now: i64,
+    p: &Palette,
+) -> El {
+    let gid = group.id;
+    let name = group.name.clone();
+    let collapsed = group.collapsed;
+    let items: Vec<&Alarm> = ordered
+        .iter()
+        .filter(|a| a.group_id == Some(gid))
+        .copied()
+        .collect();
+    let count = items.len();
+    let mut up = icon_button(
+        format!("alarm-group-up-{gid}"),
+        format!("Move group {name} up"),
+        Icon::ChevronUp,
+        24.0,
+        13.0,
+        p.text_tertiary,
+        p,
+    )
+    .on_press(move |s: &mut State| s.move_group_of(GroupKind::Alarms, gid, -1));
+    if group_index == 0 {
+        up = up.opacity(0.32);
+    }
+    let mut down = icon_button(
+        format!("alarm-group-down-{gid}"),
+        format!("Move group {name} down"),
+        Icon::ChevronDown,
+        24.0,
+        13.0,
+        p.text_tertiary,
+        p,
+    )
+    .on_press(move |s: &mut State| s.move_group_of(GroupKind::Alarms, gid, 1));
+    if group_index + 1 >= group_count {
+        down = down.opacity(0.32);
+    }
+    let header = row()
+        .key(format!("alarm-group-row-{gid}"))
+        .w_full()
+        .h(34.0)
+        .px(8.0)
+        .gap(4.0)
+        .center_y()
+        .radius(8.0)
+        .hover_fill(p.subtle)
+        .motion(motion::SNAPPY)
+        .child(
+            icon_button(
+                format!("alarm-group-toggle-{gid}"),
+                format!(
+                    "{} group {name}",
+                    if collapsed { "Expand" } else { "Collapse" }
+                ),
+                if collapsed {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                24.0,
+                14.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(move |s: &mut State| s.toggle_group_of(GroupKind::Alarms, gid)),
+        )
+        .child(icon(Icon::Folder, 14.0, p.text_tertiary))
+        .child(
+            text(name.clone())
+                .key(format!("alarm-group-name-{gid}"))
+                .font(SIDEBAR_SELECTED)
+                .color(p.text)
+                .grow(1.0)
+                .shrink()
+                .truncate(),
+        )
+        .child(
+            text(count.to_string())
+                .key(format!("alarm-group-count-{gid}"))
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+        .child(up)
+        .child(down)
+        .child(
+            icon_button(
+                format!("alarm-group-rename-{gid}"),
+                format!("Rename group {name}"),
+                Icon::Edit,
+                24.0,
+                13.0,
+                p.text_tertiary,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.open_rename_group_of(GroupKind::Alarms, gid, tx)
+            }),
+        )
+        .child(
+            icon_button(
+                format!("alarm-group-delete-{gid}"),
+                format!("Delete group {name}"),
+                Icon::Trash,
+                24.0,
+                13.0,
+                p.text_tertiary,
+                p,
+            )
+            .on_press(move |s: &mut State| s.delete_group_of(GroupKind::Alarms, gid)),
+        );
+
+    let mut block = col()
+        .key(format!("alarm-group-{gid}"))
+        .role("group")
+        .label(format!("Alarm group {name}"))
+        .w_full()
+        .gap(6.0)
+        .pt(8.0)
+        .child(header);
+
+    if collapsed {
+        return block;
+    }
+    if count == 0 {
+        block = block.child(
+            row()
+                .key(format!("alarm-group-empty-{gid}"))
+                .w_full()
+                .pl(38.0)
+                .py(6.0)
+                .child(
+                    text("No alarms in this group yet.")
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                ),
+        );
+    } else {
+        let mut rows = col().w_full().gap(8.0).pl(14.0);
+        for alarm in items {
+            rows = rows.child(alarm_row(s, alarm, now, p));
+        }
+        block = block.child(rows);
+    }
+    block.child(
+        row().w_full().pl(14.0).child(
+            ghost_button(
+                format!("alarm-group-new-{gid}"),
+                format!("New alarm in {name}"),
+                Some(Icon::Plus),
+                p.text_secondary,
+                p,
+            )
+            .on_press(move |s: &mut State| s.open_new_alarm_in_group(Some(gid))),
+        ),
+    )
 }
 
 fn alarm_row(s: &State, alarm: &Alarm, now: i64, p: &Palette) -> El {
@@ -292,6 +520,17 @@ fn alarm_row(s: &State, alarm: &Alarm, now: i64, p: &Palette) -> El {
                 p,
             )
             .on_press(move |s: &mut State| s.toggle_alarm(id, !enabled)),
+        )
+        .child(
+            compact_icon_button(
+                format!("alarm-move-{id}"),
+                "Move alarm to group",
+                Icon::Folder,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.open_group_picker_for(GroupPick::Alarm(id), tx)
+            }),
         )
         .child(
             compact_icon_button(format!("alarm-edit-{id}"), "Edit alarm", Icon::Edit, p)
@@ -521,6 +760,41 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
                 tx.instant();
             }
         });
+
+    let selected_group = ed
+        .group_id
+        .filter(|gid| s.store.group(GroupKind::Alarms, *gid).is_some());
+    let mut group_chips = row()
+        .key("alarm-group-options")
+        .w_full()
+        .flex_wrap()
+        .gap(6.0)
+        .child(
+            filter_chip(
+                "alarm-group-option-none",
+                "Ungrouped",
+                selected_group.is_none(),
+                p,
+            )
+            .on_press(|s: &mut State| s.alarm_edit_set_group(None)),
+        );
+    for group in s.store.groups_of(GroupKind::Alarms) {
+        let gid = group.id;
+        group_chips = group_chips.child(
+            filter_chip(
+                format!("alarm-group-option-{gid}"),
+                group.name.clone(),
+                selected_group == Some(gid),
+                p,
+            )
+            .on_press(move |s: &mut State| s.alarm_edit_set_group(Some(gid))),
+        );
+    }
+    let group_block = col()
+        .w_full()
+        .gap(8.0)
+        .child(section_label("Group", p))
+        .child(group_chips);
 
     let mut priority_row = row().w_full().gap(8.0);
     for pr in Priority::ALL {
@@ -770,16 +1044,13 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
                 .child(section_label("Label", p))
                 .child(label_field),
         )
+        .child(group_block)
         .child(priority_block)
         .child(repeat_block)
         .child(divider(p))
         .child(footer);
 
-    el().key("alarm-editor-backdrop")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim)
-        .child(dialog)
+    modal_backdrop("alarm-editor-backdrop", p).child(modal_card(dialog))
 }
 
 /// Month calendar popup used to pick the date of a one-shot alarm.
@@ -926,11 +1197,7 @@ pub fn calendar_overlay(s: &State, p: &Palette) -> El {
         .child(divider(p))
         .child(footer);
 
-    el().key("calendar-backdrop")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim)
-        .child(card)
+    modal_backdrop("calendar-backdrop", p).child(modal_card(card))
 }
 
 fn calendar_day_cell(date: NaiveDate, selected: bool, today: bool, past: bool, p: &Palette) -> El {
@@ -1066,6 +1333,7 @@ pub fn ring_overlay(s: &State, ring: &Ring, p: &Palette) -> El {
         .fill(p.ring_backdrop)
         .border(2.0, color)
         .shadow(26.0, 80.0, color.alpha(if p.dark { 0.34 } else { 0.24 }))
+        .sequence(Sequence::new(RING_PULSE).repeating())
         .modal_trap()
         .child(
             row()
@@ -1075,7 +1343,12 @@ pub fn ring_overlay(s: &State, ring: &Ring, p: &Palette) -> El {
                 .center_y()
                 .radius(999.0)
                 .fill(p.priority_soft(priority))
-                .child(el().size(8.0, 8.0).radius(4.0).fill(color))
+                .child(
+                    el().size(8.0, 8.0)
+                        .radius(4.0)
+                        .fill(color)
+                        .sequence(Sequence::new(RING_DOT).repeating()),
+                )
                 .child(
                     text(format!("{} PRIORITY", priority.label().to_uppercase()))
                         .font(SECTION)
@@ -1150,11 +1423,18 @@ pub fn ring_overlay(s: &State, ring: &Ring, p: &Palette) -> El {
             ),
     );
 
-    el().key("ring-backdrop")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim)
-        .child(card)
+    let glow = color.alpha(if p.dark { 0.32 } else { 0.20 });
+    modal_backdrop("ring-backdrop", p)
+        .radial_gradient(
+            [0.5, 0.5],
+            430.0,
+            [
+                (0.0, glow),
+                (0.55, color.alpha(if p.dark { 0.10 } else { 0.06 })),
+                (1.0, Color::TRANSPARENT),
+            ],
+        )
+        .child(modal_card(card))
 }
 
 fn display_label(alarm: &Alarm) -> String {
