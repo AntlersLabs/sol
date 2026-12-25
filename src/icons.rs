@@ -6,6 +6,8 @@ use rune::{Color, El, LineCap, Shape, el};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Note,
+    Folder,
+    FolderPlus,
     Checklist,
     Bell,
     Plus,
@@ -40,6 +42,10 @@ impl Icon {
         match self {
             Icon::Note => {
                 "M5 2.5 H11.5 L15.5 6.5 V17.5 H5 Z M11.5 2.5 V6.5 H15.5 M7.5 10.5 H13 M7.5 13.5 H11.5"
+            }
+            Icon::Folder => "M3.5 5.5 H8 L10 7.5 H16.5 V15.5 H3.5 Z",
+            Icon::FolderPlus => {
+                "M3.5 5.5 H8 L10 7.5 H16.5 V15.5 H3.5 Z M10 9.5 V13.2 M8.15 11.35 H11.85"
             }
             Icon::Checklist => {
                 "M3.5 5.5 L5.2 7.2 L8 4 M3.5 10.5 L5.2 12.2 L8 9 M3.5 15.5 L5.2 17.2 L8 14 M10 5.5 H16.5 M10 10.5 H16.5 M10 15.5 H16.5"
@@ -109,6 +115,8 @@ mod tests {
     fn every_icon_has_a_non_empty_path() {
         let all = [
             Icon::Note,
+            Icon::Folder,
+            Icon::FolderPlus,
             Icon::Checklist,
             Icon::Bell,
             Icon::Plus,

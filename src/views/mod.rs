@@ -1,6 +1,7 @@
 //! Window shell: sidebar, active page, global overlays and the toast.
 
 pub mod alarms;
+pub mod groups;
 pub mod notes;
 pub mod releases;
 pub mod todos;
@@ -87,6 +88,12 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         if s.alarm_editor.as_ref().is_some_and(|ed| ed.calendar_open) {
             root = root.child(alarms::calendar_overlay(s, &p));
         }
+    }
+    if s.group_picker.is_some() {
+        root = root.child(groups::picker_overlay(s, &p));
+    }
+    if s.group_editor.is_some() {
+        root = root.child(groups::editor_overlay(s, &p));
     }
     if let Some(ring) = &s.ring {
         root = root.child(alarms::ring_overlay(s, ring, &p));
@@ -406,16 +413,34 @@ fn pages_header(p: &Palette) -> El {
         .justify_between()
         .child(section_label("Pages", p))
         .child(
-            icon_button(
-                "new-note",
-                "New page",
-                Icon::Plus,
-                26.0,
-                15.0,
-                p.text_secondary,
-                p,
-            )
-            .on_press(|s: &mut State, tx: &mut Tx| s.new_note(tx)),
+            row()
+                .gap(2.0)
+                .center_y()
+                .child(
+                    icon_button(
+                        "new-group",
+                        "New group",
+                        Icon::FolderPlus,
+                        26.0,
+                        15.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .help("New group — group pages together")
+                    .on_press(|s: &mut State, tx: &mut Tx| s.open_new_group(None, tx)),
+                )
+                .child(
+                    icon_button(
+                        "new-note",
+                        "New page",
+                        Icon::Plus,
+                        26.0,
+                        15.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State, tx: &mut Tx| s.new_note(tx)),
+                ),
         )
 }
 
@@ -444,71 +469,221 @@ fn search_box(s: &State, p: &Palette) -> El {
     )
 }
 
-fn pages_list(s: &State, p: &Palette) -> El {
-    let notes = s.visible_notes();
-    let mut list = col().w_full().gap(1.0);
-    let searching = !s.note_search.text.trim().is_empty();
-    if notes.is_empty() {
-        let msg = if searching {
-            "No pages match your search."
-        } else {
-            "No pages yet. Create your first one."
-        };
-        list = list.child(
-            col()
-                .px(10.0)
-                .py(14.0)
-                .child(text(msg).font(CAPTION).color(p.text_tertiary).wrap()),
-        );
+fn page_row(s: &State, note: &crate::model::Note, p: &Palette, grouped: bool) -> El {
+    let id = note.id;
+    let selected = s.section == Section::Notes && s.selected_note == Some(id);
+    let title = if note.title.trim().is_empty() {
+        "Untitled".to_string()
     } else {
+        note.title.clone()
+    };
+    let mut item = row()
+        .key(format!("page-{id}"))
+        .role("button")
+        .label(title.clone())
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(30.0)
+        .pl(if grouped { 24.0 } else { 9.0 })
+        .pr(9.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(if selected {
+            p.selected
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if selected { p.selected } else { p.subtle })
+        .press_fill(p.panel_press)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.select_note(id, tx))
+        .child(icon(
+            Icon::Note,
+            14.5,
+            if selected { p.text } else { p.text_tertiary },
+        ))
+        .child(
+            text(title)
+                .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
+                .color(if selected { p.text } else { p.text_secondary })
+                .grow(1.0)
+                .truncate(),
+        );
+    if note.pinned {
+        item = item.child(icon(Icon::Pin, 12.0, p.text_tertiary));
+    }
+    item
+}
+
+fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
+    let id = group.id;
+    let name = group.name.clone();
+    let collapsed = group.collapsed;
+    let notes = s.store.notes_in_group(Some(id));
+    let header = row()
+        .key(format!("group-row-{id}"))
+        .role("group")
+        .label(format!("Group {name}"))
+        .w_full()
+        .h(30.0)
+        .pl(3.0)
+        .pr(3.0)
+        .gap(3.0)
+        .center_y()
+        .child(
+            icon_button(
+                format!("group-toggle-{id}"),
+                if collapsed {
+                    format!("Expand group {name}")
+                } else {
+                    format!("Collapse group {name}")
+                },
+                if collapsed {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                24.0,
+                13.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(move |s: &mut State| s.toggle_group(id)),
+        )
+        .child(icon(Icon::Folder, 14.0, p.text_secondary))
+        .child(
+            text(name.clone())
+                .key(format!("group-name-{id}"))
+                .font(LABEL)
+                .color(p.text)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            text(notes.len().to_string())
+                .key(format!("group-count-{id}"))
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+        .child(
+            icon_button(
+                format!("group-rename-{id}"),
+                format!("Rename group {name}"),
+                Icon::Edit,
+                22.0,
+                12.0,
+                p.text_tertiary,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_rename_group(id, tx)),
+        )
+        .child(
+            icon_button(
+                format!("group-delete-{id}"),
+                format!("Delete group {name}"),
+                Icon::Trash,
+                22.0,
+                12.0,
+                p.text_tertiary,
+                p,
+            )
+            .on_press(move |s: &mut State| s.delete_group(id)),
+        );
+
+    let mut block = col()
+        .key(format!("group-{id}"))
+        .w_full()
+        .gap(1.0)
+        .pt(4.0)
+        .child(header);
+    if !collapsed {
         for note in notes {
-            let id = note.id;
-            let selected = s.section == Section::Notes && s.selected_note == Some(id);
-            let title = if note.title.trim().is_empty() {
-                "Untitled".to_string()
-            } else {
-                note.title.clone()
-            };
-            let mut item = row()
-                .key(format!("page-{id}"))
+            block = block.child(page_row(s, note, p, true));
+        }
+        if s.store.notes_in_group(Some(id)).is_empty() {
+            block = block.child(
+                text("No pages in this group yet.")
+                    .key(format!("group-empty-{id}"))
+                    .font(CAPTION)
+                    .color(p.text_tertiary)
+                    .pl(34.0)
+                    .py(5.0),
+            );
+        }
+        block = block.child(
+            row()
+                .key(format!("group-new-page-{id}"))
                 .role("button")
-                .label(title.clone())
-                .focus_selected(selected)
-                .a11y_selected(selected)
+                .label(format!("New page in {name}"))
                 .focusable(true)
                 .focus_on_press()
                 .press_on_return()
                 .cursor(Cursor::Pointer)
                 .w_full()
-                .h(30.0)
-                .px(9.0)
-                .gap(8.0)
+                .h(26.0)
+                .pl(34.0)
+                .pr(9.0)
+                .gap(6.0)
                 .center_y()
                 .radius(6.0)
-                .fill(if selected {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover_fill(if selected { p.selected } else { p.subtle })
+                .hover_fill(p.subtle)
                 .press_fill(p.panel_press)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.select_note(id, tx))
-                .child(icon(
-                    Icon::Note,
-                    14.5,
-                    if selected { p.text } else { p.text_tertiary },
-                ))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.new_note_in_group(id, tx))
+                .child(icon(Icon::Plus, 12.0, p.text_tertiary))
                 .child(
-                    text(title)
-                        .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
-                        .color(if selected { p.text } else { p.text_secondary })
-                        .grow(1.0)
+                    text(format!("New page in {name}"))
+                        .font(CAPTION)
+                        .color(p.text_tertiary)
                         .truncate(),
-                );
-            if note.pinned {
-                item = item.child(icon(Icon::Pin, 12.0, p.text_tertiary));
+                ),
+        );
+    }
+    block
+}
+
+fn pages_list(s: &State, p: &Palette) -> El {
+    let searching = !s.note_search.text.trim().is_empty();
+    let mut list = col().w_full().gap(1.0);
+    if searching {
+        // Search stays flat across all groups (including collapsed ones).
+        let notes = s.visible_notes();
+        if notes.is_empty() {
+            list = list.child(
+                col().px(10.0).py(14.0).child(
+                    text("No pages match your search.")
+                        .font(CAPTION)
+                        .color(p.text_tertiary)
+                        .wrap(),
+                ),
+            );
+        } else {
+            for note in notes {
+                list = list.child(page_row(s, note, p, false));
             }
-            list = list.child(item);
+        }
+    } else {
+        let ungrouped = s.store.notes_in_group(None);
+        let has_groups = !s.store.groups.is_empty();
+        if ungrouped.is_empty() && !has_groups {
+            list = list.child(
+                col().px(10.0).py(14.0).child(
+                    text("No pages yet. Create your first one.")
+                        .font(CAPTION)
+                        .color(p.text_tertiary)
+                        .wrap(),
+                ),
+            );
+        }
+        for note in ungrouped {
+            list = list.child(page_row(s, note, p, false));
+        }
+        for group in &s.store.groups {
+            list = list.child(group_block(s, group, p));
         }
     }
     col()

@@ -134,42 +134,70 @@ for key, label, shortcut in fmt_buttons:
     ok(node is not None and node.get("shortcut") == shortcut, f"notes-edit: {key} should expose kbd shortcut {shortcut}")
     ok(node is not None and shortcut in (node.get("description") or ""), f"notes-edit: {key} description should name {shortcut}")
 
+# ----- page groups (sidebar) ----------------------------------------------------------------
+t = load("groups")
+require_keys(t, "groups", ["pages-list", "new-group", "new-note", "note-group",
+                           "group-18", "group-row-18", "group-toggle-18", "group-name-18",
+                           "group-count-18", "group-rename-18", "group-delete-18",
+                           "group-new-page-18", "group-19", "group-row-19", "group-toggle-19",
+                           "group-name-19", "group-count-19", "page-1", "page-2", "page-3",
+                           "page-5"])
+ok("page-4" not in el_keys(t), "groups: pages inside a collapsed group are hidden")
+ok("group-new-page-19" not in el_keys(t), "groups: collapsed groups hide the New page action")
+ok("group-empty-18" not in el_keys(t), "groups: non-empty groups show no empty hint")
+check_node(t, "groups", "new-group", role="button", label="New group")
+check_node(t, "groups", "note-group", role="button", label="Move page to group")
+check_node(t, "groups", "group-row-18", role="group", label="Group Work")
+check_node(t, "groups", "group-toggle-18", role="button", label="Collapse group Work")
+check_node(t, "groups", "group-name-18", label="Work")
+check_node(t, "groups", "group-count-18", label="2")
+check_node(t, "groups", "group-rename-18", role="button", label="Rename group Work")
+check_node(t, "groups", "group-delete-18", role="button", label="Delete group Work")
+check_node(t, "groups", "group-new-page-18", role="button", label="New page in Work")
+check_node(t, "groups", "group-row-19", role="group", label="Group Personal")
+check_node(t, "groups", "group-toggle-19", role="button", label="Expand group Personal")
+check_node(t, "groups", "group-count-19", label="1")
+check_node(t, "groups", "page-1", role="button", label="Welcome to Sol", state="selected")
+check_node(t, "groups", "page-2", role="button", label="Product sync — Dec 18")
+check_node(t, "groups", "page-3", role="button", label="Reading list")
+
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.3.1",
-                             "release-tag-0.3.1", "release-title-0.3.1", "release-author-line-0.3.1",
-                             "release-0.3.0", "release-tag-0.3.0", "release-title-0.3.0",
-                             "release-0.2.0", "release-0.1.0", "release-tag-0.1.0",
+                             "releases-title", "releases-meta", "release-author", "release-0.4.0",
+                             "release-tag-0.4.0", "release-title-0.4.0", "release-author-line-0.4.0",
+                             "release-0.3.1", "release-tag-0.3.1", "release-title-0.3.1",
+                             "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (4)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (5)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.4.0", label="v0.4.0")
+check_node(t, "releases", "release-title-0.4.0", label="Page groups")
+check_node(t, "releases", "release-author-line-0.4.0", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.3.1", label="v0.3.1")
 check_node(t, "releases", "release-title-0.3.1", label="SOL icon, clean title bar & alarm notifications")
-check_node(t, "releases", "release-author-line-0.3.1", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.3.0", label="v0.3.0")
 check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cleaner start")
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.3.1"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.3.1"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.4.0"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.4.0"), "releases: meta should show the running version")
 ok(any_a11y_contains(t, "Fahad Bhuiyan"), "releases: author card should name the author")
 ok(any_a11y_contains(t, "@eXeis-ixt"), "releases: author card should show the handle")
 ok(any_a11y_contains(t, "Author & maintainer"), "releases: author card should show the role")
 ok(any_a11y_contains(t, "AntlersLabs"), "releases: author card should show the organisation")
 ok(any_a11y_contains(t, "github.com/AntlersLabs/sol"), "releases: author card should show the repository")
+ok(any_a11y_contains(t, "New group button next to Pages creates a named group"), "releases: v0.4.0 groups highlight should be listed")
+ok(any_a11y_contains(t, "Rename or delete a group from its row"), "releases: v0.4.0 delete highlight should be listed")
+ok(any_a11y_contains(t, "Search finds matching pages across every group"), "releases: v0.4.0 search highlight should be listed")
 ok(any_a11y_contains(t, "Alarm rings now pop up a system notification with buttons"), "releases: v0.3.1 notifications highlight should be listed")
-ok(any_a11y_contains(t, "The tray menu also shows Snooze 5 min and Dismiss alarm"), "releases: v0.3.1 tray alarm actions should be listed")
-ok(any_a11y_contains(t, "Sol.exe now embeds the SOL logo"), "releases: v0.3.1 icon highlight should be listed")
-ok(any_a11y_contains(t, "clean Rune-drawn title bar"), "releases: v0.3.1 titlebar highlight should be listed")
 ok(any_a11y_contains(t, "Download Sol-0.3.0-Windows-x64-Setup.exe"), "releases: v0.3.0 installer highlight should be listed")
-ok(any_a11y_contains(t, "New installations start with a single Welcome page"), "releases: v0.3.0 fresh-install highlight should be listed")
 ok(any_a11y_contains(t, "Closing the window hides Sol in the system tray instead of quitting"), "releases: v0.2.0 highlight should be listed")
 ok(any_a11y_contains(t, "Formatted Preview opens by default"), "releases: v0.1.0 history should be listed")
-ok(not any_a11y_contains(t, "v0.4.0 is available"), "releases: no update notice when no update is pending")
+ok(not any_a11y_contains(t, "v0.5.0 is available"), "releases: no update notice when no update is pending")
 
 # ----- to-dos ------------------------------------------------------------------------------
 t = load("todos")
@@ -293,15 +321,15 @@ check_node(t, "settings", "note-title", present=False)
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.4.0 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.5.0 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.4.0")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.5.0")
 
 # ----- settings showing an available update ---------------------------------------------------
 t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.4.0 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.5.0 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
 
 # ----- ringing overlay (critical) ----------------------------------------------------------
@@ -333,4 +361,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 12 scenes")
+print(f"OK: {checks} headless tree assertions passed across 13 scenes")

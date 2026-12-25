@@ -175,6 +175,19 @@ pub fn day_initial(day: Weekday) -> &'static str {
     }
 }
 
+/// A named folder in the sidebar that pages can belong to. Deleting a group never deletes pages;
+/// they simply become ungrouped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageGroup {
+    pub id: u64,
+    pub name: String,
+    /// Collapsed in the sidebar (persisted with the store).
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub created_ms: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub id: u64,
@@ -183,6 +196,9 @@ pub struct Note {
     pub pinned: bool,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// Optional sidebar group id; None = ungrouped. Missing in older files defaults to None.
+    #[serde(default)]
+    pub group_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +325,8 @@ pub struct Store {
     pub schema: u32,
     pub next_id: u64,
     pub notes: Vec<Note>,
+    #[serde(default)]
+    pub groups: Vec<PageGroup>,
     pub todos: Vec<Todo>,
     pub alarms: Vec<Alarm>,
     pub settings: Settings,
@@ -321,6 +339,7 @@ impl Store {
             schema: SCHEMA_VERSION,
             next_id: 1,
             notes: Vec::new(),
+            groups: Vec::new(),
             todos: Vec::new(),
             alarms: Vec::new(),
             settings: Settings::default(),
@@ -350,6 +369,7 @@ impl Store {
             pinned: true,
             created_ms: now_ms,
             updated_ms: now_ms,
+            group_id: None,
         });
         s.next_id = 2;
         s
@@ -383,6 +403,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             pinned: true,
             created_ms: now_ms - 30 * day,
             updated_ms: now_ms - 4 * min,
+            group_id: None,
         });
         s.notes.push(Note {
             id: 2,
@@ -398,6 +419,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             pinned: false,
             created_ms: now_ms - 7 * day,
             updated_ms: now_ms - 3 * hour,
+            group_id: None,
         });
         s.notes.push(Note {
             id: 3,
@@ -410,6 +432,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             pinned: false,
             created_ms: now_ms - 20 * day,
             updated_ms: now_ms - 2 * day,
+            group_id: None,
         });
         s.notes.push(Note {
             id: 4,
@@ -426,6 +449,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             pinned: false,
             created_ms: now_ms - 14 * day,
             updated_ms: now_ms - 5 * day,
+            group_id: None,
         });
         s.notes.push(Note {
             id: 5,
@@ -434,6 +458,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             pinned: false,
             created_ms: now_ms - 16 * day,
             updated_ms: now_ms - 16 * day,
+            group_id: None,
         });
         s.next_id = 6;
 
@@ -534,10 +559,28 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         for alarm in &mut self.alarms {
             alarm.repeat.0 &= Repeat::ALL_DAYS;
         }
+        // Page groups: unique ids, non-empty names, and notes only point at existing groups.
+        let mut seen_groups = std::collections::HashSet::new();
+        self.groups.retain(|g| seen_groups.insert(g.id));
+        for group in &mut self.groups {
+            let trimmed = group.name.trim().to_string();
+            group.name = if trimmed.is_empty() {
+                "Group".to_string()
+            } else {
+                trimmed
+            };
+        }
+        let valid_groups = seen_groups;
+        for note in &mut self.notes {
+            if note.group_id.is_some_and(|id| !valid_groups.contains(&id)) {
+                note.group_id = None;
+            }
+        }
         let max_id = self
             .notes
             .iter()
             .map(|n| n.id)
+            .chain(self.groups.iter().map(|g| g.id))
             .chain(self.todos.iter().map(|t| t.id))
             .chain(self.alarms.iter().map(|a| a.id))
             .max()
@@ -576,6 +619,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             pinned: false,
             created_ms: now_ms,
             updated_ms: now_ms,
+            group_id: None,
         });
         id
     }
@@ -595,6 +639,90 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
                 .then(a.id.cmp(&b.id))
         });
         out
+    }
+
+    /// Notes directly inside one group (or ungrouped when group is None), in sidebar order.
+    pub fn notes_in_group(&self, group: Option<u64>) -> Vec<&Note> {
+        self.notes_in_sidebar_order()
+            .into_iter()
+            .filter(|n| n.group_id == group)
+            .collect()
+    }
+
+    // ----- page groups -----------------------------------------------------
+
+    pub fn page_group(&self, id: u64) -> Option<&PageGroup> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    pub fn add_page_group(&mut self, now_ms: i64, name: impl Into<String>) -> u64 {
+        let id = self.alloc_id();
+        let name = name.into().trim().to_string();
+        self.groups.push(PageGroup {
+            id,
+            name: if name.is_empty() {
+                "Group".to_string()
+            } else {
+                name
+            },
+            collapsed: false,
+            created_ms: now_ms,
+        });
+        id
+    }
+
+    pub fn rename_page_group(&mut self, id: u64, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        match self.groups.iter_mut().find(|g| g.id == id) {
+            Some(group) if group.name != trimmed => {
+                group.name = trimmed.to_string();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Deletes a group; its pages are kept and become ungrouped.
+    pub fn delete_page_group(&mut self, id: u64) -> bool {
+        let Some(index) = self.groups.iter().position(|g| g.id == id) else {
+            return false;
+        };
+        self.groups.remove(index);
+        for note in &mut self.notes {
+            if note.group_id == Some(id) {
+                note.group_id = None;
+            }
+        }
+        true
+    }
+
+    pub fn set_page_group_collapsed(&mut self, id: u64, collapsed: bool) -> bool {
+        match self.groups.iter_mut().find(|g| g.id == id) {
+            Some(group) if group.collapsed != collapsed => {
+                group.collapsed = collapsed;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves a note into a group (or out when group is None). Returns true only if it changed.
+    pub fn move_note_to_group(&mut self, note_id: u64, group: Option<u64>) -> bool {
+        if let Some(group_id) = group
+            && self.page_group(group_id).is_none()
+        {
+            return false;
+        }
+        match self.note_mut(note_id) {
+            Some(note) if note.group_id != group => {
+                note.group_id = group;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn pinned_count(&self) -> usize {
@@ -1063,6 +1191,86 @@ mod tests {
         assert!(s.alarms.iter().all(|a| a.hour < 24));
         assert_eq!(s.alarms[0].repeat.0, Repeat::ALL_DAYS);
         assert_eq!(s.notes.len(), 5);
+    }
+
+    #[test]
+    fn page_groups_create_rename_move_collapse_and_delete_keeps_pages() {
+        let mut s = Store::seeded(demo_now_ms());
+        let work = s.add_page_group(1000, "  Work  ");
+        let personal = s.add_page_group(1001, "Personal");
+        assert_eq!(s.page_group(work).unwrap().name, "Work");
+        assert_eq!(s.page_group(personal).unwrap().name, "Personal");
+        assert!(!s.page_group(work).unwrap().collapsed);
+
+        // Move pages in and out; invalid groups are rejected; no-op moves report false.
+        assert!(s.move_note_to_group(2, Some(work)));
+        assert!(!s.move_note_to_group(2, Some(work)));
+        assert!(!s.move_note_to_group(2, Some(999_999)));
+        assert!(s.move_note_to_group(4, Some(personal)));
+        assert_eq!(
+            s.notes_in_group(Some(work))
+                .iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert_eq!(
+            s.notes_in_group(Some(personal))
+                .iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>(),
+            vec![4]
+        );
+        assert_eq!(s.notes_in_group(None).len(), 3);
+
+        // Rename (trimmed; empty names rejected), collapse, expand.
+        assert!(s.rename_page_group(work, "  Projects  "));
+        assert_eq!(s.page_group(work).unwrap().name, "Projects");
+        assert!(!s.rename_page_group(work, "   "));
+        assert!(!s.rename_page_group(work, "Projects"));
+        assert!(s.set_page_group_collapsed(work, true));
+        assert!(s.page_group(work).unwrap().collapsed);
+        assert!(!s.set_page_group_collapsed(work, true));
+        assert!(s.set_page_group_collapsed(work, false));
+
+        // Round-trips through JSON (groups, notes' group ids, collapsed state).
+        let json = serde_json::to_string(&s).unwrap();
+        let loaded: Store = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded, s);
+
+        // Deleting a group keeps its pages and makes them ungrouped.
+        assert!(s.delete_page_group(work));
+        assert!(s.page_group(work).is_none());
+        assert_eq!(s.note(2).unwrap().group_id, None);
+        assert_eq!(s.notes.len(), 5, "pages are never deleted with a group");
+        assert!(!s.delete_page_group(work));
+    }
+
+    #[test]
+    fn old_stores_load_without_groups_and_repair_fixes_orphans() {
+        // Files written before page groups existed have no groups array and no note group_id.
+        let old = r#"{"schema":1,"next_id":2,"notes":[{"id":1,"title":"Old","body":"","pinned":false,"created_ms":0,"updated_ms":0}],"todos":[],"alarms":[],"settings":{"theme":"dark","volume":50,"muted":false}}"#;
+        let mut store: Store = serde_json::from_str(old).expect("old store parses");
+        assert!(store.groups.is_empty());
+        assert_eq!(store.notes[0].group_id, None);
+        assert!(!store.repair());
+
+        // Repair deduplicates group ids, fixes empty names and clears orphaned note references.
+        let mut s = Store::empty();
+        let gid = s.add_page_group(0, "   ");
+        let page = s.add_note(0, "Page", "");
+        s.note_mut(page).unwrap().group_id = Some(999_999);
+        s.groups.push(PageGroup {
+            id: gid,
+            name: "Duplicate".into(),
+            collapsed: false,
+            created_ms: 0,
+        });
+        assert!(s.repair());
+        assert_eq!(s.groups.len(), 1);
+        assert_eq!(s.groups[0].name, "Group");
+        assert_eq!(s.note(page).unwrap().group_id, None);
+        assert!(s.next_id > gid);
     }
 
     #[test]

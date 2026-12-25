@@ -199,7 +199,7 @@ Each step is followed in order, ends with a green build/tests and (where visual)
 | 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
 | 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
 | 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
-| 8 Headless verification | ✅ done | 89 unit + 19 integration tests, 24 scene snaps + 4 scripted flows, 609 tree assertions; verify.sh green. |
+| 8 Headless verification | ✅ done | 91 unit + 20 integration tests, 25 scene snaps + 4 scripted flows, 679 tree assertions; verify.sh green. |
 | 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
 ## 7. Addendum — launch at startup (requested after plan approval)
 
@@ -232,9 +232,9 @@ enabled by default:
 ## 8. Results (final)
 
 - **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  **89 unit tests + 18 headless integration tests** (`App::headless_runtime`), 24 scene snapshots,
-  4 scripted-input flows, and **609** element/accessibility-tree assertions across 12 scenes.
-- **Screenshots:** 28 PNGs in `docs/screenshots/` (including `notes-edit.png`, `releases-dark.png`,
+  **91 unit tests + 20 headless integration tests** (`App::headless_runtime`), 25 scene snapshots,
+  4 scripted-input flows, and **679** element/accessibility-tree assertions across 13 scenes.
+- **Screenshots:** 29 PNGs in `docs/screenshots/` (including `notes-edit.png`, `groups-dark.png`, `releases-dark.png`,
   `alarm-calendar.png`, `update-available.png`, `settings-update.png`) (dark + light, default Preview,
   Edit toolbar, What's New release notes & author, empty states, alarm editor, snoozed list, all four
   ringing priorities, settings with startup toggle, and 4 scripted flows).
@@ -602,3 +602,42 @@ bar and the native title bar printed the icon + “Sol” in the top-left corner
       `cargo check --target x86_64-pc-windows-gnu --all-targets` green (no warnings); YAML validated.
 - [ ] Actual Windows title bar/icon appearance and PE GUI/resource embedding verified by the Windows
       CI build when pushed; not directly observable from this Linux desktop.
+
+## 20. Addendum — page groups in the sidebar (requested after plan approval)
+
+The user asked that pages can be in a group.
+
+- [x] **Model:** new `PageGroup { id, name, collapsed, created_ms }` and `Note.group_id: Option<u64>`
+      (both serde-defaulted so old stores load unchanged), `Store.groups` (serde default), group
+      methods `add_page_group`, `rename_page_group`, `delete_page_group` (keeps pages, ungroups
+      them), `set_page_group_collapsed`, `move_note_to_group` (validates the group id) and
+      `notes_in_group(Option<u64>)` in sidebar order. `repair` now dedupes group ids, fixes empty
+      names, clears orphaned `note.group_id` values and includes groups in next-id allocation.
+- [x] **App state & dialogs:** `GroupEditor` (create/rename with validation + `assign_note`),
+      `open_new_group`, `open_rename_group`, `save_group_editor` (empty name error refocuses the
+      input), `delete_group`, `open_group_picker`, `pick_group`, `new_group_from_picker`,
+      `new_note_in_group` (expands group, selects/focuses new page), `toggle_group`. New modal
+      overlays in `views/groups.rs`: New/Rename group dialog (`group-editor-dialog`, input
+      `group-name`, error `group-error`, Esc/Cancel/Enter) and Move page to group picker
+      (`group-picker-dialog` listing Ungrouped + every group with counts/current check, New group…
+      and Cancel). Modals trap focus, close on Esc/backdrop and return focus.
+- [x] **Sidebar:** Pages header now has **New group** (FolderPlus) next to New page; ungrouped pages
+      render at top, then each group block (`group-{id}`) with header (`group-row-{id}`, chevron
+      `group-toggle-{id}`, folder icon, name `group-name-{id}`, count `group-count-{id}`, edit
+      `group-rename-{id}`, delete `group-delete-{id}`), indented page rows when expanded, empty hint
+      `group-empty-{id}`, and `group-new-page-{id}` row. Collapsed groups hide their pages and the
+      New page row; collapsed state persists. Search stays flat across every group. New Folder /
+      FolderPlus vector icons added.
+- [x] **Page toolbar:** folder button `note-group` (tinted when grouped, label reflects current
+      group) opens the picker; breadcrumb shows `Notes / Group / Page`.
+- [x] **Scenes/tests:** new scene `groups` → `docs/screenshots/groups-dark.png` with Work (2 pages)
+      and collapsed Personal (1 page); `check_trees.py` adds a groups block across 13 scenes now
+      totaling **679** assertions. 2 model unit tests (CRUD/move/collapse/JSON round-trip + old-store
+      migration/orphan repair) and 1 integration test
+      `page_groups_create_rename_move_collapse_search_and_delete` exercising the whole UI flow.
+- [x] **Version & What's New:** bumped `0.3.1 → 0.4.0`; `src/releases.rs` adds **v0.4.0 — Page groups**
+      (What's New (5)); updater mocks/scenes now target `v0.5.0`; README/PLAN updated (feature list,
+      screenshot, scenes, counts).
+- [x] **Verification:** `scripts/verify.sh` green — **91 unit + 20 integration = 111 tests**, 25
+      scene snapshots + 4 scripted flows (29 PNGs), **679** tree assertions across 13 scenes; Windows
+      cross-check passes; local release binary, AppImage and `~/.local/bin/sol` rebuilt at v0.4.0.

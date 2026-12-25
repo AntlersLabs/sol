@@ -141,6 +141,16 @@ impl Default for UpdateUi {
     }
 }
 
+/// Editor state for creating or renaming a page group.
+pub struct GroupEditor {
+    /// None = creating a new group, Some(id) = renaming that group.
+    pub id: Option<u64>,
+    pub name: TextEdit,
+    /// When creating from the page's "Move to group" dialog, move this note into the new group.
+    pub assign_note: Option<u64>,
+    pub error: Option<String>,
+}
+
 /// The alarm currently ringing. Only one rings at a time; other due alarms queue behind it.
 pub struct Ring {
     pub alarm_id: u64,
@@ -157,6 +167,10 @@ pub struct State {
     pub note_drafts: HashMap<u64, NoteDraft>,
     pub note_search: TextEdit,
     pub note_preview: bool,
+    /// Group create/rename dialog (None when closed).
+    pub group_editor: Option<GroupEditor>,
+    /// Note id whose "Move page to group" picker dialog is open.
+    pub group_picker: Option<u64>,
 
     // To-dos
     pub todo_new: TextEdit,
@@ -335,6 +349,8 @@ impl State {
             note_drafts: drafts,
             note_search: TextEdit::default(),
             note_preview: true,
+            group_editor: None,
+            group_picker: None,
             todo_new: TextEdit::default(),
             todo_new_priority: Priority::Medium,
             todo_edit: None,
@@ -996,6 +1012,8 @@ impl State {
             self.section = section;
             self.todo_edit = None;
             self.alarm_editor = None;
+            self.group_editor = None;
+            self.group_picker = None;
         }
     }
 
@@ -1049,6 +1067,8 @@ impl State {
         self.note_preview = true;
         self.alarm_editor = None;
         self.todo_edit = None;
+        self.group_editor = None;
+        self.group_picker = None;
         tx.instant();
     }
 
@@ -1065,9 +1085,166 @@ impl State {
         self.note_search.replace_text("");
         self.todo_edit = None;
         self.alarm_editor = None;
+        self.group_editor = None;
+        self.group_picker = None;
         self.touch();
         tx.focus("note-title", false);
         tx.announce("New page created", LiveRegion::Polite);
+    }
+
+    // ----- page groups -------------------------------------------------------
+
+    /// Creates an empty page already inside an existing group, selects it and focuses its title.
+    pub fn new_note_in_group(&mut self, group_id: u64, tx: &mut Tx) {
+        let Some(group_name) = self.store.page_group(group_id).map(|g| g.name.clone()) else {
+            return;
+        };
+        let now = self.now_ms();
+        let id = self.store.add_note(now, "", "");
+        self.store.move_note_to_group(id, Some(group_id));
+        self.store.set_page_group_collapsed(group_id, false);
+        self.note_drafts.insert(
+            id,
+            NoteDraft::from_note(self.store.note(id).expect("new note")),
+        );
+        self.selected_note = Some(id);
+        self.section = Section::Notes;
+        self.note_preview = false;
+        self.note_search.replace_text("");
+        self.todo_edit = None;
+        self.alarm_editor = None;
+        self.group_editor = None;
+        self.group_picker = None;
+        self.touch();
+        tx.focus("note-title", false);
+        tx.announce(
+            format!("New page created in {group_name}"),
+            LiveRegion::Polite,
+        );
+    }
+
+    /// Toggles a group between expanded and collapsed in the sidebar (persisted).
+    pub fn toggle_group(&mut self, id: u64) {
+        let Some(collapsed) = self.store.page_group(id).map(|g| g.collapsed) else {
+            return;
+        };
+        if self.store.set_page_group_collapsed(id, !collapsed) {
+            self.touch();
+        }
+    }
+
+    /// Opens the New group dialog; with `assign_note`, the note is moved into the new group on save.
+    pub fn open_new_group(&mut self, assign_note: Option<u64>, tx: &mut Tx) {
+        self.group_picker = None;
+        self.group_editor = Some(GroupEditor {
+            id: None,
+            name: TextEdit::default(),
+            assign_note,
+            error: None,
+        });
+        tx.focus("group-name", false);
+    }
+
+    pub fn open_rename_group(&mut self, id: u64, tx: &mut Tx) {
+        let Some(name) = self.store.page_group(id).map(|g| g.name.clone()) else {
+            return;
+        };
+        self.group_picker = None;
+        self.group_editor = Some(GroupEditor {
+            id: Some(id),
+            name: TextEdit::new(name),
+            assign_note: None,
+            error: None,
+        });
+        tx.focus("group-name", false);
+    }
+
+    pub fn close_group_editor(&mut self) {
+        self.group_editor = None;
+    }
+
+    /// Saves the group dialog. Rejects empty names with an inline error; otherwise creates or
+    /// renames the group, optionally moves the note that opened the dialog into it, and closes.
+    pub fn save_group_editor(&mut self) -> bool {
+        let Some(editor) = self.group_editor.as_ref() else {
+            return false;
+        };
+        let name = editor.name.text.trim().to_string();
+        if name.is_empty() {
+            if let Some(editor) = self.group_editor.as_mut() {
+                editor.error = Some("Give the group a name.".into());
+            }
+            return false;
+        }
+        let editing_id = editor.id;
+        let assign_note = editor.assign_note;
+        match editing_id {
+            Some(id) => {
+                if self.store.rename_page_group(id, &name) {
+                    self.touch();
+                    self.toast(format!("Group renamed to '{name}'"));
+                }
+            }
+            None => {
+                let id = self.store.add_page_group(self.now_ms(), name.clone());
+                if let Some(note_id) = assign_note {
+                    self.store.move_note_to_group(note_id, Some(id));
+                }
+                self.touch();
+                self.toast(format!("Group '{name}' created"));
+            }
+        }
+        self.group_editor = None;
+        self.group_picker = None;
+        true
+    }
+
+    pub fn delete_group(&mut self, id: u64) {
+        let Some(name) = self.store.page_group(id).map(|g| g.name.clone()) else {
+            return;
+        };
+        if self.store.delete_page_group(id) {
+            if self.group_editor.as_ref().is_some_and(|e| e.id == Some(id)) {
+                self.group_editor = None;
+            }
+            self.touch();
+            self.toast(format!("Group '{name}' deleted · pages kept"));
+        }
+    }
+
+    /// Opens the "Move page to group" dialog for the selected note.
+    pub fn open_group_picker(&mut self, tx: &mut Tx) {
+        let Some(note_id) = self.selected_note else {
+            return;
+        };
+        self.group_editor = None;
+        self.group_picker = Some(note_id);
+        let _ = tx;
+    }
+
+    pub fn close_group_picker(&mut self) {
+        self.group_picker = None;
+    }
+
+    /// Assigns the note whose picker is open to a group (or None for ungrouped).
+    pub fn pick_group(&mut self, group: Option<u64>) {
+        let Some(note_id) = self.group_picker.take() else {
+            return;
+        };
+        if self.store.move_note_to_group(note_id, group) {
+            self.touch();
+            let message = match group.and_then(|id| self.store.page_group(id)) {
+                Some(group) => format!("Moved to '{}'", group.name),
+                None => "Moved out of group".to_string(),
+            };
+            self.toast(message);
+        }
+    }
+
+    /// Opens the New group dialog from the picker so the note moves into the new group.
+    pub fn new_group_from_picker(&mut self, tx: &mut Tx) {
+        let note_id = self.group_picker.take();
+        self.open_new_group(note_id, tx);
     }
 
     pub fn delete_note(&mut self, id: u64) {
@@ -1617,7 +1794,12 @@ impl State {
             return true;
         }
         // Navigation and creation shortcuts stay behind modals and a ringing alarm.
-        if self.ring.is_some() || self.settings_open || self.alarm_editor.is_some() {
+        if self.ring.is_some()
+            || self.settings_open
+            || self.alarm_editor.is_some()
+            || self.group_editor.is_some()
+            || self.group_picker.is_some()
+        {
             return false;
         }
         // Preview ↔ Edit from anywhere in Notes (the body editor also handles this key itself so

@@ -32,6 +32,10 @@ pub fn view(s: &State, p: &Palette) -> El {
     };
     let words = markdown::word_count(&draft.body.text);
     let pinned = note.pinned;
+    let group_name = note
+        .group_id
+        .and_then(|gid| s.store.page_group(gid))
+        .map(|g| g.name.clone());
 
     let pin_tint = if pinned { p.accent } else { p.text_secondary };
     let pin_button = icon_button(
@@ -59,6 +63,54 @@ pub fn view(s: &State, p: &Palette) -> El {
         p,
     )
     .on_press(move |s: &mut State| s.delete_note(id));
+    let group_button = icon_button(
+        "note-group",
+        match &group_name {
+            Some(name) => format!("Page group: {name}. Change group"),
+            None => "Move page to group".to_string(),
+        },
+        Icon::Folder,
+        32.0,
+        16.0,
+        if group_name.is_some() {
+            p.accent
+        } else {
+            p.text_secondary
+        },
+        p,
+    )
+    .fill(if group_name.is_some() {
+        p.accent_soft
+    } else {
+        Color::TRANSPARENT
+    })
+    .on_press(|s: &mut State, tx: &mut Tx| s.open_group_picker(tx));
+
+    let mut breadcrumb = row()
+        .gap(7.0)
+        .center_y()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(icon(Icon::Note, 14.0, p.text_tertiary))
+        .child(text("Notes").font(LABEL).color(p.text_secondary))
+        .child(text("/").font(LABEL).color(p.text_tertiary));
+    if let Some(group) = &group_name {
+        breadcrumb = breadcrumb
+            .child(
+                text(group.clone())
+                    .font(LABEL)
+                    .color(p.text_secondary)
+                    .truncate(),
+            )
+            .child(text("/").font(LABEL).color(p.text_tertiary));
+    }
+    breadcrumb = breadcrumb.child(
+        text(display_title.clone())
+            .font(LABEL)
+            .color(p.text)
+            .truncate(),
+    );
 
     let header = row()
         .key("notes-toolbar")
@@ -68,28 +120,13 @@ pub fn view(s: &State, p: &Palette) -> El {
         .gap(12.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-        .child(
-            row()
-                .gap(7.0)
-                .center_y()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(icon(Icon::Note, 14.0, p.text_tertiary))
-                .child(text("Notes").font(LABEL).color(p.text_secondary))
-                .child(text("/").font(LABEL).color(p.text_tertiary))
-                .child(
-                    text(display_title.clone())
-                        .font(LABEL)
-                        .color(p.text)
-                        .truncate(),
-                ),
-        )
+        .child(breadcrumb)
         .child(
             row()
                 .gap(6.0)
                 .center_y()
                 .child(mode_tabs(s.note_preview, p))
+                .child(group_button)
                 .child(pin_button)
                 .child(delete_button),
         );

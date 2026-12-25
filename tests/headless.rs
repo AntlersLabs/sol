@@ -1554,20 +1554,20 @@ fn wait_for_update(rt: &mut Runtime<State>, done: impl Fn(UpdatePhase) -> bool) 
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.4.0-Windows-x64.exe",
+            "Sol-0.5.0-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.4.0-x86_64-linux",
+            "Sol-0.5.0-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.4.0",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.4.0",
+            "tag_name": "v0.5.0",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.5.0",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1615,8 +1615,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error
     );
     let info = rt.state.update.info.clone().expect("update info");
-    assert_eq!(info.tag, "v0.4.0");
-    assert_eq!(info.version, "0.4.0");
+    assert_eq!(info.tag, "v0.5.0");
+    assert_eq!(info.version, "0.5.0");
     assert_eq!(info.asset_name, asset_name);
     assert_eq!(info.asset_size, payload.len() as u64);
 
@@ -1626,8 +1626,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     let button = by_key(&tree, "update-install").expect("Update button in a11y tree");
     assert_eq!(button.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(button), "Update to v0.4.0");
-    assert!(contains_text(&tree, "Update v0.4.0 available"));
+    assert_eq!(name_of(button), "Update to v0.5.0");
+    assert!(contains_text(&tree, "Update v0.5.0 available"));
 
     // Settings shows the update section with the same status and its own action button.
     rt.click("open-settings");
@@ -1635,7 +1635,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     assert_eq!(
         name_of(by_key(&tree, "update-status").expect("update status")),
-        "Sol v0.4.0 is available."
+        "Sol v0.5.0 is available."
     );
     let settings_button = by_key(&tree, "update-install-settings").expect("settings update button");
     assert_eq!(
@@ -2068,11 +2068,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (four bundled releases: 0.3.1 … 0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (five bundled releases: 0.4.0 … 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.4.0").is_some());
     assert!(rt.find("release-0.3.1").is_some());
     assert!(rt.find("release-0.3.0").is_some());
     assert!(rt.find("release-0.2.0").is_some());
@@ -2080,7 +2081,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (4)");
+    assert_eq!(name_of(nav), "What's New (5)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -2090,7 +2091,25 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         "What's New"
     );
     assert!(contains_text(
-        by_key(&tree, "release-tag-0.3.1").expect("version pill"),
+        by_key(&tree, "release-tag-0.4.0").expect("version pill"),
+        "v0.4.0"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.4.0").expect("release title")),
+        "Page groups"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.4.0").expect("release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.4.0"));
+    assert!(contains_text(&tree, "You're running Sol v0.4.0"));
+    assert!(contains_text(
+        &tree,
+        "Organize pages into collapsible groups"
+    ));
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.3.1").expect("v0.3.1 version pill"),
         "v0.3.1"
     ));
     assert_eq!(
@@ -2101,8 +2120,6 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "release-author-line-0.3.1").expect("release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.3.1"));
-    assert!(contains_text(&tree, "You're running Sol v0.3.1"));
     assert!(contains_text(
         &tree,
         "Sol shows its real SOL logo and a clean Windows title bar"
@@ -2138,6 +2155,9 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
 
     // What's new highlights from v0.3.0 and the carried-over v0.2.0 / v0.1.0 notes.
     for needle in [
+        "New group button next to Pages creates a named group",
+        "Rename or delete a group from its row",
+        "Search finds matching pages across every group",
         "Alarm rings now pop up a system notification with buttons",
         "The tray menu also shows Snooze 5 min and Dismiss alarm at the top while an alarm is ringing.",
         "Sol.exe now embeds the SOL logo",
@@ -2180,10 +2200,10 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     // When a newer release is known, the tab points to it above the bundled notes.
     rt.update(|s, tx| {
         s.update.info = Some(sol::updater::UpdateInfo {
-            tag: "v0.4.0".into(),
-            version: "0.4.0".into(),
-            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.4.0".into(),
-            asset_name: "Sol-0.4.0-x86_64-linux".into(),
+            tag: "v0.5.0".into(),
+            version: "0.5.0".into(),
+            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.5.0".into(),
+            asset_name: "Sol-0.5.0-x86_64-linux".into(),
             asset_url: "https://example.invalid/Sol".into(),
             asset_size: 10,
             asset_digest: None,
@@ -2196,7 +2216,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     rt.frame(DT);
     let tree = rt.accessibility_json();
     let notice = by_key(&tree, "release-update-notice").expect("update notice");
-    assert!(contains_text(notice, "v0.4.0 is available"));
+    assert!(contains_text(notice, "v0.5.0 is available"));
     assert!(contains_text(notice, "A newer release is ready to install"));
     rt.update(|s, tx| {
         s.update.info = None;
@@ -2210,6 +2230,234 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     command(&mut rt, '1');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Notes);
+}
+
+#[test]
+fn page_groups_create_rename_move_collapse_search_and_delete() {
+    let mut rt = demo();
+    rt.frame(0.0);
+
+    // The Pages header has a New group button; Esc closes the dialog without creating anything.
+    assert!(rt.find("new-group").is_some());
+    rt.click("new-group");
+    rt.frame(DT);
+    assert!(rt.state.group_editor.is_some());
+    let tree = rt.accessibility_json();
+    let dialog = by_key(&tree, "group-editor-dialog").expect("group editor dialog");
+    assert_eq!(dialog.get("role").and_then(Value::as_str), Some("dialog"));
+    assert!(has_state(dialog, "modal"));
+    assert!(contains_text(&tree, "New group"));
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    assert!(rt.state.group_editor.is_none());
+    assert!(rt.find("group-editor-dialog").is_none());
+
+    // Empty names are rejected with an inline error and the dialog stays open.
+    rt.click("new-group");
+    rt.frame(DT);
+    rt.click("group-save");
+    rt.frame(DT);
+    assert!(rt.state.group_editor.is_some());
+    let tree = rt.accessibility_json();
+    if let Some(err) = by_key(&tree, "group-error") {
+        assert_eq!(err.get("role").and_then(Value::as_str), Some("alert"));
+    }
+    assert!(contains_text(&tree, "Give the group a name."));
+
+    // Typing the name and pressing Enter creates the group.
+    type_text(&mut rt, "Work");
+    press_enter(&mut rt);
+    rt.frame(DT);
+    assert!(
+        rt.state.group_editor.is_none(),
+        "Enter saves the group dialog"
+    );
+    let work = rt
+        .state
+        .store
+        .groups
+        .iter()
+        .find(|g| g.name == "Work")
+        .expect("Work group created")
+        .id;
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, &format!("group-row-{work}")).is_some());
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-name-{work}")).unwrap()),
+        "Work"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-count-{work}")).unwrap()),
+        "0"
+    );
+    assert!(by_key(&tree, &format!("group-empty-{work}")).is_some());
+    assert!(
+        contains_text(&tree, "New page in Work"),
+        "empty groups offer a New page action"
+    );
+
+    // Create a page directly inside the group; it is selected, in Edit mode and focused on title.
+    rt.click(&format!("group-new-page-{work}"));
+    rt.frame(DT);
+    let groceries = rt.state.selected_note.expect("new page selected");
+    assert_eq!(rt.state.store.note(groceries).unwrap().group_id, Some(work));
+    assert!(!rt.state.note_preview);
+    type_text(&mut rt, "Groceries");
+    rt.frame(DT);
+    assert_eq!(rt.state.store.note(groceries).unwrap().title, "Groceries");
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-count-{work}")).unwrap()),
+        "1"
+    );
+    assert!(by_key(&tree, &format!("page-{groceries}")).is_some());
+    assert!(by_key(&tree, &format!("group-empty-{work}")).is_none());
+
+    // Move an existing ungrouped page into Work through the page toolbar picker.
+    rt.click("page-2");
+    rt.frame(DT);
+    assert_eq!(rt.state.selected_note, Some(2));
+    assert_eq!(rt.state.store.note(2).unwrap().group_id, None);
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "note-group").expect("group button")),
+        "Move page to group"
+    );
+    rt.click("note-group");
+    rt.frame(DT);
+    assert_eq!(rt.state.group_picker, Some(2));
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "group-picker-dialog").is_some());
+    assert!(has_state(
+        by_key(&tree, "pick-group-none").expect("ungrouped option"),
+        "selected"
+    ));
+    assert!(by_key(&tree, &format!("pick-group-{work}")).is_some());
+    rt.click(&format!("pick-group-{work}"));
+    rt.frame(DT);
+    assert!(rt.state.group_picker.is_none());
+    assert_eq!(rt.state.store.note(2).unwrap().group_id, Some(work));
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "note-group").unwrap()),
+        "Page group: Work. Change group"
+    );
+    assert!(contains_text(&tree, "Product sync — Dec 18"));
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-count-{work}")).unwrap()),
+        "2"
+    );
+
+    // Create another group straight from the picker; the page being moved lands in it.
+    rt.click("note-group");
+    rt.frame(DT);
+    rt.click("pick-group-new");
+    rt.frame(DT);
+    assert!(rt.state.group_picker.is_none());
+    assert!(rt.state.group_editor.is_some());
+    type_text(&mut rt, "Personal");
+    rt.click("group-save");
+    rt.frame(DT);
+    let personal = rt
+        .state
+        .store
+        .groups
+        .iter()
+        .find(|g| g.name == "Personal")
+        .expect("Personal group created from picker")
+        .id;
+    assert_eq!(rt.state.store.note(2).unwrap().group_id, Some(personal));
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-count-{personal}")).unwrap()),
+        "1"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-count-{work}")).unwrap()),
+        "1"
+    );
+
+    // Rename Work -> Projects through the group's edit button.
+    rt.click(&format!("group-rename-{work}"));
+    rt.frame(DT);
+    assert_eq!(rt.state.group_editor.as_ref().unwrap().name.text, "Work");
+    rt.update(|s, tx| {
+        s.group_editor
+            .as_mut()
+            .unwrap()
+            .name
+            .replace_text("Projects");
+        tx.instant();
+    });
+    rt.click("group-save");
+    rt.frame(DT);
+    assert_eq!(rt.state.store.page_group(work).unwrap().name, "Projects");
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-name-{work}")).unwrap()),
+        "Projects"
+    );
+
+    // Collapse Projects: its page disappears from the sidebar, but search still finds it.
+    rt.click(&format!("group-toggle-{work}"));
+    rt.frame(DT);
+    assert!(rt.state.store.page_group(work).unwrap().collapsed);
+    assert!(rt.find(&format!("page-{groceries}")).is_none());
+    assert!(rt.find(&format!("group-new-page-{work}")).is_none());
+    assert!(rt.find(&format!("group-row-{work}")).is_some());
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, &format!("group-toggle-{work}")).unwrap()),
+        "Expand group Projects"
+    );
+    rt.click("note-search");
+    rt.frame(DT);
+    type_text(&mut rt, "Groceries");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(
+        by_key(&tree, &format!("page-{groceries}")).is_some(),
+        "search shows matching pages even inside collapsed groups"
+    );
+    rt.update(|s, tx| {
+        s.note_search.replace_text("");
+        tx.instant();
+    });
+    rt.frame(DT);
+    assert!(rt.find(&format!("page-{groceries}")).is_none());
+
+    // Expand again and move Groceries out to Ungrouped.
+    rt.click(&format!("group-toggle-{work}"));
+    rt.frame(DT);
+    rt.click(&format!("page-{groceries}"));
+    rt.frame(DT);
+    rt.click("note-group");
+    rt.frame(DT);
+    rt.click("pick-group-none");
+    rt.frame(DT);
+    assert_eq!(rt.state.store.note(groceries).unwrap().group_id, None);
+    assert_eq!(
+        name_of(by_key(&rt.accessibility_json(), &format!("group-count-{work}")).unwrap()),
+        "0"
+    );
+
+    // Deleting Personal keeps its page — it just becomes ungrouped.
+    rt.click(&format!("group-delete-{personal}"));
+    rt.frame(DT);
+    assert!(rt.state.store.page_group(personal).is_none());
+    assert!(
+        rt.state.store.note(2).is_some(),
+        "deleting a group never deletes its pages"
+    );
+    assert_eq!(rt.state.store.note(2).unwrap().group_id, None);
+    assert!(rt.find(&format!("group-row-{personal}")).is_none());
+    assert!(rt.find("page-2").is_some());
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(m, _)| m.contains("pages kept"))
+    );
 }
 
 #[test]

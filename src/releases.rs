@@ -51,6 +51,33 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.4.0",
+        tag: "v0.4.0",
+        date: "December 25, 2026",
+        title: "Page groups",
+        summary: "Organize pages into collapsible groups — create, rename, move pages between them, and delete groups without losing pages.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Page groups",
+                items: &[
+                    "New group button next to Pages creates a named group in the sidebar; the folder button on a page moves it between groups or back to Ungrouped.",
+                    "Groups show a page count and expand/collapse state (saved with your data), and start new pages right inside a group.",
+                    "Rename or delete a group from its row — deleting a group keeps every page and moves its pages back to Ungrouped.",
+                    "Search finds matching pages across every group, even collapsed ones, and the page breadcrumb shows the current group.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Everything from v0.3.1",
+                items: &[
+                    "Actionable system notifications with Snooze 5 min and Dismiss buttons, plus tray alarm actions.",
+                    "SOL logo embedded in Sol.exe and every window, with a clean custom Windows title bar.",
+                    "Windows installer with Start Menu search, optional desktop shortcut and uninstaller; fresh installs start with one Welcome page.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.3.1",
         tag: "v0.3.1",
         date: "December 25, 2026",
