@@ -134,6 +134,36 @@ for key, label, shortcut in fmt_buttons:
     ok(node is not None and node.get("shortcut") == shortcut, f"notes-edit: {key} should expose kbd shortcut {shortcut}")
     ok(node is not None and shortcut in (node.get("description") or ""), f"notes-edit: {key} description should name {shortcut}")
 
+# ----- what's new / release notes ----------------------------------------------------------
+t = load("releases")
+require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
+                             "releases-title", "releases-meta", "release-author", "release-0.2.0",
+                             "release-tag-0.2.0", "release-title-0.2.0", "release-author-line-0.2.0",
+                             "release-0.1.0", "release-tag-0.1.0", "release-title-0.1.0",
+                             "release-author-line-0.1.0", "release-credits", "nav-releases",
+                             "nav-notes", "nav-todos", "nav-alarms"])
+check_node(t, "releases", "nav-releases", role="button", label="What's New (2)", state="selected")
+check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
+check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.2.0", label="v0.2.0")
+check_node(t, "releases", "release-title-0.2.0", label="Background alarms & What's New")
+check_node(t, "releases", "release-author-line-0.2.0", label="By Fahad Bhuiyan")
+check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
+check_node(t, "releases", "release-title-0.1.0", label="First release")
+check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
+check_node(t, "releases", "release-credits", contains="Built with Rune")
+ok(any_a11y_contains(t, "Latest release · v0.2.0"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.2.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Fahad Bhuiyan"), "releases: author card should name the author")
+ok(any_a11y_contains(t, "@eXeis-ixt"), "releases: author card should show the handle")
+ok(any_a11y_contains(t, "Author & maintainer"), "releases: author card should show the role")
+ok(any_a11y_contains(t, "AntlersLabs"), "releases: author card should show the organisation")
+ok(any_a11y_contains(t, "github.com/AntlersLabs/sol"), "releases: author card should show the repository")
+ok(any_a11y_contains(t, "Closing the window hides Sol in the system tray instead of quitting"), "releases: v0.2.0 tray highlight should be listed")
+ok(any_a11y_contains(t, "New What's New tab in the sidebar (or Ctrl+4)"), "releases: v0.2.0 What's New highlight should be listed")
+ok(any_a11y_contains(t, "Formatted Preview opens by default"), "releases: v0.1.0 history should be listed")
+ok(not any_a11y_contains(t, "v0.3.0 is available"), "releases: no update notice when no update is pending")
+
 # ----- to-dos ------------------------------------------------------------------------------
 t = load("todos")
 require_keys(t, "todos", ["todos-view", "todo-add-row", "todo-input", "todo-add", "todo-priority-add",
@@ -236,7 +266,7 @@ ok(any_a11y_contains(t, "December 2026"), "alarm-calendar: month heading should 
 t = load("settings")
 require_keys(t, "settings", ["settings-dialog", "settings-backdrop", "settings-done", "settings-close",
                              "theme-system", "theme-dark", "theme-light", "volume-down", "volume-value", "volume-up",
-                             "mute-switch", "autostart-switch", "data-path"])
+                             "mute-switch", "autostart-switch", "tray-switch", "tray-hint", "data-path"])
 check_node(t, "settings", "settings-dialog", role="dialog", label="Settings", state="modal")
 check_node(t, "settings", "theme-dark", role="button", label="Dark", state="selected")
 check_node(t, "settings", "theme-light", role="button", label="Light", not_state="selected")
@@ -245,6 +275,8 @@ check_node(t, "settings", "volume-down", role="button", label="Lower volume")
 check_node(t, "settings", "volume-up", role="button", label="Raise volume")
 check_node(t, "settings", "mute-switch", role="switch", label="Mute alarm sounds", state="unchecked")
 check_node(t, "settings", "autostart-switch", role="switch", label="Open Sol at startup", state="checked")
+check_node(t, "settings", "tray-switch", role="switch", label="Keep alarms running when closed", state="checked")
+ok(any_a11y_contains(t, "Closing the window hides Sol in the tray so alarms keep ringing."), "settings: tray hint should explain closing to tray")
 check_node(t, "settings", "update-status", label="Not checked yet.")
 check_node(t, "settings", "update-check", role="button", label="Check for updates")
 check_node(t, "settings", "data-path", contains="Demo workspace")
@@ -254,15 +286,15 @@ check_node(t, "settings", "note-title", present=False)
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.2.0 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.3.0 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.2.0")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.3.0")
 
 # ----- settings showing an available update ---------------------------------------------------
 t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.2.0 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.3.0 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
 
 # ----- ringing overlay (critical) ----------------------------------------------------------
@@ -294,4 +326,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 11 scenes")
+print(f"OK: {checks} headless tree assertions passed across 12 scenes")

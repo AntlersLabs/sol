@@ -199,7 +199,7 @@ Each step is followed in order, ends with a green build/tests and (where visual)
 | 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
 | 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
 | 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
-| 8 Headless verification | ✅ done | 82 unit + 15 integration tests, 23 scene snaps + 4 scripted flows, 536 tree assertions; verify.sh green. |
+| 8 Headless verification | ✅ done | 88 unit + 17 integration tests, 24 scene snaps + 4 scripted flows, 598 tree assertions; verify.sh green. |
 | 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
 ## 7. Addendum — launch at startup (requested after plan approval)
 
@@ -232,12 +232,12 @@ enabled by default:
 ## 8. Results (final)
 
 - **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  **82 unit tests + 15 headless integration tests** (`App::headless_runtime`), 23 scene snapshots,
-  4 scripted-input flows, and **536** element/accessibility-tree assertions across 11 scenes.
-- **Screenshots:** 27 PNGs in `docs/screenshots/` (including `notes-edit.png`, `alarm-calendar.png`,
-  `update-available.png`, `settings-update.png`) (dark + light, default Preview, Edit toolbar, empty
-  states, alarm editor, snoozed list, all four ringing priorities, settings with startup toggle, and
-  4 scripted flows).
+  **88 unit tests + 17 headless integration tests** (`App::headless_runtime`), 24 scene snapshots,
+  4 scripted-input flows, and **598** element/accessibility-tree assertions across 12 scenes.
+- **Screenshots:** 28 PNGs in `docs/screenshots/` (including `notes-edit.png`, `releases-dark.png`,
+  `alarm-calendar.png`, `update-available.png`, `settings-update.png`) (dark + light, default Preview,
+  Edit toolbar, What's New release notes & author, empty states, alarm editor, snoozed list, all four
+  ringing priorities, settings with startup toggle, and 4 scripted flows).
 - **Release + install (Linux):** `cargo build --release` → 52 MB binary installed to `~/.local/bin/sol`,
   with `~/.local/share/applications/sol.desktop`, `~/.local/share/icons/hicolor/scalable/apps/sol.svg`,
   and `~/.config/autostart/sol.desktop`. `desktop-file-validate` passes. A short real launch stayed
@@ -253,7 +253,7 @@ enabled by default:
   `cargo check --target x86_64-pc-windows-gnu --lib --tests`. Actually linking/running `sol.exe` and
   observing Windows launch Sol at sign-in still requires a Windows host or the included CI workflow;
   that could not be executed on this Linux machine.
-- **Known limits:** alarms ring while Sol is open; headless/demo runs never touch the real store,
+- **Known limits:** alarms ring while Sol is open or hidden in the system tray (quit from the tray to stop them); headless/demo runs never touch the real store,
   fonts aside, audio or OS startup entries; CI workflow is a local file (nothing was pushed).
 ## 9. Addendum — AppImage & Windows .exe CI packaging (requested after plan approval)
 
@@ -411,3 +411,115 @@ with the formatted Preview shown by default instead of raw Markdown.
 - Local verification: `scripts/verify.sh` green (**82 unit + 15 integration = 97 tests**, 23 scene
   snapshots, 4 scripted flows, 536 tree assertions); snapshots `notes-dark.png`, `notes-preview.png`,
   `notes-edit.png`, `notes-light.png`, `flow-notes.png` visually reviewed in dark and light themes.
+  (Superseded by the totals in Section 8 after the tray and What's New addenda.)
+
+## 15. Addendum — background operation: system tray & alarms after closing (requested after plan approval)
+
+The user asked for a background daemon or system tray so alarms still ring after closing the app.
+
+- [x] **No separate daemon:** the Sol process itself becomes a tray app. `App::on_close_request` returns
+      `CloseResponse::Defer` and calls `AppHandle::hide()` when the tray is active and the new
+      **Keep alarms running when closed** setting is on (default true, serde default true so old
+      stores migrate). Rune's hidden-window loop keeps `poll`, keyed wall-clock alarm wakes and the
+      sound pump running with no visible window.
+- [x] **System tray** (`src/tray.rs` over `rune::Tray`, Linux StatusNotifierItem / Windows
+      `Shell_NotifyIcon`): SOL logo icon decoded from `assets/icons/sol-64.png`
+      (`TrayIcon::from_png_resized`, solid-blue fallback), tooltip, and native menu **Open Sol** /
+      checkable **Mute alarm sounds** (synced with Settings) / **Quit Sol**. Primary click sends
+      `Open` (with Wayland activation token when present); a `Waker`-driven channel delivers
+      commands to `poll`. Tooltip switches to `Sol — alarm: <label>` while a ring is active.
+- [x] **Window lifecycle:** `entry::app()` captures `AppHandle` via `App::init`; tray Open calls
+      `open()` / `activate(token)`; normal no-argument launches in `entry::run()` claim
+      `rune::single_instance("com.antlerslabs.sol")` (headless `--scene`/`--snap`/`--tree`/`--script`
+      args bypass it), so a second launch hands off and exits while the first hits `on_reopen`
+      (returns false to let Rune show the hidden window) and clears `hidden_to_tray`. Tray Quit saves
+      immediately, sets `quit_requested` and calls `AppHandle::quit()` (on_quit flushes drafts).
+      If the tray cannot be created or the setting is off, closing returns `CloseResponse::Close`
+      and exits normally — no zombie process.
+- [x] **Alarms while hidden:** when a due alarm starts in `poll`, Sol calls `open_window(None)` to
+      bring the window and ringing overlay back to the front, and in real sessions sends a
+      best-effort desktop notification (`notify-send --urgency=critical` on Linux; PowerShell
+      Windows toast built from escaped `toast_xml`). The first close shows a one-time
+      “Sol is still running” hint notification.
+- [x] **Settings UI:** `Keep alarms running when closed` switch (`tray-switch`) with contextual hint
+      (`tray-hint`, warns when no tray host was reported via `TrayEvent::HostChanged`), tray creation
+      errors shown inline (`tray-error`), and updated Data caption. README updated (background
+      section, Settings bullet, architecture, design decision, verification, limitations).
+- [x] **Tests:** 3 unit tests in `tray` (events → commands, menu items/mute check, XML escaping);
+      integration test `close_to_tray_keeps_alarms_running_and_handles_tray_commands` (close without
+      tray → Close; with tray → Defer + hidden; ToggleMute/Open/Quit/HostShown through the channel
+      drained by poll; hidden Sol rings the 09:30 alarm and clears `hidden_to_tray`; setting off
+      returns Close; tray menu items) + Settings test extended for `tray-switch`; `check_trees.py`
+      asserts the settings tray switch and hint (543 checks across 11 scenes).
+- [x] **Real desktop smoke (Hyprland + quickshell):** launched the debug binary with isolated
+      XDG dirs; a new `StatusNotifierItem` appeared on D-Bus with `Id=sol`, SOL icon pixmap and
+      tooltip; closing the window via the compositor removed the window while the process stayed
+      alive; `org.kde.StatusNotifierItem.Activate` over D-Bus reopened the window (`mapped=True`).
+      A second real `sol` launch while hidden exited immediately (code 0) and reopened the first
+      process's hidden window (single-instance handoff).
+- [x] **Windows:** `cargo check --target x86_64-pc-windows-gnu --lib --tests` passes with tray +
+      PowerShell toast code. Real Windows tray/notification execution remains for a Windows host/CI.
+- [ ] Not implemented: starting Sol already hidden in the tray at login (autostart still launches the
+      normal window; closing tucks it into the tray).
+- Local verification: `scripts/verify.sh` green (**85 unit + 16 integration = 101 tests**, 23 scene
+  snapshots, 4 scripted flows, **543** tree assertions); settings screenshots (dark/light/update)
+  reviewed with the new tray row.
+
+## 16. Addendum — What's New release-notes tab with author credits (requested after plan approval)
+
+The user asked for a release-note tab showing what's new and who the author is (mostly them).
+
+- [x] **Data (`src/releases.rs`):** typed bundled `RELEASES` (newest first; version, tag, date,
+      title, summary, credited authors and grouped sections) and `AUTHORS` (primary:
+      **Fahad Bhuiyan**, handle **eXeis-ixt**, role **Author & maintainer**, org **AntlersLabs**;
+      repository `github.com/AntlersLabs/sol`). `initials()` derives avatar letters. Unit tests
+      check the newest release matches `Cargo.toml`'s version (so a version bump forces fresh notes),
+      author credits resolve, and initials work.
+- [x] **Sidebar tab / section:** new `Section::Releases` labelled **What's New**, nav key
+      `nav-releases` with Sparkles icon and release count (1), selectable by click or
+      `Ctrl/Cmd+4`; `Ctrl/Cmd+N` is a no-op there; `SOL_SECTION=releases` works for isolated launches.
+- [x] **View (`src/views/releases.rs`):** header toolbar + "Sol v0.1.0" badge; hero Sparkles tile,
+      "What's New" title, meta line (`Latest release · v0.1.0 · December 25, 2026 · You're running Sol
+      v0.1.0`); **Author card** at the top with initials avatar **FB**, **Fahad Bhuiyan**, role pill
+      **Author & maintainer**, **@eXeis-ixt · AntlersLabs · github.com/AntlersLabs/sol**; release entry
+      with accent version pill, title **First release**, date, summary, **By Fahad Bhuiyan** byline and
+      sections **Notes & editing**, **To-dos**, **Alarms**, **Background & desktop**, **Updates**
+      (16 bullets describing what's new); closing credits line; when the updater knows about a newer
+      release (`Available`/`Downloading`/`Ready`) an accent notice `release-update-notice` points to
+      the sidebar/Settings install buttons and promises the new notes here.
+- [x] **Scene & screenshot:** new scene `releases` → `docs/screenshots/releases-dark.png` (visually
+      reviewed: author card and release highlights above the fold, clean wrapping).
+- [x] **Tests:** 3 unit tests in `releases`; integration test
+      `whats_new_tab_shows_release_notes_author_and_shortcut` (Ctrl+4, nav/sidebar state, title/meta,
+      version pill, release title, byline, highlights from every section, author name/handle/role/org/
+      repo/avatar, credits, Ctrl+N no-op, update notice shown/cleared, Ctrl+1 back to Notes);
+      `check_trees.py` adds a `releases` block (598 checks across 12 scenes total).
+- [x] **Docs:** README feature section, screenshot table/renders list, shortcuts table (Ctrl/Cmd+4),
+      architecture tree, scene list and verification counts; PLAN log/results.
+- [x] **Verification:** `scripts/verify.sh` green — **88 unit + 17 integration = 105 tests**, 24 scene
+      snapshots, 4 scripted flows, **598** tree assertions across 12 scenes, 28 PNGs in
+      `docs/screenshots/`.
+- [x] Note: the shipped `v0.1.0` GitHub release predates this tab and the tray; both are included in
+      `v0.2.0` (Section 17).
+
+## 17. Release v0.2.0 — background alarms, What's New tab & publish fix (approved by user)
+
+- [x] Version bumped `0.1.0 → 0.2.0` in `Cargo.toml` / `Cargo.lock`; local release binary and AppImage
+      rebuilt (`dist/Sol-0.2.0-x86_64.AppImage` ~24 MB, `dist/Sol-0.2.0-x86_64-linux` ~55 MB),
+      installed to `~/.local/bin/sol`, desktop entry, icons and XDG autostart.
+- [x] Release notes restructured: **v0.2.0 — Background alarms & What's New** (tray/background alarms,
+      single-instance reopen, What's New tab + author card, update notice, release-workflow fix,
+      carried-over v0.1.0 features) and **v0.1.0 — First release** history; the newest-version test
+      keeps future bumps in sync.
+- [x] Tests/scenes moved to the new version: updater mock release and update-available scene now
+      target `v0.3.0` (newer than the running `0.2.0`), What's New tree/integration tests cover both
+      bundled releases (What's New (2)), and `check_trees.py` now asserts **598** checks across
+      **12** scenes.
+- [x] `.github/workflows/release.yml` publish job fixed with `actions/checkout@v4` (`fetch-depth: 0`)
+      and `GH_REPO`, so tag builds publish all four downloadable assets automatically.
+- [x] Verified before push: `scripts/verify.sh` green — **88 unit + 17 integration = 105 tests**,
+      24 scene snapshots + 4 scripted flows (28 PNGs), 598 tree assertions; Windows cross-check
+      `cargo check --target x86_64-pc-windows-gnu --lib --tests` green.
+- [x] Pushed `main`, pushed tag `v0.2.0`, and let the Release workflow build/publish v0.2.0 with
+      `Sol-0.2.0-x86_64.AppImage`, `Sol-0.2.0-x86_64-linux`, `Sol-0.2.0-Windows-x64.exe` and
+      `Sol-0.2.0-Windows-x64.zip` (user approved commit, push, version bump and release).

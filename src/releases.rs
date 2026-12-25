@@ -1,0 +1,211 @@
+//! Bundled release notes and author credits shown on the **What's New** tab.
+//!
+//! Release notes ship inside the binary so they work offline. Keep the newest entry first and
+//! make sure its version matches the crate version (the unit test below enforces that).
+
+/// A person credited on the What's New tab (the first entry is the primary author).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Author {
+    pub name: &'static str,
+    pub handle: &'static str,
+    pub role: &'static str,
+    pub org: &'static str,
+}
+
+/// One grouped list of highlights inside a release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReleaseSection {
+    pub heading: &'static str,
+    pub items: &'static [&'static str],
+}
+
+/// A single release entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReleaseNote {
+    /// Bare semantic version, e.g. `0.1.0`.
+    pub version: &'static str,
+    /// Git tag, e.g. `v0.1.0`.
+    pub tag: &'static str,
+    /// Human-readable release date.
+    pub date: &'static str,
+    /// Short headline for the release.
+    pub title: &'static str,
+    /// One-sentence summary shown under the headline.
+    pub summary: &'static str,
+    /// Names of the authors credited for this release (must match entries in [`AUTHORS`]).
+    pub authors: &'static [&'static str],
+    pub sections: &'static [ReleaseSection],
+}
+
+pub const REPOSITORY_LABEL: &str = "github.com/AntlersLabs/sol";
+pub const REPOSITORY_URL: &str = "https://github.com/AntlersLabs/sol";
+
+/// Authors and maintainers, primary author first.
+pub const AUTHORS: &[Author] = &[Author {
+    name: "Fahad Bhuiyan",
+    handle: "eXeis-ixt",
+    role: "Author & maintainer",
+    org: "AntlersLabs",
+}];
+
+/// Release notes, newest first. The newest entry is the running build's release.
+pub const RELEASES: &[ReleaseNote] = &[
+    ReleaseNote {
+        version: "0.2.0",
+        tag: "v0.2.0",
+        date: "December 25, 2026",
+        title: "Background alarms & What's New",
+        summary: "Alarms now keep ringing after the window is closed, and a new What's New tab shows release notes and who made Sol.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Background alarms & system tray",
+                items: &[
+                    "Closing the window hides Sol in the system tray instead of quitting — alarms keep ringing while the window is hidden.",
+                    "Tray menu with Open Sol, Mute alarm sounds and Quit Sol; launching Sol again reopens the hidden window.",
+                    "An alarm ring brings the window back to the front and sends a desktop notification.",
+                    "Sol runs as a single instance, so a second launch reopens the running app instead of starting a duplicate.",
+                ],
+            },
+            ReleaseSection {
+                heading: "What's New tab",
+                items: &[
+                    "New What's New tab in the sidebar (or Ctrl+4) with release notes and highlights for every release.",
+                    "Author card credits Fahad Bhuiyan (@eXeis-ixt) as author & maintainer, with a byline on each release.",
+                    "A notice points to the Update buttons whenever a newer release is available.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Fixes & polish",
+                items: &[
+                    "The Release workflow now checks out the repository before publishing a GitHub Release, so tags publish all four downloads reliably.",
+                    "The in-app updater checks AntlersLabs/sol releases and installs verified downloads in place.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Also included from v0.1.0",
+                items: &[
+                    "Formatted notes that open in Preview by default, with an Edit tab, formatting bar and keyboard shortcuts.",
+                    "Prioritised to-dos with Priority or Manual sorting and Active / Completed tabs.",
+                    "Four distinct alarm priority sounds, calendar date picker, live countdown and snooze.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
+        version: "0.1.0",
+        tag: "v0.1.0",
+        date: "December 25, 2026",
+        title: "First release",
+        summary: "A calm Notion-like home for notes, to-dos and alarms — with in-app updates.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Notes & editing",
+                items: &[
+                    "Formatted Preview opens by default — raw Markdown stays out of the way.",
+                    "Edit mode has a formatting bar with visible kbd shortcut chips for bold, italic, code, headings, lists, checklists and quotes.",
+                    "Formatting shortcuts work on selections and toggle off; italic and nested bold-italic render in Preview.",
+                    "Pages autosave, can be pinned, and are searchable across titles and content.",
+                ],
+            },
+            ReleaseSection {
+                heading: "To-dos",
+                items: &[
+                    "Four priorities — Low, Medium, High and Critical — with Priority or Manual sorting.",
+                    "Active and Completed tabs: completing a to-do fades it out of Active; progress meter and Clear completed.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Alarms",
+                items: &[
+                    "Four priority sounds, Snooze 5 min, Dismiss, and priority-ordered ringing.",
+                    "Calendar date picker for one-shot alarms; repeating alarms start on a chosen date.",
+                    "A live countdown that ticks every second during the final hour.",
+                    "Open Sol at startup on Windows and Linux.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Updates",
+                items: &[
+                    "The in-app Update button checks GitHub Releases, verifies the download and installs in place with a restart.",
+                ],
+            },
+        ],
+    },
+];
+
+/// The running version's release notes (the newest entry).
+pub fn current() -> &'static ReleaseNote {
+    &RELEASES[0]
+}
+
+/// Initials for the round avatar: first letter of the first and last word of a name.
+pub fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    match (words.first(), words.last()) {
+        (Some(first), Some(last)) => {
+            let a = first.chars().next().unwrap_or('?');
+            let b = last.chars().next().unwrap_or('?');
+            if words.len() == 1 {
+                a.to_uppercase().collect()
+            } else {
+                format!("{}{}", a.to_uppercase(), b.to_uppercase())
+            }
+        }
+        _ => "?".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newest_release_note_matches_the_crate_version_and_has_content() {
+        let latest = current();
+        assert_eq!(latest.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(latest.tag, format!("v{}", env!("CARGO_PKG_VERSION")));
+        assert!(!latest.title.is_empty() && !latest.summary.is_empty() && !latest.date.is_empty());
+        assert!(!latest.sections.is_empty());
+        for section in latest.sections {
+            assert!(!section.heading.is_empty());
+            assert!(
+                !section.items.is_empty(),
+                "{} has no items",
+                section.heading
+            );
+            assert!(section.items.iter().all(|item| !item.trim().is_empty()));
+        }
+        // Newest first.
+        assert!(
+            RELEASES
+                .windows(2)
+                .all(|pair| pair[0].version > pair[1].version)
+        );
+    }
+
+    #[test]
+    fn authors_are_credited_and_primary_author_is_fahad() {
+        let primary = &AUTHORS[0];
+        assert_eq!(primary.name, "Fahad Bhuiyan");
+        assert_eq!(primary.handle, "eXeis-ixt");
+        assert_eq!(primary.role, "Author & maintainer");
+        assert!(RELEASES.iter().all(|release| {
+            !release.authors.is_empty()
+                && release
+                    .authors
+                    .iter()
+                    .all(|name| AUTHORS.iter().any(|a| a.name == *name))
+        }));
+        assert!(current().authors.contains(&primary.name));
+    }
+
+    #[test]
+    fn author_initials_use_first_and_last_names() {
+        assert_eq!(initials("Fahad Bhuiyan"), "FB");
+        assert_eq!(initials("Fahad"), "F");
+        assert_eq!(initials("Mary Jane Watson"), "MW");
+        assert_eq!(initials("   "), "?");
+    }
+}

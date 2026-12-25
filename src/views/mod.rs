@@ -2,6 +2,7 @@
 
 pub mod alarms;
 pub mod notes;
+pub mod releases;
 pub mod todos;
 
 use rune::tok::motion;
@@ -23,6 +24,7 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         Section::Notes => notes::view(s, &p),
         Section::Todos => todos::view(s, &p),
         Section::Alarms => alarms::view(s, &p),
+        Section::Releases => releases::view(s, &p),
     };
     let mut root = el().key("root").w_full().h_full().fill(p.canvas).child(
         row()
@@ -86,6 +88,7 @@ fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {
         (Section::Notes, notes_count),
         (Section::Todos, active_todos),
         (Section::Alarms, enabled_alarms),
+        (Section::Releases, crate::releases::RELEASES.len()),
     ] {
         nav = nav.child(nav_item(s, section, count, p));
     }
@@ -318,6 +321,7 @@ fn nav_item(s: &State, section: Section, count: usize, p: &Palette) -> El {
         Section::Notes => ("nav-notes", Icon::Note),
         Section::Todos => ("nav-todos", Icon::Checklist),
         Section::Alarms => ("nav-alarms", Icon::Bell),
+        Section::Releases => ("nav-releases", Icon::Sparkles),
     };
     row()
         .key(key)
@@ -733,7 +737,7 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
     } else {
         "Adds Sol to your desktop's autostart apps (XDG autostart)."
     };
-    let mut startup_block = col().w_full().gap(6.0).child(
+    let mut startup_block = col().w_full().gap(10.0).child(
         row()
             .w_full()
             .center_y()
@@ -757,6 +761,54 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
                     .on_press(|s: &mut State| s.toggle_open_at_startup()),
             ),
     );
+    // Closing hides to the system tray by default so alarms keep ringing after the window is gone.
+    let tray_on = s.store.settings.close_to_tray;
+    let tray_hint = if s.tray_error.is_some() {
+        "System tray unavailable — closing the window will quit Sol."
+    } else if s.tray_host_shown == Some(false) {
+        "Closing hides Sol to keep alarms ringing. No tray host detected — launch Sol again to reopen."
+    } else {
+        "Closing the window hides Sol in the tray so alarms keep ringing. Quit from the tray menu to exit."
+    };
+    startup_block = startup_block.child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                col()
+                    .gap(2.0)
+                    .grow(1.0)
+                    .shrink()
+                    .child(
+                        text("Keep alarms running when closed")
+                            .font(BODY_STRONG)
+                            .color(p.text),
+                    )
+                    .child(
+                        text(tray_hint)
+                            .key("tray-hint")
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .wrap(),
+                    ),
+            )
+            .child(
+                toggle_switch("tray-switch", "Keep alarms running when closed", tray_on, p)
+                    .on_press(|s: &mut State| s.toggle_close_to_tray()),
+            ),
+    );
+    if let Some(err) = &s.tray_error {
+        startup_block = startup_block.child(
+            text(format!("System tray: {err}"))
+                .key("tray-error")
+                .role("alert")
+                .font(CAPTION)
+                .color(p.danger)
+                .wrap(),
+        );
+    }
     if let Some(err) = &s.autostart_error {
         startup_block = startup_block.child(
             text(format!("Startup setting: {err}"))
@@ -784,10 +836,12 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
                 .wrap(),
         )
         .child(
-            text("Changes save automatically. Alarms ring while Sol is open.")
-                .font(CAPTION)
-                .color(p.text_tertiary)
-                .wrap(),
+            text(
+                "Changes save automatically. Alarms ring while Sol is open or running in the tray.",
+            )
+            .font(CAPTION)
+            .color(p.text_tertiary)
+            .wrap(),
         );
 
     let dialog = col()

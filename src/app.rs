@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike, Weekday};
-use rune::{Image, ImageCache, LiveRegion, TextEdit, Tx, WakeKey, Waker};
+use rune::{AppHandle, CloseResponse, Image, ImageCache, LiveRegion, TextEdit, Tx, WakeKey, Waker};
 
 use crate::alarm;
 use crate::format::{self, FormatAction};
@@ -15,6 +15,7 @@ use crate::model::*;
 use crate::sound::SoundEngine;
 use crate::storage::Storage;
 use crate::theme::resolve_dark;
+use crate::tray::{self, TrayCommand};
 use crate::updater::{self, UpdateInfo};
 
 const WAKE_ALARM: WakeKey = WakeKey::new(1);
@@ -34,16 +35,24 @@ pub enum Section {
     Notes,
     Todos,
     Alarms,
+    /// Bundled release notes and author credits.
+    Releases,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Notes, Section::Todos, Section::Alarms];
+    pub const ALL: [Section; 4] = [
+        Section::Notes,
+        Section::Todos,
+        Section::Alarms,
+        Section::Releases,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Section::Notes => "Notes",
             Section::Todos => "To-dos",
             Section::Alarms => "Alarms",
+            Section::Releases => "What's New",
         }
     }
 }
@@ -174,6 +183,30 @@ pub struct State {
     /// Logical-clock deadline of the next periodic update check (real sessions).
     pub next_update_check: Option<f64>,
 
+    // Background tray & window lifecycle (real sessions; headless/tests simulate via fields)
+    /// Real system tray handle; dropping it removes the icon. None in demo/headless runs.
+    pub tray: Option<rune::Tray>,
+    /// Commands sent by the tray callback thread, drained in `poll`.
+    pub tray_rx: Option<Receiver<TrayCommand>>,
+    /// Why the tray could not be created, if it failed in a real session.
+    pub tray_error: Option<String>,
+    /// Whether a tray icon is active (real icon, or simulated in tests).
+    pub tray_available: bool,
+    /// Whether a desktop tray host is displaying the icon (None until the host answers).
+    pub tray_host_shown: Option<bool>,
+    /// Last menu checkmark state pushed to the tray, to avoid redundant updates.
+    pub tray_menu_muted: Option<bool>,
+    /// Last tooltip pushed to the tray.
+    pub tray_tooltip: Option<String>,
+    /// Whether the one-time "still running in the tray" notification was shown.
+    pub tray_hint_shown: bool,
+    /// App handle used to hide, reopen and quit the window from state handlers.
+    pub app_handle: Option<AppHandle<State>>,
+    /// True while the close button has tucked the window into the system tray.
+    pub hidden_to_tray: bool,
+    /// Set when the tray's Quit command was handled (lets tests observe the request).
+    pub quit_requested: bool,
+
     // Settings and overlays
     pub settings_open: bool,
     pub notice: Option<String>,
@@ -290,6 +323,7 @@ impl State {
         let section = match std::env::var("SOL_SECTION").ok().as_deref() {
             Some("todos") => Section::Todos,
             Some("alarms") => Section::Alarms,
+            Some("releases") => Section::Releases,
             _ => Section::Notes,
         };
         State {
@@ -313,6 +347,17 @@ impl State {
             update: UpdateUi::default(),
             waker: None,
             next_update_check: None,
+            tray: None,
+            tray_rx: None,
+            tray_error: None,
+            tray_available: false,
+            tray_host_shown: None,
+            tray_menu_muted: None,
+            tray_tooltip: None,
+            tray_hint_shown: false,
+            app_handle: None,
+            hidden_to_tray: false,
+            quit_requested: false,
             settings_open: false,
             notice,
             autostart_error: None,
@@ -341,11 +386,147 @@ impl State {
         let _ = logo.wait();
         self.logo = Some(logo);
         self.image_cache = Some(cache);
-        self.waker = Some(waker);
+        self.waker = Some(waker.clone());
         // Real sessions check GitHub Releases in the background right after startup. Headless
         // runs, demo fixtures and tests never touch the network on their own.
         if self.realtime() {
             self.start_update_check();
+            self.setup_tray(waker);
+        }
+    }
+
+    // ----- system tray & background operation --------------------------------
+
+    /// Creates the tray icon in real sessions. Headless/demo runs never call this.
+    fn setup_tray(&mut self, waker: Waker) {
+        match tray::spawn(waker) {
+            Ok((handle, rx)) => {
+                self.tray = Some(handle);
+                self.tray_rx = Some(rx);
+                self.tray_available = true;
+                self.tray_error = None;
+                self.tray_menu_muted = Some(self.store.settings.muted);
+            }
+            Err(err) => {
+                self.tray = None;
+                self.tray_rx = None;
+                self.tray_available = false;
+                self.tray_error = Some(err);
+            }
+        }
+    }
+
+    /// Whether closing the window should hide Sol into the system tray instead of quitting.
+    pub fn should_hide_on_close(&self) -> bool {
+        self.store.settings.close_to_tray && self.tray_available
+    }
+
+    /// Handles a user-initiated window close (close button, Alt+F4, window menu). With a live
+    /// tray and the setting on, the window hides and the app keeps running so alarms ring;
+    /// otherwise closing proceeds normally and exits Sol.
+    pub fn handle_close_request(&mut self) -> CloseResponse {
+        if !self.should_hide_on_close() {
+            return CloseResponse::Close;
+        }
+        self.hidden_to_tray = true;
+        if let Some(handle) = &self.app_handle {
+            handle.hide();
+        }
+        if !self.tray_hint_shown && self.realtime() && self.app_handle.is_some() {
+            self.tray_hint_shown = true;
+            tray::notify_info(
+                "Sol is still running",
+                "Alarms keep ringing in the background. Use the tray icon to open or quit Sol.",
+            );
+        }
+        CloseResponse::Defer
+    }
+
+    /// Shows and focuses the main window (creating it if needed); `token` is the Wayland
+    /// activation token from a tray primary click, when the desktop provided one.
+    pub fn open_window(&mut self, token: Option<String>) {
+        if let Some(handle) = &self.app_handle {
+            match token.filter(|t| !t.is_empty()) {
+                Some(token) => handle.activate(token),
+                None => handle.open(),
+            }
+        }
+        self.hidden_to_tray = false;
+    }
+
+    /// Called by the app's single-instance reopen hook: the default Rune behaviour brings the
+    /// hidden window back, we just remember that it is visible again.
+    pub fn mark_reopened(&mut self) {
+        self.hidden_to_tray = false;
+    }
+
+    /// Toggles "Keep alarms running when closed" (hides to tray instead of quitting).
+    pub fn toggle_close_to_tray(&mut self) {
+        self.store.settings.close_to_tray = !self.store.settings.close_to_tray;
+        self.touch();
+        let on = self.store.settings.close_to_tray;
+        self.toast(if on {
+            "Closing the window keeps Sol in the tray"
+        } else {
+            "Closing the window quits Sol"
+        });
+    }
+
+    /// Executes one tray menu/icon command. Returns true when state changed.
+    pub fn handle_tray_command(&mut self, command: TrayCommand) -> bool {
+        match command {
+            TrayCommand::Open { token } => {
+                self.open_window(token);
+                true
+            }
+            TrayCommand::ToggleMute => {
+                self.store.settings.muted = !self.store.settings.muted;
+                self.touch();
+                true
+            }
+            TrayCommand::Quit => {
+                self.quit_requested = true;
+                let _ = self.save_now();
+                if let Some(handle) = &self.app_handle {
+                    handle.quit();
+                }
+                true
+            }
+            TrayCommand::HostShown(shown) => {
+                self.tray_host_shown = Some(shown);
+                true
+            }
+        }
+    }
+
+    /// Pushes menu/tooltip changes to the real tray icon when its state differs.
+    fn sync_tray(&mut self) {
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        let muted = self.store.settings.muted;
+        if self.tray_menu_muted != Some(muted) {
+            tray.set_menu(tray::menu(muted));
+            self.tray_menu_muted = Some(muted);
+        }
+        let tooltip = match &self.ring {
+            Some(ring) => {
+                let label = self
+                    .store
+                    .alarm(ring.alarm_id)
+                    .map(|a| a.label.trim().to_string())
+                    .unwrap_or_default();
+                if label.is_empty() {
+                    "Sol — alarm ringing!".to_string()
+                } else {
+                    format!("Sol — alarm: {label}")
+                }
+            }
+            None => "Sol — alarms keep running in the background".to_string(),
+        };
+        if self.tray_tooltip.as_deref() != Some(tooltip.as_str()) {
+            tray.set_tooltip(&tooltip);
+            self.tray_tooltip = Some(tooltip);
         }
     }
 
@@ -543,6 +724,16 @@ impl State {
         if self.poll_updates() {
             changed = true;
         }
+        let tray_commands: Vec<TrayCommand> = self
+            .tray_rx
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+        for command in tray_commands {
+            if self.handle_tray_command(command) {
+                changed = true;
+            }
+        }
 
         let minute = now.div_euclid(60_000);
         if minute != self.last_minute {
@@ -602,6 +793,7 @@ impl State {
                 if self.realtime() {
                     tx.wake_after_key(WAKE_RING_PUMP, Duration::from_millis(120));
                 }
+                self.sync_tray();
                 return changed;
             }
         }
@@ -640,6 +832,15 @@ impl State {
             };
             let priority = next.priority;
             self.ring = Some(ring);
+            // An alarm should never go unseen: bring the window (and its ringing overlay) back
+            // from the tray / taskbar, and send a best-effort desktop notification in real runs.
+            self.open_window(None);
+            if self.realtime() {
+                let (hour, minute) = self.current_hour_minute(now);
+                let title = format!("Sol alarm · {}", format_time_hm(hour, minute));
+                let body = format!("{label} — {} priority", priority.label());
+                tray::notify_alarm(&title, &body);
+            }
             self.settings_open = false;
             self.alarm_editor = None;
             self.todo_edit = None;
@@ -653,6 +854,7 @@ impl State {
                 tx.wake_after_key(WAKE_RING_PUMP, Duration::from_millis(120));
             }
             tx.announce(format!("Alarm ringing: {label}"), LiveRegion::Assertive);
+            self.sync_tray();
             return true;
         }
 
@@ -677,6 +879,7 @@ impl State {
                 }
             }
         }
+        self.sync_tray();
         changed
     }
 
@@ -746,6 +949,7 @@ impl State {
             Section::Notes => self.new_note(tx),
             Section::Todos => tx.focus("todo-input", false),
             Section::Alarms => self.open_new_alarm(),
+            Section::Releases => {}
         }
     }
 
@@ -1380,6 +1584,10 @@ impl State {
         }
         if ev.is_command('3') {
             self.set_section(Section::Alarms);
+            return true;
+        }
+        if ev.is_command('4') {
+            self.set_section(Section::Releases);
             return true;
         }
         if ev.is_command('n') {

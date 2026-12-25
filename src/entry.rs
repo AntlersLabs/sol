@@ -1,7 +1,7 @@
 //! App wiring: the Rune `AppSpec`, scenes for headless snapshots, shortcuts and lifecycle hooks.
 
 use chrono::{NaiveDate, Weekday};
-use rune::{App, AppSpec, KeyEvent, Tx};
+use rune::{App, AppSpec, CloseResponse, KeyEvent, Tx};
 
 use crate::app::{Ring, Section, State, UpdatePhase};
 use crate::model::{Priority, Store, ThemePref};
@@ -19,6 +19,19 @@ fn flush_on_close(s: &mut State, _tx: &mut Tx) {
     if s.dirty {
         s.save_now();
     }
+}
+
+/// User-initiated window close: hide into the system tray when available, otherwise close
+/// normally (the app then exits).
+fn on_close_request(s: &mut State, _tx: &mut Tx) -> CloseResponse {
+    s.handle_close_request()
+}
+
+/// A second launch (or desktop Activate) reopens the running Sol. Returning false lets Rune's
+/// default bring back and focus the hidden window; we just record that it is visible again.
+fn on_reopen(s: &mut State, _visible: bool, _tx: &mut Tx) -> bool {
+    s.mark_reopened();
+    false
 }
 
 fn page(s: &mut State, section: Section) {
@@ -56,6 +69,10 @@ fn scene_notes_edit(s: &mut State) {
 fn scene_light(s: &mut State) {
     scene_notes(s);
     s.store.settings.theme = ThemePref::Light;
+}
+
+fn scene_releases(s: &mut State) {
+    page(s, Section::Releases);
 }
 
 fn scene_todos(s: &mut State) {
@@ -189,16 +206,16 @@ fn scene_update_available(s: &mut State) {
     scene_notes(s);
     let platform = crate::updater::Platform::current();
     let asset_name = match platform {
-        crate::updater::Platform::WindowsExe => "Sol-0.2.0-Windows-x64.exe",
-        crate::updater::Platform::LinuxAppImage => "Sol-0.2.0-x86_64.AppImage",
-        crate::updater::Platform::LinuxBinary => "Sol-0.2.0-x86_64-linux",
+        crate::updater::Platform::WindowsExe => "Sol-0.3.0-Windows-x64.exe",
+        crate::updater::Platform::LinuxAppImage => "Sol-0.3.0-x86_64.AppImage",
+        crate::updater::Platform::LinuxBinary => "Sol-0.3.0-x86_64-linux",
     };
     s.update.info = Some(crate::updater::UpdateInfo {
-        tag: "v0.2.0".into(),
-        version: "0.2.0".into(),
-        html_url: "https://github.com/anomalyco/sol/releases/tag/v0.2.0".into(),
+        tag: "v0.3.0".into(),
+        version: "0.3.0".into(),
+        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.3.0".into(),
         asset_name: asset_name.into(),
-        asset_url: "https://github.com/anomalyco/sol/releases/download/v0.2.0/asset".into(),
+        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.3.0/asset".into(),
         asset_size: 23_000_000,
         asset_digest: None,
         platform,
@@ -279,6 +296,7 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("settings-light", scene_settings_light),
     ("update-available", scene_update_available),
     ("settings-update", scene_settings_update),
+    ("releases", scene_releases),
     ("empty", scene_empty),
 ];
 
@@ -294,14 +312,28 @@ pub fn spec() -> AppSpec<State> {
 }
 
 pub fn app() -> App<State> {
-    App::new(spec())
+    let app = App::new(spec())
         .app_id("sol")
         .strict_keys(true)
         .on_close(flush_on_close)
         .on_quit(flush_on_close)
+        .on_close_request(on_close_request)
+        .on_reopen(on_reopen);
+    let handle = app.handle();
+    app.init(move || {
+        let mut state = State::init();
+        state.app_handle = Some(handle.clone());
+        state
+    })
 }
 
 pub fn run() {
+    // A normal launch (no tooling arguments) is single-instance: launching Sol again while it is
+    // hidden in the tray hands the launch to the running process, whose on_reopen hook brings the
+    // window back. Headless CLI runs (--scene/--snap/--tree/--script...) always run on their own.
+    if std::env::args_os().len() <= 1 && !rune::single_instance("com.antlerslabs.sol") {
+        return;
+    }
     app().run();
 }
 

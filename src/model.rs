@@ -278,6 +278,9 @@ pub struct Settings {
     /// Open Sol automatically when the user signs in (Windows Run key / Linux XDG autostart).
     #[serde(default = "default_true")]
     pub open_at_startup: bool,
+    /// Closing the window hides Sol to the system tray instead of quitting, so alarms keep ringing.
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
     /// Ordering of the To-dos list.
     #[serde(default)]
     pub todo_sort: TodoSort,
@@ -294,6 +297,7 @@ impl Default for Settings {
             volume: 70,
             muted: false,
             open_at_startup: true,
+            close_to_tray: true,
             todo_sort: TodoSort::Priority,
         }
     }
@@ -1072,9 +1076,11 @@ mod tests {
     }
 
     #[test]
-    fn open_at_startup_defaults_to_true_and_migrates_old_settings() {
+    fn open_at_startup_and_close_to_tray_default_to_true_and_migrate_old_settings() {
         assert!(Settings::default().open_at_startup);
+        assert!(Settings::default().close_to_tray);
         assert!(Store::empty().settings.open_at_startup);
+        assert!(Store::empty().settings.close_to_tray);
         // A store written before the startup preference existed still loads, defaulting to on.
         let old = r#"{"schema":1,"next_id":6,"notes":[],"todos":[],"alarms":[],"settings":{"theme":"light","volume":40,"muted":true}}"#;
         let store: Store = serde_json::from_str(old).expect("old store parses");
@@ -1085,6 +1091,10 @@ mod tests {
             store.settings.open_at_startup,
             "missing field defaults to enabled"
         );
+        assert!(
+            store.settings.close_to_tray,
+            "missing close-to-tray field defaults to enabled"
+        );
         // Explicitly disabled survives a JSON round-trip.
         let mut store = Store::empty();
         store.settings.open_at_startup = false;
@@ -1094,6 +1104,14 @@ mod tests {
                 .unwrap()
                 .settings
                 .open_at_startup
+        );
+        store.settings.close_to_tray = false;
+        let json = serde_json::to_string(&store).unwrap();
+        assert!(
+            !serde_json::from_str::<Store>(&json)
+                .unwrap()
+                .settings
+                .close_to_tray
         );
     }
 

@@ -6,15 +6,17 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use chrono::{Local, TimeZone};
 use rune::rune_json::Value;
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{CloseResponse, Env, Key, KeyEvent, Mods, Runtime, TrayItem};
 use sol::app::{Section, State, UpdatePhase};
 use sol::entry;
 use sol::model::{Priority, ThemePref, TodoFilter, TodoSort};
 use sol::storage::Storage;
+use sol::tray::TrayCommand;
 use sol::updater;
 
 const DT: f64 = 1.0 / 60.0;
@@ -1298,6 +1300,25 @@ fn theme_toggle_and_settings_dialog_update_persisted_preferences() {
         "checked"
     ));
 
+    // "Keep alarms running when closed" defaults on and toggles in memory (no tray in headless).
+    assert!(rt.state.store.settings.close_to_tray);
+    let tree = rt.accessibility_json();
+    let tray_switch = by_key(&tree, "tray-switch").expect("tray switch in settings");
+    assert_eq!(
+        tray_switch.get("role").and_then(Value::as_str),
+        Some("switch")
+    );
+    assert_eq!(name_of(tray_switch), "Keep alarms running when closed");
+    assert!(has_state(tray_switch, "checked"));
+    rt.click("tray-switch");
+    rt.frame(DT);
+    assert!(!rt.state.store.settings.close_to_tray);
+    let tree = rt.accessibility_json();
+    assert!(!has_state(by_key(&tree, "tray-switch").unwrap(), "checked"));
+    rt.click("tray-switch");
+    rt.frame(DT);
+    assert!(rt.state.store.settings.close_to_tray);
+
     rt.click("theme-light");
     rt.frame(DT);
     assert_eq!(rt.state.store.settings.theme, ThemePref::Light);
@@ -1476,20 +1497,20 @@ fn wait_for_update(rt: &mut Runtime<State>, done: impl Fn(UpdatePhase) -> bool) 
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.2.0-Windows-x64.exe",
+            "Sol-0.3.0-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.2.0-x86_64-linux",
+            "Sol-0.3.0-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.2.0",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.2.0",
+            "tag_name": "v0.3.0",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.3.0",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1537,8 +1558,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error
     );
     let info = rt.state.update.info.clone().expect("update info");
-    assert_eq!(info.tag, "v0.2.0");
-    assert_eq!(info.version, "0.2.0");
+    assert_eq!(info.tag, "v0.3.0");
+    assert_eq!(info.version, "0.3.0");
     assert_eq!(info.asset_name, asset_name);
     assert_eq!(info.asset_size, payload.len() as u64);
 
@@ -1548,8 +1569,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     let button = by_key(&tree, "update-install").expect("Update button in a11y tree");
     assert_eq!(button.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(button), "Update to v0.2.0");
-    assert!(contains_text(&tree, "Update v0.2.0 available"));
+    assert_eq!(name_of(button), "Update to v0.3.0");
+    assert!(contains_text(&tree, "Update v0.3.0 available"));
 
     // Settings shows the update section with the same status and its own action button.
     rt.click("open-settings");
@@ -1557,7 +1578,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     assert_eq!(
         name_of(by_key(&tree, "update-status").expect("update status")),
-        "Sol v0.2.0 is available."
+        "Sol v0.3.0 is available."
     );
     let settings_button = by_key(&tree, "update-install-settings").expect("settings update button");
     assert_eq!(
@@ -1887,4 +1908,231 @@ fn notes_formatting_toolbar_kbd_hints_and_shortcuts() {
     assert!(rt.state.note_preview);
     assert!(rt.find("note-preview").is_some());
     assert!(rt.find("note-body").is_none());
+}
+
+#[test]
+fn whats_new_tab_shows_release_notes_author_and_shortcut() {
+    let mut rt = demo();
+    rt.frame(0.0);
+
+    // Ctrl+4 opens the What's New release-notes tab (two bundled releases: v0.2.0 and v0.1.0).
+    command(&mut rt, '4');
+    rt.frame(DT);
+    assert_eq!(rt.state.section, Section::Releases);
+    assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.2.0").is_some());
+    assert!(rt.find("release-0.1.0").is_some());
+    let tree = rt.accessibility_json();
+    let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
+    assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
+    assert_eq!(name_of(nav), "What's New (2)");
+    assert!(has_state(nav, "selected"));
+    assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
+
+    // Newest release headline, date, version pill, summary, byline and the older release below.
+    assert_eq!(
+        name_of(by_key(&tree, "releases-title").expect("releases title")),
+        "What's New"
+    );
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.2.0").expect("version pill"),
+        "v0.2.0"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.2.0").expect("release title")),
+        "Background alarms & What's New"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.2.0").expect("release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.2.0"));
+    assert!(contains_text(&tree, "You're running Sol v0.2.0"));
+    assert!(contains_text(
+        &tree,
+        "Alarms now keep ringing after the window is closed"
+    ));
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.1.0").expect("older version pill"),
+        "v0.1.0"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.1.0").expect("older release title")),
+        "First release"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.1.0").expect("older release byline")),
+        "By Fahad Bhuiyan"
+    );
+
+    // What's new highlights from the new release and the carried-over v0.1.0 highlights.
+    for needle in [
+        "Closing the window hides Sol in the system tray instead of quitting",
+        "Tray menu with Open Sol, Mute alarm sounds and Quit Sol",
+        "New What's New tab in the sidebar (or Ctrl+4)",
+        "Author card credits Fahad Bhuiyan (@eXeis-ixt)",
+        "Release workflow now checks out the repository",
+        "Formatted Preview opens by default",
+        "Four priorities — Low, Medium, High and Critical",
+        "Calendar date picker for one-shot alarms",
+    ] {
+        assert!(
+            contains_text(&tree, needle),
+            "release notes should mention {needle:?}"
+        );
+    }
+
+    // Author card: name, handle, role, organisation and repository.
+    let author = by_key(&tree, "release-author").expect("author card");
+    assert!(contains_text(author, "Fahad Bhuiyan"));
+    assert!(contains_text(author, "FB"), "avatar initials");
+    assert!(contains_text(author, "@eXeis-ixt"));
+    assert!(contains_text(author, "Author & maintainer"));
+    assert!(contains_text(author, "AntlersLabs"));
+    assert!(contains_text(author, "github.com/AntlersLabs/sol"));
+    assert!(by_key(&tree, "release-credits").is_some());
+
+    // Ctrl+N does nothing on the release-notes tab (it creates no notes/alarms there).
+    let notes_before = rt.state.store.notes.len();
+    command(&mut rt, 'n');
+    rt.frame(DT);
+    assert_eq!(rt.state.section, Section::Releases);
+    assert_eq!(rt.state.store.notes.len(), notes_before);
+
+    // When a newer release is known, the tab points to it above the bundled notes.
+    rt.update(|s, tx| {
+        s.update.info = Some(sol::updater::UpdateInfo {
+            tag: "v0.3.0".into(),
+            version: "0.3.0".into(),
+            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.3.0".into(),
+            asset_name: "Sol-0.3.0-x86_64-linux".into(),
+            asset_url: "https://example.invalid/Sol".into(),
+            asset_size: 10,
+            asset_digest: None,
+            platform: sol::updater::Platform::LinuxBinary,
+            install_target: std::path::PathBuf::from("/tmp/sol"),
+        });
+        s.update.phase = UpdatePhase::Available;
+        tx.instant();
+    });
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    let notice = by_key(&tree, "release-update-notice").expect("update notice");
+    assert!(contains_text(notice, "v0.3.0 is available"));
+    assert!(contains_text(notice, "A newer release is ready to install"));
+    rt.update(|s, tx| {
+        s.update.info = None;
+        s.update.phase = UpdatePhase::UpToDate;
+        tx.instant();
+    });
+    rt.frame(DT);
+    assert!(rt.find("release-update-notice").is_none());
+
+    // Ctrl+1 returns to Notes.
+    command(&mut rt, '1');
+    rt.frame(DT);
+    assert_eq!(rt.state.section, Section::Notes);
+}
+
+#[test]
+fn close_to_tray_keeps_alarms_running_and_handles_tray_commands() {
+    let mut rt = demo();
+    // Keep only Team standup enabled so clock jumps only trip that alarm.
+    rt.update(|s, _| {
+        for alarm in &mut s.store.alarms {
+            alarm.enabled = alarm.label == "Team standup";
+        }
+    });
+    rt.frame(0.0);
+
+    // No tray available yet: closing is a normal quit.
+    assert!(!rt.state.tray_available);
+    assert!(!rt.state.should_hide_on_close());
+    assert_eq!(rt.state.handle_close_request(), CloseResponse::Close);
+    assert!(!rt.state.hidden_to_tray);
+
+    // With a tray icon, closing tucks Sol into the tray instead of exiting.
+    rt.update(|s, tx| {
+        s.tray_available = true;
+        tx.instant();
+    });
+    rt.frame(DT);
+    assert!(rt.state.should_hide_on_close());
+    assert_eq!(rt.state.handle_close_request(), CloseResponse::Defer);
+    assert!(rt.state.hidden_to_tray);
+
+    // Tray menu commands arrive through the channel and are drained by poll.
+    let (sender, receiver) = mpsc::channel();
+    rt.update(|s, tx| {
+        s.tray_rx = Some(receiver);
+        tx.instant();
+    });
+    rt.frame(DT);
+    assert!(!rt.state.store.settings.muted);
+    sender.send(TrayCommand::ToggleMute).unwrap();
+    rt.frame(DT);
+    assert!(rt.state.store.settings.muted);
+    assert!(rt.state.dirty);
+    sender.send(TrayCommand::ToggleMute).unwrap();
+    rt.frame(DT);
+    assert!(!rt.state.store.settings.muted);
+
+    // Open clears the hidden flag (the real AppHandle show is skipped in headless state).
+    sender
+        .send(TrayCommand::Open {
+            token: Some("wayland-token".into()),
+        })
+        .unwrap();
+    rt.frame(DT);
+    assert!(!rt.state.hidden_to_tray);
+
+    // Hide again, then let the 09:30 Team standup alarm come due: the alarm rings and the
+    // hidden window is revealed again (in a real session AppHandle::open shows it in front).
+    assert_eq!(rt.state.handle_close_request(), CloseResponse::Defer);
+    assert!(rt.state.hidden_to_tray);
+    set_clock(&mut rt, local_ms(2026, 12, 25, 9, 30, 0));
+    assert!(rt.state.ring.is_some(), "hidden Sol still rings alarms");
+    assert!(
+        !rt.state.hidden_to_tray,
+        "ringing brings the window back from the tray"
+    );
+    assert!(rt.find("ring-overlay").is_some());
+    assert!(rt.find("ring-dismiss").is_some());
+
+    // Quit from the tray saves and asks the app to quit (no real AppHandle in this test).
+    rt.click("ring-dismiss");
+    rt.frame(DT);
+    sender.send(TrayCommand::Quit).unwrap();
+    rt.frame(DT);
+    assert!(rt.state.quit_requested);
+
+    // Turning the setting off makes closing quit even with a tray icon present.
+    rt.update(|s, tx| {
+        s.quit_requested = false;
+        s.tray_available = true;
+        s.hidden_to_tray = false;
+        tx.instant();
+    });
+    rt.frame(DT);
+    rt.update(|s, _| {
+        if s.store.settings.close_to_tray {
+            s.toggle_close_to_tray();
+        }
+    });
+    rt.frame(DT);
+    assert!(!rt.state.store.settings.close_to_tray);
+    assert!(!rt.state.should_hide_on_close());
+    assert_eq!(rt.state.handle_close_request(), CloseResponse::Close);
+    assert!(!rt.state.hidden_to_tray);
+
+    // A tray host notification is remembered for the Settings hint.
+    sender.send(TrayCommand::HostShown(false)).unwrap();
+    rt.frame(DT);
+    assert_eq!(rt.state.tray_host_shown, Some(false));
+
+    // The tray menu is the expected Open / Mute / Quit set.
+    let items = sol::tray::menu(true);
+    assert!(matches!(&items[0], TrayItem::Action { label, .. } if label == "Open Sol"));
+    assert!(matches!(&items[1], TrayItem::Check { checked: true, .. }));
+    assert!(matches!(&items[3], TrayItem::Action { label, .. } if label == "Quit Sol"));
 }
