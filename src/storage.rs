@@ -57,20 +57,21 @@ impl Storage {
         &self.file
     }
 
-    /// Loads the store. A missing file seeds fresh content; a corrupt or newer-schema file is
-    /// copied to `store.json.bak` and replaced with seed content, with a notice explaining why.
+    /// Loads the store. A missing file starts with the minimal fresh-install store (one welcome
+    /// page, no sample to-dos or alarms); a corrupt or newer-schema file is copied to
+    /// store.json.bak and replaced with that fresh store, with a notice explaining why.
     pub fn load(&self, now_ms: i64) -> Loaded {
         let bytes = match fs::read(&self.file) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Loaded {
-                    store: Store::seeded(now_ms),
+                    store: Store::fresh(now_ms),
                     notice: None,
                 };
             }
             Err(err) => {
                 return Loaded {
-                    store: Store::seeded(now_ms),
+                    store: Store::fresh(now_ms),
                     notice: Some(format!("Couldn't read saved data ({err}); started fresh.")),
                 };
             }
@@ -102,7 +103,7 @@ impl Storage {
     fn quarantine(&self, detail: &str, now_ms: i64) -> Loaded {
         let _ = fs::copy(&self.file, &self.backup);
         Loaded {
-            store: Store::seeded(now_ms),
+            store: Store::fresh(now_ms),
             notice: Some(format!("{detail} Backup: {}", self.backup.display())),
         }
     }
@@ -152,7 +153,16 @@ mod tests {
         let storage = Storage::in_dir(tmp.0.join("data"));
         let loaded = storage.load(demo_now_ms());
         assert!(loaded.notice.is_none());
-        assert!(!loaded.store.notes.is_empty());
+        assert_eq!(loaded.store.notes.len(), 1, "only the welcome page");
+        assert_eq!(loaded.store.notes[0].title, "Welcome to Sol");
+        assert!(
+            loaded.store.todos.is_empty(),
+            "no demo to-dos on a fresh install"
+        );
+        assert!(
+            loaded.store.alarms.is_empty(),
+            "no demo alarms on a fresh install"
+        );
         assert!(!storage.file().exists(), "loading must not create files");
     }
 

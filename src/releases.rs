@@ -51,6 +51,35 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.3.0",
+        tag: "v0.3.0",
+        date: "December 25, 2026",
+        title: "Windows installer & a cleaner start",
+        summary: "A proper Windows installer with Start Menu search, no more console window, and fresh installs that start with just a Welcome page.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Windows installer",
+                items: &[
+                    "Download Sol-0.3.0-Windows-x64-Setup.exe for a proper install: Start Menu shortcut searchable in Windows Search, optional desktop shortcut and an uninstaller.",
+                    "Release builds on Windows are GUI apps now — no terminal window opens behind Sol.",
+                    "The portable Sol-0.3.0-Windows-x64.exe and zip are still available in the release.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Cleaner fresh installs",
+                items: &[
+                    "New installations start with a single Welcome page — no demo notes, pre-filled to-dos or sample alarms.",
+                    "Existing notes, to-dos and alarms are kept when you update; only brand-new data folders get the clean start.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Branding",
+                items: &["The sidebar tagline now reads “Project of Lab's rat division”."],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.2.0",
         tag: "v0.2.0",
         date: "December 25, 2026",

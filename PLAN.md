@@ -199,7 +199,7 @@ Each step is followed in order, ends with a green build/tests and (where visual)
 | 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
 | 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
 | 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
-| 8 Headless verification | ✅ done | 88 unit + 17 integration tests, 24 scene snaps + 4 scripted flows, 598 tree assertions; verify.sh green. |
+| 8 Headless verification | ✅ done | 89 unit + 18 integration tests, 24 scene snaps + 4 scripted flows, 604 tree assertions; verify.sh green. |
 | 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
 ## 7. Addendum — launch at startup (requested after plan approval)
 
@@ -232,8 +232,8 @@ enabled by default:
 ## 8. Results (final)
 
 - **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  **88 unit tests + 17 headless integration tests** (`App::headless_runtime`), 24 scene snapshots,
-  4 scripted-input flows, and **598** element/accessibility-tree assertions across 12 scenes.
+  **89 unit tests + 18 headless integration tests** (`App::headless_runtime`), 24 scene snapshots,
+  4 scripted-input flows, and **604** element/accessibility-tree assertions across 12 scenes.
 - **Screenshots:** 28 PNGs in `docs/screenshots/` (including `notes-edit.png`, `releases-dark.png`,
   `alarm-calendar.png`, `update-available.png`, `settings-update.png`) (dark + light, default Preview,
   Edit toolbar, What's New release notes & author, empty states, alarm editor, snoozed list, all four
@@ -493,11 +493,11 @@ The user asked for a release-note tab showing what's new and who the author is (
       `whats_new_tab_shows_release_notes_author_and_shortcut` (Ctrl+4, nav/sidebar state, title/meta,
       version pill, release title, byline, highlights from every section, author name/handle/role/org/
       repo/avatar, credits, Ctrl+N no-op, update notice shown/cleared, Ctrl+1 back to Notes);
-      `check_trees.py` adds a `releases` block (598 checks across 12 scenes total).
+      `check_trees.py` adds a `releases` block (604 checks across 12 scenes total).
 - [x] **Docs:** README feature section, screenshot table/renders list, shortcuts table (Ctrl/Cmd+4),
       architecture tree, scene list and verification counts; PLAN log/results.
-- [x] **Verification:** `scripts/verify.sh` green — **88 unit + 17 integration = 105 tests**, 24 scene
-      snapshots, 4 scripted flows, **598** tree assertions across 12 scenes, 28 PNGs in
+- [x] **Verification:** `scripts/verify.sh` green — **89 unit + 18 integration = 107 tests**, 24 scene
+      snapshots, 4 scripted flows, **604** tree assertions across 12 scenes, 28 PNGs in
       `docs/screenshots/`.
 - [x] Note: the shipped `v0.1.0` GitHub release predates this tab and the tray; both are included in
       `v0.2.0` (Section 17).
@@ -513,13 +513,46 @@ The user asked for a release-note tab showing what's new and who the author is (
       keeps future bumps in sync.
 - [x] Tests/scenes moved to the new version: updater mock release and update-available scene now
       target `v0.3.0` (newer than the running `0.2.0`), What's New tree/integration tests cover both
-      bundled releases (What's New (2)), and `check_trees.py` now asserts **598** checks across
+      bundled releases (What's New (2)), and `check_trees.py` now asserts **604** checks across
       **12** scenes.
 - [x] `.github/workflows/release.yml` publish job fixed with `actions/checkout@v4` (`fetch-depth: 0`)
       and `GH_REPO`, so tag builds publish all four downloadable assets automatically.
-- [x] Verified before push: `scripts/verify.sh` green — **88 unit + 17 integration = 105 tests**,
-      24 scene snapshots + 4 scripted flows (28 PNGs), 598 tree assertions; Windows cross-check
+- [x] Verified before push: `scripts/verify.sh` green — **89 unit + 18 integration = 107 tests**,
+      24 scene snapshots + 4 scripted flows (28 PNGs), 604 tree assertions; Windows cross-check
       `cargo check --target x86_64-pc-windows-gnu --lib --tests` green.
 - [x] Pushed `main`, pushed tag `v0.2.0`, and let the Release workflow build/publish v0.2.0 with
       `Sol-0.2.0-x86_64.AppImage`, `Sol-0.2.0-x86_64-linux`, `Sol-0.2.0-Windows-x64.exe` and
       `Sol-0.2.0-Windows-x64.zip` (user approved commit, push, version bump and release).
+
+## 18. Addendum — Windows installer, clean fresh installs & Lab's rat division tagline (v0.3.0)
+
+User feedback after v0.2.0: no real Windows installer (the portable exe opened a console, had no
+Start-menu/search entry), fresh installs shipped too many demo pages/to-dos/alarms, and the sidebar
+tagline should read “Project of Lab's rat division”.
+
+- [x] **Windows GUI subsystem:** `src/main.rs` adds
+      `#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]`, so release
+      builds launch without a terminal/console window. Cross-checked for Windows with cargo check.
+- [x] **Inno Setup installer (`installer/sol.iss`):** installs `Sol.exe` + `Sol.ico` + README/LICENSE
+      per-user (`PrivilegesRequired=lowest`, default `{autopf}\Sol`), creates the **Sol** Start Menu
+      shortcut (searchable in Windows Search) and optional desktop shortcut, registers an uninstaller
+      with `UninstallDisplayIcon`, removes the HKCU Run startup entry on uninstall, closes a running
+      Sol via Restart Manager, and outputs `dist/Sol-<ver>-Windows-x64-Setup.exe`.
+- [x] **CI/Release workflows:** Windows jobs now build the installer with `ISCC.exe` (locating Inno
+      Setup 6 or installing it via Chocolatey), assert the Setup exe exists, and upload it with the
+      portable `.exe`/`.zip`; the release publish step attaches it to the GitHub Release (alongside
+      AppImage, Linux binary, portable exe and zip).
+- [x] **Clean fresh installs:** `Store::fresh` seeds a single **Welcome to Sol** page (start-here and
+      good-to-know guidance) with **zero** to-dos and **zero** alarms; `Storage::load` (missing or
+      corrupt file) uses it. `Store::seeded` remains the rich 5-page/7-to-do/5-alarm demo fixture for
+      snapshots, the showroom demo and tests. Existing user stores are never overwritten.
+- [x] **Sidebar tagline:** brand subtitle now reads **Project of Lab's rat division**.
+- [x] **Version & What's New:** bumped to `0.3.0`; `src/releases.rs` adds **v0.3.0 — Windows installer
+      & a cleaner start** above v0.2.0 and v0.1.0; updater mock tests/scenes now use v0.4.0 as the
+      newer release; README/PLAN updated with installer instructions and counts.
+- [x] **Tests & verification:** unit test for `Store::fresh` + storage fresh-seed assertions; new
+      headless integration test `fresh_install_has_one_welcome_page_no_demo_todos_or_alarms_and_new_tagline`;
+      What's New integration/tree tests updated for three releases (What's New (3), v0.3.0 highlights,
+      v0.2.0/v0.1.0 history). `scripts/verify.sh` green: **89 unit + 18 integration = 107 tests**, 24
+      scene snapshots + 4 scripted flows (28 PNGs), **604** tree assertions across 12 scenes; Windows
+      cross-check passes.

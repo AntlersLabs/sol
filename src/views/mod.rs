@@ -308,7 +308,7 @@ fn brand(s: &State, p: &Palette) -> El {
                 .gap(1.0)
                 .child(text("Sol").font(WORKSPACE).color(p.text))
                 .child(
-                    text("Notes · To-dos · Alarms")
+                    text("Project of Lab's rat division")
                         .font(CAPTION)
                         .color(p.text_tertiary),
                 ),

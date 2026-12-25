@@ -327,8 +327,37 @@ impl Store {
         }
     }
 
-    /// First-run content: a welcome note that doubles as a Markdown showcase, a handful of
-    /// realistic to-dos and alarms covering every priority.
+    /// Fresh-install content: just one welcome page explaining the basics. No demo to-dos or
+    /// alarms are pre-filled — real sessions start clean (Store::seeded is the demo fixture).
+    pub fn fresh(now_ms: i64) -> Self {
+        let mut s = Store::empty();
+        s.notes.push(Note {
+            id: 1,
+            title: "Welcome to Sol".into(),
+            body: "Sol keeps your notes, to-dos and alarms in one calm place.
+
+## Start here
+- Write in **Notes** — choose **Edit** to format text with the toolbar and shortcuts, then switch back to **Preview**.
+- Add a **to-do** and give it a priority that fits.
+- Set an **alarm** with its own sound, date or repeat days.
+
+## Good to know
+- Closing the window hides Sol in the system tray, so alarms keep ringing.
+- Press **Ctrl+Shift+P** to switch between Preview and Edit in Notes.
+- Check **What's New** for release notes and credits.
+"
+                .into(),
+            pinned: true,
+            created_ms: now_ms,
+            updated_ms: now_ms,
+        });
+        s.next_id = 2;
+        s
+    }
+
+    /// Demo fixture content: a rich welcome note plus sample notes, to-dos and alarms covering
+    /// every priority. Used by headless snapshots, the demo showcase and tests — never by real
+    /// first-run sessions.
     pub fn seeded(now_ms: i64) -> Self {
         let mut s = Store::empty();
         let min = 60_000i64;
@@ -903,6 +932,25 @@ pub fn long_month_name(month: u32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_store_starts_with_one_welcome_page_and_no_demo_data() {
+        let s = Store::fresh(demo_now_ms());
+        assert_eq!(s.notes.len(), 1);
+        assert_eq!(s.notes[0].title, "Welcome to Sol");
+        assert!(s.notes[0].pinned);
+        assert!(
+            s.todos.is_empty(),
+            "fresh installs should not ship demo to-dos"
+        );
+        assert!(
+            s.alarms.is_empty(),
+            "fresh installs should not ship demo alarms"
+        );
+        assert_eq!(s.next_id, 2);
+        let mut copy = s.clone();
+        assert!(!copy.repair(), "fresh store must already be valid");
+    }
 
     #[test]
     fn seeded_store_has_content_for_every_area_and_all_priorities() {

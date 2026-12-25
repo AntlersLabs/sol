@@ -1370,7 +1370,11 @@ fn autosave_writes_to_disk_after_debounce_and_reloads() {
     );
     let first = storage.load(now);
     assert!(first.notice.is_none());
-    assert_eq!(first.store.notes.len(), 6);
+    assert_eq!(
+        first.store.notes.len(),
+        2,
+        "one welcome page plus the new page"
+    );
     let new_id = rt.state.store.notes.last().unwrap().id;
     assert_eq!(first.store, rt.state.store);
 
@@ -1393,6 +1397,58 @@ fn autosave_writes_to_disk_after_debounce_and_reloads() {
     let reloaded = State::with_storage_and_clock(storage.clone(), now + 5_000);
     assert_eq!(reloaded.store, second.store);
     assert!(reloaded.note_draft(new_id).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fresh_install_has_one_welcome_page_no_demo_todos_or_alarms_and_new_tagline() {
+    let dir = std::env::temp_dir().join(format!("sol-it-fresh-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let storage = Storage::in_dir(&dir);
+    let state = State::with_storage_and_clock(storage.clone(), local_ms(2026, 12, 25, 8, 30, 0));
+    assert_eq!(
+        state.store.notes.len(),
+        1,
+        "fresh install: one welcome page only"
+    );
+    assert_eq!(state.store.notes[0].title, "Welcome to Sol");
+    assert!(
+        state.store.todos.is_empty(),
+        "no demo to-dos on a fresh install"
+    );
+    assert!(
+        state.store.alarms.is_empty(),
+        "no demo alarms on a fresh install"
+    );
+    assert_eq!(state.selected_note, Some(1));
+    assert!(state.store.settings.close_to_tray);
+
+    let mut rt = start(state);
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "nav-notes").expect("nav-notes")),
+        "Notes (1)"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "nav-todos").expect("nav-todos")),
+        "To-dos (0)"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "nav-alarms").expect("nav-alarms")),
+        "Alarms (0)"
+    );
+    assert!(by_key(&tree, "page-1").is_some());
+    assert!(by_key(&tree, "page-2").is_none(), "no extra seeded pages");
+    assert!(
+        contains_text(&tree, "Project of Lab's rat division"),
+        "sidebar tagline should be the Lab's rat division credit"
+    );
+    assert!(!contains_text(&tree, "Notes · To-dos · Alarms"));
+    assert!(
+        contains_text(&tree, "Start here") && contains_text(&tree, "Good to know"),
+        "welcome page should guide a fresh install"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1497,20 +1553,20 @@ fn wait_for_update(rt: &mut Runtime<State>, done: impl Fn(UpdatePhase) -> bool) 
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.3.0-Windows-x64.exe",
+            "Sol-0.4.0-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.3.0-x86_64-linux",
+            "Sol-0.4.0-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.3.0",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.3.0",
+            "tag_name": "v0.4.0",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.4.0",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1558,8 +1614,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error
     );
     let info = rt.state.update.info.clone().expect("update info");
-    assert_eq!(info.tag, "v0.3.0");
-    assert_eq!(info.version, "0.3.0");
+    assert_eq!(info.tag, "v0.4.0");
+    assert_eq!(info.version, "0.4.0");
     assert_eq!(info.asset_name, asset_name);
     assert_eq!(info.asset_size, payload.len() as u64);
 
@@ -1569,8 +1625,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     let button = by_key(&tree, "update-install").expect("Update button in a11y tree");
     assert_eq!(button.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(button), "Update to v0.3.0");
-    assert!(contains_text(&tree, "Update v0.3.0 available"));
+    assert_eq!(name_of(button), "Update to v0.4.0");
+    assert!(contains_text(&tree, "Update v0.4.0 available"));
 
     // Settings shows the update section with the same status and its own action button.
     rt.click("open-settings");
@@ -1578,7 +1634,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     assert_eq!(
         name_of(by_key(&tree, "update-status").expect("update status")),
-        "Sol v0.3.0 is available."
+        "Sol v0.4.0 is available."
     );
     let settings_button = by_key(&tree, "update-install-settings").expect("settings update button");
     assert_eq!(
@@ -1915,63 +1971,75 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (two bundled releases: v0.2.0 and v0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (three bundled releases: 0.3.0, 0.2.0, 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.3.0").is_some());
     assert!(rt.find("release-0.2.0").is_some());
     assert!(rt.find("release-0.1.0").is_some());
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (2)");
+    assert_eq!(name_of(nav), "What's New (3)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
-    // Newest release headline, date, version pill, summary, byline and the older release below.
+    // Newest release headline, date, version pill, summary, byline and older releases below.
     assert_eq!(
         name_of(by_key(&tree, "releases-title").expect("releases title")),
         "What's New"
     );
     assert!(contains_text(
-        by_key(&tree, "release-tag-0.2.0").expect("version pill"),
+        by_key(&tree, "release-tag-0.3.0").expect("version pill"),
+        "v0.3.0"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.3.0").expect("release title")),
+        "Windows installer & a cleaner start"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.3.0").expect("release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.3.0"));
+    assert!(contains_text(&tree, "You're running Sol v0.3.0"));
+    assert!(contains_text(
+        &tree,
+        "A proper Windows installer with Start Menu search"
+    ));
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.2.0").expect("previous version pill"),
         "v0.2.0"
     ));
     assert_eq!(
-        name_of(by_key(&tree, "release-title-0.2.0").expect("release title")),
+        name_of(by_key(&tree, "release-title-0.2.0").expect("previous release title")),
         "Background alarms & What's New"
     );
     assert_eq!(
-        name_of(by_key(&tree, "release-author-line-0.2.0").expect("release byline")),
+        name_of(by_key(&tree, "release-author-line-0.2.0").expect("previous release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.2.0"));
-    assert!(contains_text(&tree, "You're running Sol v0.2.0"));
     assert!(contains_text(
-        &tree,
-        "Alarms now keep ringing after the window is closed"
-    ));
-    assert!(contains_text(
-        by_key(&tree, "release-tag-0.1.0").expect("older version pill"),
+        by_key(&tree, "release-tag-0.1.0").expect("first version pill"),
         "v0.1.0"
     ));
     assert_eq!(
-        name_of(by_key(&tree, "release-title-0.1.0").expect("older release title")),
+        name_of(by_key(&tree, "release-title-0.1.0").expect("first release title")),
         "First release"
     );
-    assert_eq!(
-        name_of(by_key(&tree, "release-author-line-0.1.0").expect("older release byline")),
-        "By Fahad Bhuiyan"
-    );
 
-    // What's new highlights from the new release and the carried-over v0.1.0 highlights.
+    // What's new highlights from v0.3.0 and the carried-over v0.2.0 / v0.1.0 notes.
     for needle in [
+        "Download Sol-0.3.0-Windows-x64-Setup.exe for a proper install",
+        "Release builds on Windows are GUI apps now — no terminal window opens behind Sol.",
+        "New installations start with a single Welcome page",
+        "The sidebar tagline now reads",
         "Closing the window hides Sol in the system tray instead of quitting",
-        "Tray menu with Open Sol, Mute alarm sounds and Quit Sol",
         "New What's New tab in the sidebar (or Ctrl+4)",
+        "Closing the window hides Sol in the system tray instead of quitting",
         "Author card credits Fahad Bhuiyan (@eXeis-ixt)",
-        "Release workflow now checks out the repository",
         "Formatted Preview opens by default",
         "Four priorities — Low, Medium, High and Critical",
         "Calendar date picker for one-shot alarms",
@@ -2002,10 +2070,10 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     // When a newer release is known, the tab points to it above the bundled notes.
     rt.update(|s, tx| {
         s.update.info = Some(sol::updater::UpdateInfo {
-            tag: "v0.3.0".into(),
-            version: "0.3.0".into(),
-            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.3.0".into(),
-            asset_name: "Sol-0.3.0-x86_64-linux".into(),
+            tag: "v0.4.0".into(),
+            version: "0.4.0".into(),
+            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.4.0".into(),
+            asset_name: "Sol-0.4.0-x86_64-linux".into(),
             asset_url: "https://example.invalid/Sol".into(),
             asset_size: 10,
             asset_digest: None,
@@ -2018,7 +2086,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     rt.frame(DT);
     let tree = rt.accessibility_json();
     let notice = by_key(&tree, "release-update-notice").expect("update notice");
-    assert!(contains_text(notice, "v0.3.0 is available"));
+    assert!(contains_text(notice, "v0.4.0 is available"));
     assert!(contains_text(notice, "A newer release is ready to install"));
     rt.update(|s, tx| {
         s.update.info = None;

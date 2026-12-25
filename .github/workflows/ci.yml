@@ -93,6 +93,30 @@ jobs:
         env:
           SOL_UPDATE_REPO: ${{ github.repository }}
         run: cargo build --release
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content Cargo.toml | Select-String '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $iscc) { throw "Inno Setup compiler (ISCC.exe) was not found" }
+          & $iscc "installer\sol.iss" "/DAppVersion=$version"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $setup = "dist\Sol-$version-Windows-x64-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "Expected installer $setup was not created" }
+          Get-Item $setup | Format-Table Name, Length
+
       - name: Package Sol.exe
         shell: pwsh
         run: |
@@ -112,4 +136,5 @@ jobs:
           path: |
             dist/Sol-*-Windows-x64.exe
             dist/Sol-*-Windows-x64.zip
+            dist/Sol-*-Windows-x64-Setup.exe
           if-no-files-found: error
