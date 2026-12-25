@@ -20,13 +20,13 @@ cadence, loudness and colour.
 | ![Critical alarm ringing](docs/screenshots/ring-critical.png) | ![Update banner](docs/screenshots/update-available.png) |
 | **What's New — release notes & author** | **Settings** |
 | ![What's New tab](docs/screenshots/releases-dark.png) | ![Settings](docs/screenshots/settings-dark.png) |
-| **Page groups** | **Update available** |
-| ![Page groups in the sidebar](docs/screenshots/groups-dark.png) | ![Update banner](docs/screenshots/update-available.png) |
+| **Page groups** | **Clickable links in Preview** |
+| ![Page groups in the sidebar](docs/screenshots/groups-dark.png) | ![Clickable links in Preview](docs/screenshots/links-dark.png) |
 
 More renders live in [`docs/screenshots/`](docs/screenshots): light theme, empty states, the alarm
 editor, **the calendar date picker (`alarm-calendar.png`)**, **the Edit toolbar with its `kbd`
-shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.png`)**,
-**the What's New release-notes tab (`releases-dark.png`)**, **update available banner (`update-available.png`) and update settings
+shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.png`)**, **clickable links and copyable Preview
+(`links-dark.png`)**, **the What's New release-notes tab (`releases-dark.png`)**, **update available banner (`update-available.png`) and update settings
 (`settings-update.png`)**, snoozed state, every ringing priority, settings and scripted flows.
 
 ## Features
@@ -74,6 +74,18 @@ shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.
 - **Preview renderer:** a small Markdown subset — `#`, `##`, `###` headings, paragraphs, `---` rules,
   `-`/`*` bullets, `1.` numbered lists, `- [ ]`/`- [x]` checklists, `>` quotes, fenced code blocks, and
   inline `**bold**`, `*italic*`, `` `code` `` including nesting (`***bold italic***`, bold with code).
+- **Clickable links in Preview:** bare `http://` and `https://` URLs in the text, Markdown
+  `[label](url)` links and `mailto:` addresses are real links — accent-coloured with an underline,
+  showing the destination on hover with Open Link / Copy Link on right-click. Clicking opens the
+  link in your default browser (or mail app); links inside bold/italic/list/heading text work too,
+  and non-web schemes or URLs inside code spans stay literal.
+- **Selectable, copyable Preview:** drag across paragraphs (the whole preview is one selection
+  group), double-click a word, triple-click a paragraph or press `Ctrl/Cmd+A` to select everything;
+  `Ctrl/Cmd+C` copies clean text with blank lines between blocks and list prefixes (`- `, `1. `,
+  `- [ ] `, `- [x] `). Code blocks and inline code are selectable too.
+- **Long notes scroll in Edit:** the Edit body grows with its content (minimum 420 pt) instead of
+  clipping inside a fixed-height box, so the page scrolls with the mouse wheel and the view follows
+  the caret while typing at the bottom of a long note.
 - Seamless Notion-like page: icon tile, large title field, multi-line body, updated time, word count
   and a current-mode label (`Preview` / `Editing`).
 - Debounced autosave while you type; edits from drafts sync into the store on every poll.
@@ -155,11 +167,12 @@ shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+4`) shows the bundled release notes for
-  the running build, newest first. Six releases are bundled: **v0.4.1** (Windows update-check TLS
-  fix, reorderable pages & groups), **v0.4.0** (page groups in the sidebar), **v0.3.1** (actionable
-  alarm notifications, SOL icon everywhere, clean custom Windows title bar), **v0.3.0** (Windows
-  installer, cleaner fresh installs, new tagline), **v0.2.0** (background alarms & system tray,
-  What's New tab, fixes) and **v0.1.0** (first release).
+  the running build, newest first. Seven releases are bundled: **v0.4.2** (clickable links,
+  selectable/copyable Preview, scrollable Edit & SignPath signing pipeline), **v0.4.1** (Windows
+  update-check TLS fix, reorderable pages & groups), **v0.4.0** (page groups in the sidebar),
+  **v0.3.1** (actionable alarm notifications, SOL icon everywhere, clean custom Windows title bar),
+  **v0.3.0** (Windows installer, cleaner fresh installs, new tagline), **v0.2.0** (background alarms
+  & system tray, What's New tab, fixes) and **v0.1.0** (first release).
 - **Author card** at the top: round initials avatar, name **Fahad Bhuiyan**, role **Author &
   maintainer**, handle **@eXeis-ixt**, **AntlersLabs** and the repository
   `github.com/AntlersLabs/sol`; each release also carries its own `By …` byline and a closing credits
@@ -270,10 +283,10 @@ you are on v0.3.1 or v0.4.0 on Windows, install v0.4.1 once manually, then in-ap
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.4.1`), commit, then push a tag
-`v0.4.1` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.4.1-x86_64.AppImage`, `Sol-0.4.1-x86_64-linux`, the Windows installer
-`Sol-0.4.1-Windows-x64-Setup.exe`, the portable `Sol-0.4.1-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.4.2`), commit, then push a tag
+`v0.4.2` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.4.2-x86_64.AppImage`, `Sol-0.4.2-x86_64-linux`, the Windows installer
+`Sol-0.4.2-Windows-x64-Setup.exe`, the portable `Sol-0.4.2-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and show the Update button.
 
 ## Architecture
@@ -414,8 +427,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.4.1-x86_64.AppImage  (~23 MB, self-contained)
-# → dist/Sol-0.4.1-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.4.2-x86_64.AppImage  (~23 MB, self-contained)
+# → dist/Sol-0.4.2-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -424,8 +437,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.4.1-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.4.1-x86_64.AppImage
+./dist/Sol-0.4.2-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.4.2-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -443,8 +456,9 @@ environment variable), not its temporary mount path.
   duplicate “Sol” title in the top-left corner. Linux also gets the window icon via `set_app_icon`.
 - **No console window:** CI checks the PE optional header of `sol.exe` and fails unless Subsystem is
   `2` (Windows GUI).
-- **Code signing (SignPath Foundation):** Windows up to **v0.4.1** ships unsigned, so Windows
-  **Smart App Control** blocks the download (“could not verify its publisher”). The Release workflow
+- **Code signing (SignPath Foundation):** Windows releases up to **v0.4.1** — and any later build
+  made before SignPath is configured — ship unsigned, so Windows **Smart App Control** blocks the
+  download (“could not verify its publisher”). The Release workflow
   is wired to sign Windows artifacts through the free **SignPath Foundation** OSS program: request 1
   signs `Sol.exe` and Inno Setup's engine/uninstaller, the installer is then compiled with that
   signed engine (so its temporary self-copy and the installed uninstaller are signed too; signing
@@ -466,20 +480,20 @@ environment variable), not its temporary mount path.
   `install-setup` when signing is configured), which invokes `ISCC.exe installer\sol.iss
   /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner doesn't already have
   it) and packages the portable
-  `Sol-0.4.1-Windows-x64.exe` + `Sol-0.4.1-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.4.2-Windows-x64.exe` + `Sol-0.4.2-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.4.1-x86_64.AppImage`, `Sol-0.4.1-x86_64-linux`); screenshots artifact |
-| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.4.1-Windows-x64-Setup.exe`, `Sol-0.4.1-Windows-x64.exe`, `Sol-0.4.1-Windows-x64.zip`) |
+| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.4.2-x86_64.AppImage`, `Sol-0.4.2-x86_64-linux`); screenshots artifact |
+| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.4.2-Windows-x64-Setup.exe`, `Sol-0.4.2-Windows-x64.exe`, `Sol-0.4.2-Windows-x64.zip`) |
 | `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in), signs the Windows exe/uninstaller-engine/installer through SignPath when configured (`docs/SIGNPATH.md`), and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
 
 The CI workflow runs on every push and uploads build artifacts to the Actions run page; the Release
 workflow runs on a `v*` tag (or manual **Release** dispatch) and publishes those files as downloadable
-GitHub Release assets. `v0.4.1` is the latest release (after `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+GitHub Release assets. `v0.4.2` is the latest release (after `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -498,32 +512,34 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 113 tests, 25 scene snapshots, 4 scripted flows, 712 tree assertions
+# one-shot full check: fmt, clippy, 115 tests, 26 scene snapshots, 4 scripted flows, 773 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `groups`, `preview`, `light`, `todos`, `todos-light`, `todos-empty`, `alarms`,
+Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`, `todos`, `todos-light`, `todos-empty`, `alarms`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
 `ring-high`, `ring-critical`, `settings`, `settings-light`, `empty`, `update-available`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 92 unit tests (model incl. **fresh vs demo store, page groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 93 unit tests (model incl. **fresh vs demo store, page groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
-  incl. italic/nested styles, app state incl. to-do priorities/sorting/reordering, **formatting
+  incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
-  version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**) + 21 headless integration
+  version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**) + 22 headless integration
   tests on `App::headless_runtime`:
   **page groups (create via New group dialog + validation/Esc, new page in group, move via picker,
   create group from picker, rename, collapse/expand, search across collapsed groups, move to
   Ungrouped, delete group keeping pages)**, **reordering sidebar pages within a group and groups
   among each other via arrow buttons (order persistence, pinned boundaries, no controls while
-  searching)**,
+  searching)**, **Preview links (markdown and bare URL click → URL request, accessible link nodes),
+  drag-select across paragraphs + Ctrl/Cmd+C to a memory clipboard, Ctrl/Cmd+A whole-preview copy
+  with list prefixes, long Edit body wheel scroll and caret-follow typing**,
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
-  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (six releases, release
+  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (seven releases, release
   highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
   (Snooze 5 min / Dismiss control the ringing alarm, body click opens the hidden window, tray alarm
   commands)**, notes CRUD/search/typing, **notes opening in Preview by default,
@@ -543,7 +559,7 @@ Registered scenes: `notes`, `notes-edit`, `groups`, `preview`, `light`, `todos`,
   up-to-date / 404 error paths against a local mock GitHub API. All green.
 - **`scripts/verify.sh`:** renders every scene to `docs/screenshots/`, runs four scripted input replays
   (typing a page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling and saving an alarm;
-  snoozing a ringing alarm) and asserts **712** a11y/element-tree checks across 13 scenes with
+  snoozing a ringing alarm) and asserts **773** a11y/element-tree checks across 14 scenes with
   `scripts/check_trees.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
@@ -567,6 +583,13 @@ Registered scenes: `notes`, `notes-edit`, `groups`, `preview`, `light`, `todos`,
 - **Windows installer:** `installer/sol.iss` is compiled by Inno Setup in the Windows CI and Release
   jobs; CI asserts the `Sol-<ver>-Windows-x64-Setup.exe` file exists and uploads/publishes it with the
   portable exe and zip. Release builds use the Windows GUI subsystem so no console window opens.
+- **Preview links, copy & editor scrolling (v0.4.2):** unit tests cover Markdown/bare URL parsing,
+  punctuation trimming and non-web/code-span exclusion; the headless integration test
+  `notes_preview_links_copy_selection_and_scrollable_editor` clicks both link forms, drag-selects
+  across paragraphs and copies via a memory clipboard, checks Ctrl/Cmd+A copies list prefixes,
+  wheel-scrolls a 70-line Edit body and verifies typing at the end scrolls the page to keep the
+  caret in view. The new `links` scene renders `links-dark.png` (four clickable links, code span,
+  quote and list) and its tree assertions; inspect the screenshot for accent/underline styling.
 - **Code signing wiring (prepared, awaiting SignPath Foundation approval):** `release.yml`,
   `.github/actions/signpath/action.yml`, `scripts/windows-installer.ps1`, `installer/sol.iss` and
   `signpath/*.xml` contain the two-request signing path for `Sol.exe` + Inno engine + installer,
@@ -574,12 +597,12 @@ Registered scenes: `notes`, `notes-edit`, `groups`, `preview`, `light`, `todos`,
   is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
   must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
   App Control acceptance of a signed release remains to be confirmed on a Windows host.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.4.1-x86_64.AppImage` (24 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.4.2-x86_64.AppImage` (24 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at
   the AppImage file itself. The GitHub workflows automate both this packaging and the Windows build;
-  the CI workflow ran green on GitHub and the `v0.4.1` release assets are built by the Release workflow's
+  the CI workflow ran green on GitHub and the `v0.4.2` release assets are built by the Release workflow's
   Linux and Windows jobs (with `release.yml` checking out the repo before publishing).
 
 **Windows:** the Windows-specific app code is startup registration in `src/autostart.rs`

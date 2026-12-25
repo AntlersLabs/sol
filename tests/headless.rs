@@ -1968,6 +1968,210 @@ fn notes_formatting_toolbar_kbd_hints_and_shortcuts() {
 }
 
 #[test]
+fn notes_preview_links_copy_selection_and_scrollable_editor() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    let id = rt.state.selected_note.unwrap();
+    let body = "# SignPath apply\n\nApply at **https://signpath.org/apply** now.\n\n[Docs link](https://example.com/docs)\n\nFirst paragraph for copying.\n\nSecond paragraph for copying.\n\n- [ ] todo item\n- bullet item\n\n`inline code`";
+    rt.update(|s, tx| {
+        s.note_drafts.get_mut(&id).unwrap().body.replace_text(body);
+        s.note_preview = true;
+        tx.instant();
+    });
+    rt.frame(DT);
+    rt.frame(DT);
+
+    // Preview exposes both markdown and bare-URL links as accessible link nodes.
+    let tree = rt.accessibility_json();
+    let bare = by_key(&tree, "https://signpath.org/apply").expect("bare URL link node");
+    assert_eq!(bare.get("role").and_then(Value::as_str), Some("link"));
+    assert_eq!(
+        bare.get("url").and_then(Value::as_str),
+        Some("https://signpath.org/apply")
+    );
+    let docs = by_key(&tree, "https://example.com/docs").expect("markdown link node");
+    assert_eq!(docs.get("role").and_then(Value::as_str), Some("link"));
+    assert_eq!(name_of(docs), "Docs link");
+    assert_eq!(
+        docs.get("url").and_then(Value::as_str),
+        Some("https://example.com/docs")
+    );
+
+    // Clicking a markdown link opens it (click the link node's own center).
+    let center = |node: &Value| -> (f32, f32) {
+        let b = node
+            .get("bounds")
+            .and_then(Value::as_array)
+            .expect("link bounds");
+        (
+            b[0].as_f64().unwrap() as f32 + b[2].as_f64().unwrap() as f32 * 0.5,
+            b[1].as_f64().unwrap() as f32 + b[3].as_f64().unwrap() as f32 * 0.5,
+        )
+    };
+    let (dx, dy) = center(docs);
+    rt.pointer_move(dx, dy);
+    rt.pointer_down(dx, dy);
+    rt.pointer_up(dx, dy);
+    rt.frame(DT);
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/docs"]);
+
+    // Clicking the bold bare URL inside a sentence opens it too.
+    let (bx, by) = center(bare);
+    rt.pointer_move(bx, by);
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    rt.frame(DT);
+    assert_eq!(rt.take_url_requests(), vec!["https://signpath.org/apply"]);
+
+    // Drag-select across two preview paragraphs (selection group) and copy with Ctrl/Cmd+C.
+    let r3 = rt.presented("preview-block-3").expect("paragraph 1").0;
+    let r4 = rt.presented("preview-block-4").expect("paragraph 2").0;
+    let (sx, sy) = (r3[0] + 2.0, r3[1] + r3[3] * 0.5);
+    let (ex, ey) = (r4[0] + r4[2] - 2.0, r4[1] + r4[3] * 0.5);
+    rt.pointer_move(sx, sy);
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx + 40.0, sy);
+    rt.frame(DT);
+    rt.pointer_move(ex, ey);
+    rt.frame(DT);
+    rt.pointer_up(ex, ey);
+    rt.frame(DT);
+    let selected = rt.selected_text().expect("drag selection in Preview");
+    assert!(
+        selected.contains("First paragraph for copying.")
+            && selected.contains("Second paragraph for copying."),
+        "drag selection should span preview paragraphs: {selected:?}"
+    );
+    rt.key(KeyEvent {
+        key: Key::Command('c'),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+    let copied = board
+        .content()
+        .expect("Ctrl/Cmd+C should copy preview selection")
+        .text()
+        .to_owned();
+    assert!(copied.contains("First paragraph for copying."));
+    assert!(copied.contains("Second paragraph for copying."));
+
+    // Ctrl/Cmd+A selects the whole preview selection group and copies list prefixes too.
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+    let all = rt.selected_text().expect("Cmd+A preview selection");
+    for needle in [
+        "SignPath apply",
+        "https://signpath.org/apply",
+        "First paragraph for copying.",
+        "Second paragraph for copying.",
+        "- [ ] todo item",
+        "- bullet item",
+    ] {
+        assert!(
+            all.contains(needle),
+            "whole preview selection misses {needle:?}: {all:?}"
+        );
+    }
+
+    // Edit mode: the body editor grows with its text and the page scrolls by mouse wheel.
+    rt.click("mode-write");
+    rt.frame(DT);
+    let long_body = (0..70)
+        .map(|i| format!("Line {i} of the long note with enough words to wrap across the page."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    rt.update(|s, tx| {
+        s.note_drafts
+            .get_mut(&id)
+            .unwrap()
+            .body
+            .replace_text(&long_body);
+        tx.instant();
+    });
+    rt.frame(DT);
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    let scroll_node = by_key(&tree, "notes-scroll").expect("notes-scroll");
+    let scroll_vals = scroll_node
+        .get("scroll")
+        .and_then(Value::as_array)
+        .expect("notes-scroll exposes scroll offset and max");
+    let max_scroll = scroll_vals[2].as_f64().unwrap();
+    assert!(
+        max_scroll > 500.0,
+        "long edit body should make the page scrollable, max={max_scroll}"
+    );
+
+    let scroll_rect = rt.presented("notes-scroll").expect("scroll viewport").0;
+    let body_rect = rt.presented("note-body").expect("editor body").0;
+    let wheel_y = (body_rect[1] + 30.0).clamp(
+        scroll_rect[1] + 30.0,
+        scroll_rect[1] + scroll_rect[3] - 30.0,
+    );
+    let wheel_x = body_rect[0] + body_rect[2] * 0.5;
+    rt.pointer_move(wheel_x, wheel_y);
+    rt.wheel(wheel_x, wheel_y, -300.0);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let tree = rt.accessibility_json();
+    let after_wheel = by_key(&tree, "notes-scroll")
+        .unwrap()
+        .get("scroll")
+        .and_then(Value::as_array)
+        .unwrap()[1]
+        .as_f64()
+        .unwrap();
+    assert!(
+        after_wheel > 0.0,
+        "mouse wheel over the edit body should scroll the page, offset={after_wheel}"
+    );
+
+    // Typing at the end keeps the caret (and page scroll) in view.
+    rt.update(|s, tx| {
+        let body = &mut s.note_drafts.get_mut(&id).unwrap().body;
+        let end = body.text.len();
+        body.set_caret(end);
+        tx.focus("note-body", false);
+        tx.instant();
+    });
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    press_enter(&mut rt);
+    type_text(&mut rt, "Last line");
+    for _ in 0..15 {
+        rt.frame(DT);
+    }
+    assert!(
+        rt.state
+            .note_draft(id)
+            .unwrap()
+            .body
+            .text
+            .ends_with("\nLast line"),
+        "typed text lands at the end of the edit body"
+    );
+    let tree = rt.accessibility_json();
+    let after_typing = by_key(&tree, "notes-scroll")
+        .unwrap()
+        .get("scroll")
+        .and_then(Value::as_array)
+        .unwrap()[1]
+        .as_f64()
+        .unwrap();
+    assert!(
+        after_typing > after_wheel + 100.0,
+        "typing at the end should scroll the edit page down: {after_wheel} -> {after_typing}"
+    );
+}
+
+#[test]
 fn sidebar_pages_and_groups_can_be_reordered_with_arrow_buttons() {
     let mut rt = demo();
     rt.frame(0.0);
@@ -2198,11 +2402,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (six bundled releases: 0.4.1 … 0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (seven bundled releases: 0.4.2 … 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.4.2").is_some());
     assert!(rt.find("release-0.4.1").is_some());
     assert!(rt.find("release-0.4.0").is_some());
     assert!(rt.find("release-0.3.1").is_some());
@@ -2212,7 +2417,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (6)");
+    assert_eq!(name_of(nav), "What's New (7)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -2222,19 +2427,35 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         "What's New"
     );
     assert!(contains_text(
-        by_key(&tree, "release-tag-0.4.1").expect("version pill"),
+        by_key(&tree, "release-tag-0.4.2").expect("v0.4.2 version pill"),
+        "v0.4.2"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.4.2").expect("v0.4.2 release title")),
+        "Clickable links & scrollable editor"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.4.2").expect("v0.4.2 release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.4.2"));
+    assert!(contains_text(&tree, "You're running Sol v0.4.2"));
+    assert!(contains_text(
+        &tree,
+        "Preview links now open in your browser, Preview text can be selected and copied"
+    ));
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.4.1").expect("v0.4.1 version pill"),
         "v0.4.1"
     ));
     assert_eq!(
-        name_of(by_key(&tree, "release-title-0.4.1").expect("release title")),
+        name_of(by_key(&tree, "release-title-0.4.1").expect("v0.4.1 release title")),
         "Windows update fix & page reordering"
     );
     assert_eq!(
-        name_of(by_key(&tree, "release-author-line-0.4.1").expect("release byline")),
+        name_of(by_key(&tree, "release-author-line-0.4.1").expect("v0.4.1 release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.4.1"));
-    assert!(contains_text(&tree, "You're running Sol v0.4.1"));
     assert!(contains_text(
         &tree,
         "Fixes the Windows update-check TLS error, and pages and groups can now be reordered"
@@ -2302,6 +2523,10 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
 
     // What's new highlights from v0.3.0 and the carried-over v0.2.0 / v0.1.0 notes.
     for needle in [
+        "Bare https:// and http:// URLs plus Markdown [label](url) and mailto: links are now clickable",
+        "Preview text is selectable: drag across paragraphs",
+        "The Edit body grows with the note and the page scrolls with the mouse wheel",
+        "The Windows release pipeline is wired for SignPath Foundation signing",
         "Pages can be reordered up or down inside their group",
         "Groups can be moved up or down among the other groups",
         "Manual order is saved with your data",

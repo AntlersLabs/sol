@@ -199,7 +199,7 @@ Each step is followed in order, ends with a green build/tests and (where visual)
 | 5 To-dos | ✅ done | Add/toggle/filter/edit/delete/clear, progress meter; headless flow green. |
 | 6 Alarms UI & ringing | ✅ done | List, editor modal, 4 priority ring overlays, snooze/dismiss queue; lifecycle tests green. |
 | 7 Settings & polish | ✅ done | Settings modal, shortcuts, a11y states/roles, toasts, save status. |
-| 8 Headless verification | ✅ done | 92 unit + 21 integration tests, 25 scene snaps + 4 scripted flows, 712 tree assertions; verify.sh green. |
+| 8 Headless verification | ✅ done | 93 unit + 22 integration tests, 26 scene snaps + 4 scripted flows, 773 tree assertions; verify.sh green. |
 | 9 Docs, packaging, release | ✅ done | README, CI, icon, install script; release built (52 MB) and installed; real launch smoke passed. |
 ## 7. Addendum — launch at startup (requested after plan approval)
 
@@ -232,9 +232,9 @@ enabled by default:
 ## 8. Results (final)
 
 - **Verification:** `scripts/verify.sh` green — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  **92 unit tests + 21 headless integration tests** (`App::headless_runtime`), 25 scene snapshots,
-  4 scripted-input flows, and **712** element/accessibility-tree assertions across 13 scenes.
-- **Screenshots:** 29 PNGs in `docs/screenshots/` (including `notes-edit.png`, `groups-dark.png`, `releases-dark.png`,
+  **93 unit tests + 22 headless integration tests** (`App::headless_runtime`), 25 scene snapshots,
+  4 scripted-input flows, and **773** element/accessibility-tree assertions across 14 scenes.
+- **Screenshots:** 30 PNGs in `docs/screenshots/` (including `notes-edit.png`, `links-dark.png`, `groups-dark.png`, `releases-dark.png`,
   `alarm-calendar.png`, `update-available.png`, `settings-update.png`) (dark + light, default Preview,
   Edit toolbar, What's New release notes & author, empty states, alarm editor, snoozed list, all four
   ringing priorities, settings with startup toggle, and 4 scripted flows).
@@ -730,3 +730,45 @@ SignPath Foundation (free OSS code signing).
 - [ ] **Pending user / external:** submit SignPath Foundation application, get project approved,
       configure SignPath artifact configs + GitHub variables/secret, then dry-run a signed release
       and confirm SAC allows it on Windows. Current v0.4.1 release remains unsigned/blocked by SAC.
+
+
+## 24. Addendum — Preview links, copyable text & scrollable Edit (v0.4.2)
+
+User screenshot and feedback: “in the edit page it's not scrollable and in the preview page nothing is
+clickable (links) and selectable to copy. fix it please”.
+
+- [x] **Edit scroll root cause:** the Edit body used a fixed 420 pt text_input, which clipped long
+      content inside its own box (outer scroll max was only ~33 pt). Changed to a minimum height
+      (min_h(420.0)) so the editor grows with its text; the page scrolls with the mouse wheel and
+      Rune's caret-follow scrolls the page while typing at the bottom of a long note.
+- [x] **Markdown links (src/markdown.rs):** added InlineLink { start, end, url } and
+      Inline.links. Tokenizer recognises [label](url) links (balanced brackets/parens; http, https
+      and mailto only) and bare http(s):// URLs (stops before whitespace, emphasis stars,
+      brackets/quotes; trims trailing sentence punctuation and unbalanced closing parens; keeps
+      balanced parens in URLs). Link labels are parsed recursively for emphasis; code spans never
+      become links; unsupported schemes and relative targets stay literal. Unit test
+      inline_links_bare_and_markdown_links.
+- [x] **Preview UI (src/views/notes.rs):** links get accent-coloured underlined spans and Rune
+      Link objects (hover/pressed accent paints, href for the default Open Link / Copy Link menu,
+      destination tooltip, Tab focus) with on_link calling Tx::open_url. All preview text is
+      selectable(true) with accent_soft selection colour and one selection_group on note-preview;
+      block copy_breaks/copy_prefix keep copied Markdown tidy ("- ", "1. ", "- [x] ", "- [ ] ").
+      Code blocks and the empty Preview are selectable too; preview blocks are keyed
+      preview-block-{index} for tests/a11y.
+- [x] **Scene & tests:** new scene links ("SignPath apply") renders docs/screenshots/links-dark.png
+      with bare URLs, Markdown links, a quote, numbered/bulleted lists and inline code;
+      check_trees.py adds a links block (773 assertions across 14 scenes). Integration test
+      notes_preview_links_copy_selection_and_scrollable_editor exercises accessible link nodes,
+      clicking a Markdown link and an inline bold bare URL, drag-selecting across paragraphs +
+      Ctrl/Cmd+C to a memory clipboard, Ctrl/Cmd+A copying the whole preview with list prefixes,
+      wheel-scrolling a 70-line Edit body and caret-follow while typing at the end.
+- [x] **Version, notes & docs:** bumped 0.4.1 → 0.4.2 (Cargo.toml/Cargo.lock, installer/sol.iss);
+      src/releases.rs adds **v0.4.2 — Clickable links & scrollable editor** (seven bundled releases,
+      What's New (7)) covering Preview links/selection/copy, Edit scrolling and the SignPath signing
+      pipeline; README/PLAN counts updated (93 unit + 22 integration = 115 tests, 26 scene snapshots
+      + 4 scripted flows = 30 PNGs, 773 tree assertions across 14 scenes).
+- [x] **Verification:** scripts/verify.sh green; Windows cross-check
+      (cargo check --target x86_64-pc-windows-gnu --all-targets); local release binary, AppImage and
+      ~/.local/bin/sol rebuilt at v0.4.2.
+- [ ] **Release v0.4.2:** awaiting explicit approval to commit/push main, push tag v0.4.2 and
+      publish; signed only if SignPath variables are configured, otherwise unsigned path.

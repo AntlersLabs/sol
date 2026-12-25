@@ -134,6 +134,29 @@ for key, label, shortcut in fmt_buttons:
     ok(node is not None and node.get("shortcut") == shortcut, f"notes-edit: {key} should expose kbd shortcut {shortcut}")
     ok(node is not None and shortcut in (node.get("description") or ""), f"notes-edit: {key} description should name {shortcut}")
 
+# ----- links & selectable preview -----------------------------------------------------------
+t = load("links")
+require_keys(t, "links", ["note-preview", "note-page", "notes-scroll", "preview-block-0", "preview-block-1",
+                          "preview-block-2", "preview-block-3", "preview-block-4",
+                          "https://signpath.org/apply", "https://github.com/AntlersLabs/sol",
+                          "https://example.com/docs", "https://signpath.org/terms.html"])
+check_node(t, "links", "nav-notes", role="button", label="Notes (5)", state="selected")
+check_node(t, "links", "mode-preview", role="button", label="Preview", state="selected")
+check_node(t, "links", "note-title", role="text-input", label="Page title", value="SignPath apply")
+check_node(t, "links", "preview-block-0", role="label", label="SignPath apply")
+ok(any_a11y_contains(t, "Apply at https://signpath.org/apply as the project maintainer."), "links: prose with a bare URL should render")
+ok(any_a11y_contains(t, "Links open in your browser. Drag to select text and copy it with Ctrl+C."), "links: quote text should render")
+check_node(t, "links", "https://signpath.org/apply", role="link", label="https://signpath.org/apply")
+check_node(t, "links", "https://github.com/AntlersLabs/sol", role="link", label="https://github.com/AntlersLabs/sol")
+check_node(t, "links", "https://example.com/docs", role="link", label="Code signing notes")
+check_node(t, "links", "https://signpath.org/terms.html", role="link", label="SignPath terms")
+for url in ["https://signpath.org/apply", "https://github.com/AntlersLabs/sol",
+            "https://example.com/docs", "https://signpath.org/terms.html"]:
+    node = by_key(t, url)
+    ok(node is not None and node.get("url") == url, f"links: {url} link node should carry its URL")
+ok(not any_a11y_contains(t, "**https://"), "links: bold markers around a bare URL must not show in Preview")
+ok(not any_a11y_contains(t, "](https://"), "links: markdown link syntax must not show in Preview")
+
 # ----- page groups (sidebar) ----------------------------------------------------------------
 t = load("groups")
 require_keys(t, "groups", ["pages-list", "new-group", "new-note", "note-group",
@@ -172,16 +195,21 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.4.1",
+                             "releases-title", "releases-meta", "release-author", "release-0.4.2",
+                             "release-tag-0.4.2", "release-title-0.4.2", "release-author-line-0.4.2",
+                             "release-0.4.1",
                              "release-tag-0.4.1", "release-title-0.4.1", "release-author-line-0.4.1",
                              "release-0.4.0", "release-tag-0.4.0", "release-title-0.4.0",
                              "release-0.3.1", "release-tag-0.3.1", "release-title-0.3.1",
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (6)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (7)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.4.2", label="v0.4.2")
+check_node(t, "releases", "release-title-0.4.2", label="Clickable links & scrollable editor")
+check_node(t, "releases", "release-author-line-0.4.2", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.4.1", label="v0.4.1")
 check_node(t, "releases", "release-title-0.4.1", label="Windows update fix & page reordering")
 check_node(t, "releases", "release-author-line-0.4.1", label="By Fahad Bhuiyan")
@@ -194,8 +222,8 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.4.1"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.4.1"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.4.2"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.4.2"), "releases: meta should show the running version")
 ok(any_a11y_contains(t, "Fahad Bhuiyan"), "releases: author card should name the author")
 ok(any_a11y_contains(t, "@eXeis-ixt"), "releases: author card should show the handle")
 ok(any_a11y_contains(t, "Author & maintainer"), "releases: author card should show the role")
@@ -203,6 +231,10 @@ ok(any_a11y_contains(t, "AntlersLabs"), "releases: author card should show the o
 ok(any_a11y_contains(t, "github.com/AntlersLabs/sol"), "releases: author card should show the repository")
 ok(any_a11y_contains(t, "Pages can be reordered up or down inside their group"), "releases: v0.4.1 page reorder highlight should be listed")
 ok(any_a11y_contains(t, "Groups can be moved up or down among the other groups"), "releases: v0.4.1 group reorder highlight should be listed")
+ok(any_a11y_contains(t, "Bare https:// and http:// URLs plus Markdown [label](url) and mailto: links are now clickable"), "releases: v0.4.2 link highlight should be listed")
+ok(any_a11y_contains(t, "Preview text is selectable: drag across paragraphs"), "releases: v0.4.2 selection highlight should be listed")
+ok(any_a11y_contains(t, "The Edit body grows with the note and the page scrolls with the mouse wheel"), "releases: v0.4.2 scroll fix should be listed")
+ok(any_a11y_contains(t, "The Windows release pipeline is wired for SignPath Foundation signing"), "releases: v0.4.2 signing wiring should be listed")
 ok(any_a11y_contains(t, "Windows builds now explicitly attach the native Schannel TLS connector"), "releases: v0.4.1 TLS fix should be listed")
 ok(any_a11y_contains(t, "If you are on v0.3.1 or v0.4.0 on Windows"), "releases: v0.4.1 reinstall hint should be listed")
 ok(any_a11y_contains(t, "New group button next to Pages creates a named group"), "releases: v0.4.0 groups highlight should be listed")
@@ -374,4 +406,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 13 scenes")
+print(f"OK: {checks} headless tree assertions passed across 14 scenes")

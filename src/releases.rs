@@ -51,6 +51,38 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.4.2",
+        tag: "v0.4.2",
+        date: "December 25, 2026",
+        title: "Clickable links & scrollable editor",
+        summary: "Preview links now open in your browser, Preview text can be selected and copied, and long notes scroll in Edit mode.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Preview: links, selection & copy",
+                items: &[
+                    "Bare https:// and http:// URLs plus Markdown [label](url) and mailto: links are now clickable and open in your browser or mail app.",
+                    "Links use the accent colour with an underline, show the destination on hover, and offer Open Link and Copy Link on right-click.",
+                    "Preview text is selectable: drag across paragraphs, double-click a word, or press Ctrl/Cmd+A to select the whole page; copy with Ctrl/Cmd+C, including list prefixes.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Edit: long notes scroll",
+                items: &[
+                    "The Edit body grows with the note and the page scrolls with the mouse wheel instead of clipping long text inside a fixed-height box.",
+                    "The page follows the caret while typing at the bottom of a long note.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Windows code signing",
+                items: &[
+                    "The Windows release pipeline is wired for SignPath Foundation signing: Sol.exe and Inno Setup's engine/uninstaller are signed first, the installer embeds the signed engine, and the installer itself is signed in a second request.",
+                    "Signing activates once the SignPath project is approved and the signing variables are configured in the repository.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.4.1",
         tag: "v0.4.1",
         date: "December 25, 2026",

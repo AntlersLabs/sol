@@ -3,7 +3,8 @@
 
 use rune::tok::{TextStyle, motion};
 use rune::{
-    Align, Color, Cursor, El, KeyEvent, ScrollSpec, Span, Tx, col, el, rich, row, text, text_input,
+    Align, Color, Cursor, El, KeyEvent, Link, LinkPaint, ScrollSpec, Span, Tx, col, el, rich, row,
+    text, text_input,
 };
 
 use crate::app::State;
@@ -213,7 +214,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                     s.handle_editor_key(ev, tx)
                 })
                 .w_full()
-                .h(420.0)
+                .min_h(420.0)
                 .px(0.0)
                 .py(0.0)
                 .on_edit_opt(move |s: &mut State| s.note_drafts.get_mut(&id).map(|d| &mut d.body)),
@@ -335,23 +336,36 @@ fn preview(body: &str, p: &Palette) -> El {
             .py(24.0)
             .gap(10.0)
             .center()
-            .child(text("This page is empty.").font(TITLE_MD).color(p.text))
+            .selection_group(true)
+            .child(
+                text("This page is empty.")
+                    .font(TITLE_MD)
+                    .color(p.text)
+                    .selectable(true)
+                    .selection_color(p.accent_soft),
+            )
             .child(
                 text("Switch to Edit and start writing — the formatting bar and shortcuts are built in.")
                     .font(BODY_MD)
                     .color(p.text_secondary)
                     .align(Align::Center)
                     .wrap()
-                    .max_w(420.0),
+                    .max_w(420.0)
+                    .selectable(true)
+                    .selection_color(p.accent_soft),
             )
             .child(
                 button("preview-start-writing", "Start writing", Some(Icon::Edit), true, p)
                     .on_press(|s: &mut State, tx: &mut Tx| s.set_note_preview(false, tx)),
             );
     }
-    let mut out = col().key("note-preview").w_full().gap(10.0);
-    for block in &blocks {
-        out = out.child(render_block(block, p));
+    let mut out = col()
+        .key("note-preview")
+        .w_full()
+        .gap(10.0)
+        .selection_group(true);
+    for (index, block) in blocks.iter().enumerate() {
+        out = out.child(render_block(block, p).key(format!("preview-block-{index}")));
     }
     out
 }
@@ -448,9 +462,9 @@ fn render_block(block: &Block, p: &Palette) -> El {
                 2 => (H2, 6.0),
                 _ => (H3, 4.0),
             };
-            inline_el(inl, style, p.text, p).mt(top)
+            inline_el(inl, style, p.text, p).mt(top).copy_breaks(2, 2)
         }
-        Block::Paragraph(inl) => inline_el(inl, BODY_EDIT, p.text, p),
+        Block::Paragraph(inl) => inline_el(inl, BODY_EDIT, p.text, p).copy_breaks(2, 2),
         Block::Bullet(items) => {
             let mut list = col().w_full().gap(5.0);
             for item in items {
@@ -465,7 +479,12 @@ fn render_block(block: &Block, p: &Palette) -> El {
                                 .mt(9.0)
                                 .ml(3.0),
                         )
-                        .child(inline_el(item, BODY_EDIT, p.text, p).grow(1.0).shrink()),
+                        .child(
+                            inline_el(item, BODY_EDIT, p.text, p)
+                                .grow(1.0)
+                                .shrink()
+                                .copy_prefix("- "),
+                        ),
                 );
             }
             list
@@ -483,7 +502,12 @@ fn render_block(block: &Block, p: &Palette) -> El {
                                 .color(p.text_tertiary)
                                 .w(22.0),
                         )
-                        .child(inline_el(item, BODY_EDIT, p.text, p).grow(1.0).shrink()),
+                        .child(
+                            inline_el(item, BODY_EDIT, p.text, p)
+                                .grow(1.0)
+                                .shrink()
+                                .copy_prefix(format!("{}. ", i + 1)),
+                        ),
                 );
             }
             list
@@ -504,7 +528,12 @@ fn render_block(block: &Block, p: &Palette) -> El {
                                 p,
                             )
                             .grow(1.0)
-                            .shrink(),
+                            .shrink()
+                            .copy_prefix(if item.done {
+                                "- [x] "
+                            } else {
+                                "- [ ] "
+                            }),
                         ),
                 );
             }
@@ -515,7 +544,7 @@ fn render_block(block: &Block, p: &Palette) -> El {
             .border_sides([0.0, 0.0, 0.0, 3.0], p.quote_bar)
             .pl(14.0)
             .py(2.0)
-            .child(inline_el(inl, QUOTE_TEXT, p.text_secondary, p)),
+            .child(inline_el(inl, QUOTE_TEXT, p.text_secondary, p).copy_breaks(2, 2)),
         Block::Code(code) => col()
             .w_full()
             .fill(p.code_bg)
@@ -523,22 +552,41 @@ fn render_block(block: &Block, p: &Palette) -> El {
             .radius(9.0)
             .px(14.0)
             .py(12.0)
-            .child(text(code.clone()).font(MONO).color(p.text).wrap()),
+            .child(
+                text(code.clone())
+                    .font(MONO)
+                    .color(p.text)
+                    .wrap()
+                    .selectable(true)
+                    .selection_color(p.accent_soft)
+                    .copy_breaks(2, 2),
+            ),
         Block::Rule => el().w_full().h(1.0).fill(p.border).my(4.0),
     }
 }
 
+fn open_preview_link(_s: &mut State, url: &str, tx: &mut Tx) {
+    let _ = tx.open_url(url);
+}
+
 fn inline_el(inl: &Inline, style: TextStyle, color: Color, p: &Palette) -> El {
-    if inl.spans.is_empty() {
-        return text(inl.text.clone()).font(style).color(color).wrap();
+    if inl.spans.is_empty() && inl.links.is_empty() {
+        return text(inl.text.clone())
+            .font(style)
+            .color(color)
+            .wrap()
+            .selectable(true)
+            .selection_color(p.accent_soft);
     }
-    // Parsed spans may overlap (bold + italic + code); split at every boundary and merge the
-    // active flags so each range gets one combined Rune span.
     let len = inl.text.len();
     let mut bounds = vec![0usize, len];
     for sp in &inl.spans {
         bounds.push(sp.start.min(len));
         bounds.push(sp.end.min(len));
+    }
+    for link in &inl.links {
+        bounds.push(link.start.min(len));
+        bounds.push(link.end.min(len));
     }
     bounds.sort_unstable();
     bounds.dedup();
@@ -553,7 +601,8 @@ fn inline_el(inl: &Inline, style: TextStyle, color: Color, p: &Palette) -> El {
             .iter()
             .filter(|s| s.start <= start && end <= s.end)
             .collect();
-        if active.is_empty() {
+        let is_link = inl.links.iter().any(|l| l.start <= start && end <= l.end);
+        if active.is_empty() && !is_link {
             continue;
         }
         let mut span = Span::new(start, end);
@@ -572,12 +621,34 @@ fn inline_el(inl: &Inline, style: TextStyle, color: Color, p: &Palette) -> El {
             }
             .color(p.text);
         }
+        if is_link {
+            span = span.color(p.accent).underline(p.accent);
+        }
         spans.push(span);
     }
-    rich(inl.text.clone(), spans)
+    let mut el = rich(inl.text.clone(), spans)
         .font(style)
         .color(color)
         .wrap()
+        .selectable(true)
+        .selection_color(p.accent_soft);
+    for link in &inl.links {
+        let (start, end) = (link.start.min(len), link.end.min(len));
+        if start >= end || !inl.text.is_char_boundary(start) || !inl.text.is_char_boundary(end) {
+            continue;
+        }
+        let url = link.url.clone();
+        el = el
+            .link(
+                Link::new(start..end, url.clone())
+                    .href(url.clone())
+                    .help(url)
+                    .hover(LinkPaint::new().color(p.accent_hover))
+                    .pressed(LinkPaint::new().color(p.accent_press)),
+            )
+            .on_link(open_preview_link);
+    }
+    el
 }
 
 /// Small helper used by the alarms page header (kept here so the time formatting lives with notes' meta).

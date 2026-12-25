@@ -74,6 +74,29 @@ fn scene_notes_edit(s: &mut State) {
     s.note_preview = false;
 }
 
+fn scene_links(s: &mut State) {
+    page(s, Section::Notes);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    if let Some(draft) = s.note_drafts.get_mut(&1) {
+        draft.title.replace_text("SignPath apply");
+        draft.body.replace_text(
+            "# SignPath apply
+
+Apply at **https://signpath.org/apply** as the project maintainer.
+
+- **Repository:** https://github.com/AntlersLabs/sol
+- **Docs:** [Code signing notes](https://example.com/docs)
+
+> Links open in your browser. Drag to select text and copy it with Ctrl+C.
+
+1. Read the [SignPath terms](https://signpath.org/terms.html)
+2. Keep `signpath/sol-binaries.xml` in sync with SignPath",
+        );
+    }
+    s.toast = None;
+}
+
 fn scene_light(s: &mut State) {
     scene_notes(s);
     s.store.settings.theme = ThemePref::Light;
@@ -297,6 +320,7 @@ pub type SceneFn = fn(&mut State);
 pub const SCENES: &[(&str, SceneFn)] = &[
     ("notes", scene_notes),
     ("notes-edit", scene_notes_edit),
+    ("links", scene_links),
     ("preview", scene_preview),
     ("light", scene_light),
     ("todos", scene_todos),

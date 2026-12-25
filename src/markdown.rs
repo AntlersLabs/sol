@@ -2,8 +2,9 @@
 //!
 //! Supported blocks: `#` / `##` / `###` headings, paragraphs, `-`/`*` bullets,
 //! `1.` numbered items, `- [ ]` / `- [x]` checklists, `>` quotes, fenced code blocks and
-//! `---` rules. Inline: `**bold**`, `*italic*` and `\`code\``, including nesting such as
-//! `***bold italic***` or bold around inline code. Everything else stays literal text.
+//! `---` rules. Inline: `**bold**`, `*italic*`, `\`code\``, `[label](url)` links and bare
+//! `http(s)://` URLs, including nesting such as `***bold italic***` or bold around inline code.
+//! Everything else stays literal text.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InlineSpan {
@@ -14,10 +15,18 @@ pub struct InlineSpan {
     pub code: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineLink {
+    pub start: usize,
+    pub end: usize,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inline {
     pub text: String,
     pub spans: Vec<InlineSpan>,
+    pub links: Vec<InlineLink>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,8 +47,9 @@ pub enum Block {
     Rule,
 }
 
-/// One pass over an inline string: plain text, a closed backtick code span, or a run of
-/// emphasis stars with its open/close flags.
+/// One pass over an inline string: plain text, a closed backtick code span, a run of
+/// emphasis stars with its open/close flags, a markdown [label](url) link, or a bare
+/// http(s):// URL.
 enum Tok {
     Text(String),
     Code(String),
@@ -48,9 +58,130 @@ enum Tok {
         can_open: bool,
         can_close: bool,
     },
+    BareUrl(String),
+    Link {
+        label: String,
+        url: String,
+    },
 }
 
-fn tokenize(src: &str) -> Vec<Tok> {
+/// Only web and mail links become clickable; Rune's opener refuses other schemes anyway.
+fn is_allowed_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let min = if lower.starts_with("https://") {
+        "https://".len()
+    } else if lower.starts_with("http://") {
+        "http://".len()
+    } else if lower.starts_with("mailto:") {
+        "mailto:".len()
+    } else {
+        return false;
+    };
+    url.len() > min && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Matches [label](url) at byte i (which must be an opening bracket). Returns
+/// (next_index, label, url) when brackets are balanced and the URL is allowed.
+fn match_markdown_link(src: &str, i: usize) -> Option<(usize, String, String)> {
+    let rest = src[i..].strip_prefix('[')?;
+    let mut depth = 1usize;
+    let mut close = None;
+    for (off, ch) in rest.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i + 1 + off);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let after = src.get(close + 1..)?.strip_prefix('(')?;
+    let mut pdepth = 1usize;
+    let mut end = None;
+    for (off, ch) in after.char_indices() {
+        match ch {
+            '(' => pdepth += 1,
+            ')' => {
+                pdepth -= 1;
+                if pdepth == 0 {
+                    end = Some(off);
+                    break;
+                }
+            }
+            c if c.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    let end = end?;
+    let label = &src[i + 1..close];
+    let url = &after[..end];
+    if label.is_empty() || !is_allowed_url(url) {
+        return None;
+    }
+    Some((close + 2 + end + 1, label.to_string(), url.to_string()))
+}
+
+/// Matches a bare http:// or https:// URL starting at byte i, ending before whitespace,
+/// emphasis stars, brackets/quotes or trailing sentence punctuation. Unbalanced closing
+/// parentheses are trimmed; balanced ones inside the URL stay.
+fn match_bare_url(src: &str, i: usize) -> Option<&str> {
+    let rest = &src[i..];
+    let bytes = rest.as_bytes();
+    let scheme_len = if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        8
+    } else if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://") {
+        7
+    } else {
+        return None;
+    };
+    if i > 0 {
+        let prev = src[..i].chars().next_back()?;
+        if !(prev.is_whitespace() || matches!(prev, '*' | '_' | '(' | '[' | '{' | '<' | '"' | '\''))
+        {
+            return None;
+        }
+    }
+    let mut end = src.len();
+    for (off, ch) in rest.char_indices() {
+        if ch.is_whitespace()
+            || ch.is_control()
+            || matches!(
+                ch,
+                '<' | '>' | '"' | '\'' | '`' | '*' | '[' | ']' | '{' | '}'
+            )
+        {
+            end = i + off;
+            break;
+        }
+    }
+    loop {
+        let url = &src[i..end];
+        let Some(last) = url.chars().next_back() else {
+            break;
+        };
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') {
+            end -= last.len_utf8();
+            continue;
+        }
+        if last == ')' && url.matches(')').count() > url.matches('(').count() {
+            end -= 1;
+            continue;
+        }
+        break;
+    }
+    let url = &src[i..end];
+    if url.len() <= scheme_len || !is_allowed_url(url) {
+        return None;
+    }
+    Some(url)
+}
+
+fn tokenize(src: &str, depth: usize) -> Vec<Tok> {
     let mut out: Vec<Tok> = Vec::new();
     let mut text = String::new();
     let mut i = 0;
@@ -94,6 +225,21 @@ fn tokenize(src: &str) -> Vec<Tok> {
             i += n;
             continue;
         }
+        if rest.starts_with('[')
+            && depth < 4
+            && let Some((next, label, url)) = match_markdown_link(src, i)
+        {
+            flush(&mut out, &mut text);
+            out.push(Tok::Link { label, url });
+            i = next;
+            continue;
+        }
+        if let Some(url) = match_bare_url(src, i) {
+            flush(&mut out, &mut text);
+            out.push(Tok::BareUrl(url.to_string()));
+            i += url.len();
+            continue;
+        }
         let ch = rest.chars().next().unwrap_or(' ');
         text.push(ch);
         i += ch.len_utf8();
@@ -109,10 +255,14 @@ struct EmphasisMatch {
     italic: bool,
 }
 
-/// Parses inline `**bold**`, `*italic*` and `\`code\``, including nesting such as
-/// `***bold italic***` and bold around inline code. Unmatched markers are kept literally.
+/// Parses inline styles: bold, italic, code, markdown links and bare URLs. Unmatched markers
+/// are kept literally.
 pub fn parse_inline(src: &str) -> Inline {
-    let toks = tokenize(src);
+    parse_inline_depth(src, 0)
+}
+
+fn parse_inline_depth(src: &str, depth: usize) -> Inline {
+    let toks = tokenize(src, depth);
     let mut consumed = vec![0usize; toks.len()];
     // Open star runs still looking for a closer: (token index, stars remaining).
     let mut stack: Vec<(usize, usize)> = Vec::new();
@@ -179,6 +329,41 @@ pub fn parse_inline(src: &str) -> Inline {
                     out.text.push('*');
                 }
             }
+            Tok::BareUrl(url) => {
+                let start = out.text.len();
+                out.text.push_str(url);
+                out.links.push(InlineLink {
+                    start,
+                    end: out.text.len(),
+                    url: url.clone(),
+                });
+            }
+            Tok::Link { label, url } => {
+                let start = out.text.len();
+                if depth < 4 {
+                    let inner = parse_inline_depth(label, depth + 1);
+                    for sp in inner.spans {
+                        out.spans.push(InlineSpan {
+                            start: start + sp.start,
+                            end: start + sp.end,
+                            bold: sp.bold,
+                            italic: sp.italic,
+                            code: sp.code,
+                        });
+                    }
+                    out.text.push_str(&inner.text);
+                } else {
+                    out.text.push_str(label);
+                }
+                let end = out.text.len();
+                if end > start {
+                    out.links.push(InlineLink {
+                        start,
+                        end,
+                        url: url.clone(),
+                    });
+                }
+            }
         }
         positions[idx] = (before, out.text.len());
     }
@@ -196,6 +381,7 @@ pub fn parse_inline(src: &str) -> Inline {
         }
     }
     out.spans.sort_by_key(|s| (s.start, s.end, s.code));
+    out.links.sort_by_key(|l| (l.start, l.end));
     out
 }
 
@@ -517,6 +703,86 @@ mod tests {
             parse("```\ncode only"),
             vec![Block::Code("code only".into())]
         );
+    }
+
+    #[test]
+    fn inline_links_bare_and_markdown_links() {
+        // Bare URL inside bold prose: link range and overlapping bold span.
+        let v = inline("Apply at **https://signpath.org/apply** now.");
+        assert_eq!(v.text, "Apply at https://signpath.org/apply now.");
+        assert_eq!(v.links.len(), 1);
+        let link = &v.links[0];
+        assert_eq!(link.url, "https://signpath.org/apply");
+        assert_eq!(&v.text[link.start..link.end], "https://signpath.org/apply");
+        assert!(
+            v.spans
+                .iter()
+                .any(|s| s.bold && s.start <= link.start && s.end >= link.end)
+        );
+
+        // Markdown links with labels, plus a bare URL in parentheses: trailing punctuation and
+        // the wrapper paren are trimmed, balanced parens inside the URL stay.
+        let v =
+            inline("Read [the docs](https://example.com/docs) and (https://example.org/a_(b)).");
+        assert_eq!(v.text, "Read the docs and (https://example.org/a_(b)).");
+        assert_eq!(v.links.len(), 2);
+        assert_eq!(&v.text[v.links[0].start..v.links[0].end], "the docs");
+        assert_eq!(v.links[0].url, "https://example.com/docs");
+        assert_eq!(
+            &v.text[v.links[1].start..v.links[1].end],
+            "https://example.org/a_(b)"
+        );
+        assert_eq!(v.links[1].url, "https://example.org/a_(b)");
+
+        // Trailing sentence punctuation is not part of a bare URL.
+        let v = inline("Go to https://example.com/path, then stop.");
+        assert_eq!(v.links.len(), 1);
+        assert_eq!(v.links[0].url, "https://example.com/path");
+        assert_eq!(
+            &v.text[v.links[0].start..v.links[0].end],
+            "https://example.com/path"
+        );
+        assert_eq!(v.text, "Go to https://example.com/path, then stop.");
+
+        // mailto links and emphasis inside a markdown label.
+        let v = inline("[**Mail** us](mailto:dev@example.com)");
+        assert_eq!(v.text, "Mail us");
+        assert_eq!(v.links[0].url, "mailto:dev@example.com");
+        assert!(
+            v.spans
+                .iter()
+                .any(|s| s.bold && &v.text[s.start..s.end] == "Mail")
+        );
+
+        // Non-web schemes and relative targets stay literal; code spans never become links.
+        let v = inline("[file](file:///tmp/x) and [rel](notes/x) and `https://in.code`");
+        assert_eq!(v.links.len(), 0);
+        assert_eq!(
+            v.text,
+            "[file](file:///tmp/x) and [rel](notes/x) and https://in.code"
+        );
+        assert!(v.spans.iter().any(|s| s.code));
+
+        // Links inside blocks (bullets, headings) are found too.
+        let blocks = parse(
+            "## [Docs](https://example.com/docs)
+
+- see https://example.org",
+        );
+        match &blocks[0] {
+            Block::Heading { text, .. } => {
+                assert_eq!(text.links.len(), 1);
+                assert_eq!(text.links[0].url, "https://example.com/docs");
+            }
+            other => panic!("expected heading, got {other:?}"),
+        }
+        match &blocks[1] {
+            Block::Bullet(items) => {
+                assert_eq!(items[0].links.len(), 1);
+                assert_eq!(items[0].links[0].url, "https://example.org");
+            }
+            other => panic!("expected bullet, got {other:?}"),
+        }
     }
 
     #[test]
