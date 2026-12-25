@@ -33,6 +33,14 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+; SignPath signing flow (scripts/windows-installer.ps1): with /DUninstallerDir=..., the first
+; compile writes the unsigned engine/uninstaller there and stops; once signed and put back, a
+; second compile embeds its signature so Setup's temporary self-copies and the installed
+; uninstaller are signed too. Without UninstallerDir nothing changes (unsigned build).
+#ifdef UninstallerDir
+SignedUninstaller=yes
+SignedUninstallerDir={#UninstallerDir}
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

@@ -1,3 +1,10 @@
 /target/
 /dist/
 /package/
+
+# SignPath working directories created by scripts/windows-installer.ps1
+/signpath/request/
+/signpath/uninstaller/
+/signpath/signed-binaries/
+/signpath/setup-request/
+/signpath/signed-setup/

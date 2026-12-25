@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   linux-artifacts:
@@ -70,29 +71,53 @@ jobs:
           $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 92)
           if ($subsystem -ne 2) { throw "Sol.exe must be a Windows GUI app (subsystem 2), got $subsystem" }
           Write-Host "Sol.exe PE subsystem: Windows GUI (2) - no console window"
-      - name: Build Windows installer (Inno Setup)
+      # Without SignPath variables the release stays unsigned (legacy path).
+      - name: Build Windows installer (Inno Setup, unsigned)
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID == '' }}
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (Get-Content Cargo.toml | Select-String '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          $candidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
-          )
-          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            choco install innosetup -y --no-progress
-            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          }
-          if (-not $iscc) {
-            $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
-          }
-          if (-not $iscc) { throw "Inno Setup compiler (ISCC.exe) was not found" }
-          & $iscc "installer\sol.iss" "/DAppVersion=$version"
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          $setup = "dist\Sol-$version-Windows-x64-Setup.exe"
-          if (-not (Test-Path $setup)) { throw "Expected installer $setup was not created" }
-          Get-Item $setup | Format-Table Name, Length
+        run: ./scripts/windows-installer.ps1 -Mode unsigned
+
+      # Signed path: SignPath signs Sol.exe + Inno's extracted engine first, then the installer.
+      - name: Prepare Sol.exe and Inno Setup uninstaller for SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: ./scripts/windows-installer.ps1 -Mode prepare-signing
+
+      - name: Sign Sol.exe and Inno Setup uninstaller with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: ./.github/actions/signpath
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG_BINARIES || 'sol-binaries' }}
+          artifact-name: signpath-binaries-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signpath/request
+          output: signpath/signed-binaries
+
+      - name: Build Windows installer with signed uninstaller
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: ./scripts/windows-installer.ps1 -Mode finish-signing
+
+      - name: Sign Windows installer with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: ./.github/actions/signpath
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG_SETUP || 'sol-setup' }}
+          artifact-name: signpath-setup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signpath/setup-request
+          output: signpath/signed-setup
+
+      - name: Install signed Windows installer
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: ./scripts/windows-installer.ps1 -Mode install-setup
 
       - name: Package Sol.exe
         shell: pwsh
@@ -106,6 +131,34 @@ jobs:
           Copy-Item package/Sol/Sol.exe "dist/Sol-$version-Windows-x64.exe"
           Compress-Archive -Path package/Sol/* -DestinationPath "dist/Sol-$version-Windows-x64.zip" -Force
           Get-ChildItem dist | Format-Table Name, Length
+      - name: Verify signed Windows artifacts
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content Cargo.toml | Select-String '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $portable = "dist\Sol-$version-Windows-x64.exe"
+          $setup = "dist\Sol-$version-Windows-x64-Setup.exe"
+          foreach ($file in @($portable, $setup)) {
+            if (-not (Test-Path $file)) { throw "Missing Windows artifact $file" }
+            $sig = Get-AuthenticodeSignature $file
+            if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) {
+              throw "$file is not validly signed: $($sig.Status)"
+            }
+            Write-Host "$file signed by $($sig.SignerCertificate.Subject)"
+          }
+          $zip = "dist\Sol-$version-Windows-x64.zip"
+          $unzip = Join-Path $env:RUNNER_TEMP "sol-zip-check-$version"
+          if (Test-Path $unzip) { Remove-Item -Recurse -Force $unzip }
+          Expand-Archive -LiteralPath $zip -DestinationPath $unzip
+          $zipExe = Join-Path $unzip 'Sol.exe'
+          $zipSig = Get-AuthenticodeSignature $zipExe
+          if ($zipSig.Status -ne 'Valid') { throw "Zip Sol.exe is not validly signed: $($zipSig.Status)" }
+          if ((Get-FileHash $zipExe).Hash -ne (Get-FileHash $portable).Hash) {
+            throw 'Zip Sol.exe differs from the signed portable exe'
+          }
+          Write-Host 'All Windows artifacts carry valid Authenticode signatures.'
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:

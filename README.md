@@ -314,19 +314,27 @@ sol/
 ├── tests/headless.rs            end-to-end tests on App::headless_runtime
 ├── installer/
 │   └── sol.iss                  Inno Setup script for Sol-<ver>-Windows-x64-Setup.exe
+├── signpath/
+│   ├── sol-binaries.xml         SignPath artifact config: Sol.exe + Inno Setup engine
+│   └── sol-setup.xml            SignPath artifact config: the installer
 ├── scripts/
 │   ├── verify.sh                fmt + clippy + tests + build + snapshots + scripts + tree checks
 │   ├── check_trees.py           accessibility/element-tree assertions
+│   ├── windows-installer.ps1    Inno Setup build + SignPath prepare/finish/install modes
 │   ├── install-linux.sh         installs binary, desktop entry, SOL icons and XDG autostart
 │   ├── build-appimage.sh        packages the AppImage (+ standalone Linux binary) into dist/
 │   └── headless/*.json          scripted input replays
-├── docs/screenshots/            committed headless renders
+├── docs/
+│   ├── SIGNPATH.md              Smart App Control explanation + SignPath Foundation setup
+│   └── screenshots/             committed headless renders
 ├── assets/
 │   ├── SOL logo.svg             original app logo (blue square, white S)
 │   └── icons/                   sol-64…512.png + sol.ico rendered from the logo for Linux/Windows
-└── .github/workflows/
-    ├── ci.yml                   Linux tests + AppImage/binary artifacts; Windows tests + .exe artifacts
-    └── release.yml              on v* tags / manual: builds both and attaches them to a GitHub Release
+└── .github/
+    ├── actions/signpath/action.yml  upload temporary artifact -> SignPath sign -> download signed files
+    └── workflows/
+        ├── ci.yml               Linux tests + AppImage/binary artifacts; Windows tests + .exe artifacts
+        └── release.yml          on v* tags / manual: builds both, signs Windows when configured, publishes
 ```
 
 ### Key design decisions
@@ -435,15 +443,29 @@ environment variable), not its temporary mount path.
   duplicate “Sol” title in the top-left corner. Linux also gets the window icon via `set_app_icon`.
 - **No console window:** CI checks the PE optional header of `sol.exe` and fails unless Subsystem is
   `2` (Windows GUI).
+- **Code signing (SignPath Foundation):** Windows up to **v0.4.1** ships unsigned, so Windows
+  **Smart App Control** blocks the download (“could not verify its publisher”). The Release workflow
+  is wired to sign Windows artifacts through the free **SignPath Foundation** OSS program: request 1
+  signs `Sol.exe` and Inno Setup's engine/uninstaller, the installer is then compiled with that
+  signed engine (so its temporary self-copy and the installed uninstaller are signed too; signing
+  only the outer `Setup.exe` is not enough for Smart App Control), and request 2 signs the final
+  installer. The signed `Sol.exe` is also packaged into the portable `.exe` and the zip. Signing
+  activates when the repository variable `SIGNPATH_ORGANIZATION_ID` (plus `SIGNPATH_PROJECT_SLUG`,
+  `SIGNPATH_SIGNING_POLICY_SLUG` and the `SIGNPATH_API_TOKEN` secret) is set after SignPath approves
+  the project; without those, releases remain unsigned. See
+  [`docs/SIGNPATH.md`](docs/SIGNPATH.md) for the application checklist, SignPath project setup,
+  artifact configurations and signature verification.
 - **`Sol-<version>-Windows-x64-Setup.exe`** is built with **Inno Setup** from `installer/sol.iss`: it
   installs `Sol.exe` (plus `Sol.ico`, README and LICENSE), creates the **Sol** Start Menu shortcut
   (searchable in Windows Search), offers an optional desktop shortcut, removes the old startup entry
   on uninstall, and registers an uninstaller in **Settings → Apps**. It installs per-user without
   admin rights (`PrivilegesRequired=lowest`) and closes a running Sol via Restart Manager before
   replacing files.
-- On a Windows machine, `cargo build --release` produces `target\release\sol.exe`; CI also builds
-  the installer with `ISCC.exe installer\sol.iss /DAppVersion=<version>` (installing Inno Setup with
-  Chocolatey if the runner doesn't already have it) and packages the portable
+- On a Windows machine, `cargo build --release` produces `target\release\sol.exe`; CI runs
+  `scripts/windows-installer.ps1` (`unsigned` mode, or `prepare-signing` → `finish-signing` →
+  `install-setup` when signing is configured), which invokes `ISCC.exe installer\sol.iss
+  /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner doesn't already have
+  it) and packages the portable
   `Sol-0.4.1-Windows-x64.exe` + `Sol-0.4.1-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
@@ -453,7 +475,7 @@ environment variable), not its temporary mount path.
 | --- | --- | --- |
 | `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.4.1-x86_64.AppImage`, `Sol-0.4.1-x86_64-linux`); screenshots artifact |
 | `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.4.1-Windows-x64-Setup.exe`, `Sol-0.4.1-Windows-x64.exe`, `Sol-0.4.1-Windows-x64.zip`) |
-| `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in) and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
+| `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in), signs the Windows exe/uninstaller-engine/installer through SignPath when configured (`docs/SIGNPATH.md`), and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
 
 The CI workflow runs on every push and uploads build artifacts to the Actions run page; the Release
 workflow runs on a `v*` tag (or manual **Release** dispatch) and publishes those files as downloadable
@@ -545,6 +567,13 @@ Registered scenes: `notes`, `notes-edit`, `groups`, `preview`, `light`, `todos`,
 - **Windows installer:** `installer/sol.iss` is compiled by Inno Setup in the Windows CI and Release
   jobs; CI asserts the `Sol-<ver>-Windows-x64-Setup.exe` file exists and uploads/publishes it with the
   portable exe and zip. Release builds use the Windows GUI subsystem so no console window opens.
+- **Code signing wiring (prepared, awaiting SignPath Foundation approval):** `release.yml`,
+  `.github/actions/signpath/action.yml`, `scripts/windows-installer.ps1`, `installer/sol.iss` and
+  `signpath/*.xml` contain the two-request signing path for `Sol.exe` + Inno engine + installer,
+  gated on `vars.SIGNPATH_ORGANIZATION_ID`. Workflow/action YAML parses and the artifact-config XML
+  is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
+  must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
+  App Control acceptance of a signed release remains to be confirmed on a Windows host.
 - **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.4.1-x86_64.AppImage` (24 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated

@@ -694,3 +694,39 @@ User feedback on the sidebar: “it should be re-orderable. groups and pages.”
 - [x] **Verification:** `scripts/verify.sh` green — **92 unit + 21 integration = 113 tests**, 25
       scene snapshots + 4 scripted flows (29 PNGs), **712** tree assertions across 13 scenes; Windows
       `cargo check --target x86_64-pc-windows-gnu --all-targets` green; local release rebuilt.
+
+
+## 23. Addendum — Windows Smart App Control / SignPath Foundation (requested after v0.4.1)
+
+User screenshot showed Windows Smart App Control blocking
+Sol-0.4.1-Windows-x64-Setup.exe: “Smart App Control blocked an app that may be unsafe … because
+we could not verify its publisher”. SAC blocks every unsigned/invalidly signed executable and has
+no per-app exception; Microsoft's supported fix is a trusted Authenticode signature. User chose
+SignPath Foundation (free OSS code signing).
+
+- [x] **Inno Setup engine signing:** signing only the outer Setup.exe is insufficient for SAC because
+      Inno extracts its engine to %TEMP% and creates the installed uninstaller from it. installer/sol.iss
+      now switches on SignedUninstaller=yes + SignedUninstallerDir when /DUninstallerDir=... is passed.
+      scripts/windows-installer.ps1 orchestrates modes:
+      unsigned (unchanged default), prepare-signing (first Inno compile writes uninst-*.e32/.e64 and
+      stops; stages Sol.exe + Uninstaller.exe in signpath/request), finish-signing (verifies signed
+      Sol.exe/engine, copies them back, second Inno compile embeds the signed engine and stages
+      setup-request/Setup.exe), install-setup (verifies and installs signed Setup.exe into dist).
+- [x] **SignPath integration:** .github/actions/signpath/action.yml uploads the temporary unsigned
+      artifact, submits a signing request via signpath/github-action-submit-signing-request@v3,
+      waits up to 2 hours for completion and downloads signed files. release.yml adds actions: read,
+      runs two sequential signing requests (sol-binaries: Sol.exe + Uninstaller.exe; sol-setup:
+      Setup.exe) when vars.SIGNPATH_ORGANIZATION_ID is set, verifies Get-AuthenticodeSignature
+      Status=Valid on the signed exe, installer and zip's Sol.exe (and that zip exe equals portable
+      exe), and fails instead of publishing unsigned when signing is configured but missing/failed.
+      Without the variable, releases stay unsigned as before. CI is unchanged.
+- [x] **Artifact configs & docs:** signpath/sol-binaries.xml and signpath/sol-setup.xml; docs/SIGNPATH.md
+      with the SignPath Foundation application copy-paste, SignPath project setup (GitHub.com
+      trusted build system, origin verification, GitHub App, artifact configs, API token), GitHub
+      variables/secrets, flow explanation and Windows verification steps; README/PLAN updated.
+- [x] **Verification (local):** pyyaml parse of release.yml, ci.yml and composite action; XML
+      well-formedness of both artifact configs; scripts/verify.sh green (92 unit + 21 integration,
+      712 tree assertions, no Rust changes); Windows cross-check unaffected.
+- [ ] **Pending user / external:** submit SignPath Foundation application, get project approved,
+      configure SignPath artifact configs + GitHub variables/secret, then dry-run a signed release
+      and confirm SAC allows it on Windows. Current v0.4.1 release remains unsigned/blocked by SAC.

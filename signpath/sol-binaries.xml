@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration "sol-binaries" (first signing request).
+  Keep this file and the copy in SignPath's project settings in sync.
+
+  The uploaded artifact is a zip containing:
+    Sol.exe          Sol's portable executable
+    Uninstaller.exe  Inno Setup's extracted engine/uninstaller (uninst-*.e32/.e64 renamed)
+
+  Inno Setup starts the installer from a temporary copy of its engine and writes the
+  installed uninstaller from the same engine, so Smart App Control needs this engine signed
+  along with Sol.exe, not only the outer Setup.exe.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="Sol.exe">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="Uninstaller.exe">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
