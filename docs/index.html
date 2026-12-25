@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sol — Free open-source Notion-style notes, to-dos &amp; alarms</title>
+  <meta name="description" content="Sol is a free, open-source, local-first notes, to-do and alarm app for Windows and Linux with Markdown pages, groups, priority alarms and updates.">
+  <meta name="keywords" content="Sol, notes app, Notion alternative, open source notes, to-do app, alarm app, Windows notes app, Linux notes app, Rust desktop app, Rune, local-first, Markdown notes, priority alarms">
+  <meta name="theme-color" content="#1d1d1f">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://antlerslabs.github.io/sol/">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Sol">
+  <meta property="og:title" content="Sol — Notes, to-dos &amp; alarms for Windows and Linux">
+  <meta property="og:description" content="A free, open-source, local-first Notion-style workspace with Markdown pages, to-do lists, groups and priority alarms. Built in Rust on Rune.">
+  <meta property="og:url" content="https://antlerslabs.github.io/sol/">
+  <meta property="og:image" content="https://antlerslabs.github.io/sol/screenshots/notes-dark.png">
+  <meta property="og:image:alt" content="Sol notes app in dark mode showing the formatted Preview of the Welcome to Sol page">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Sol — Notes, to-dos &amp; alarms for Windows and Linux">
+  <meta name="twitter:description" content="Free, open-source, local-first Notion-style notes with to-dos, groups, priority alarms and auto-updates.">
+  <meta name="twitter:image" content="https://antlerslabs.github.io/sol/screenshots/notes-dark.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://antlerslabs.github.io/sol/#app",
+        "name": "Sol",
+        "alternateName": "Sol — Notes, to-dos & alarms",
+        "description": "Free, open-source, local-first Notion-style notes app with to-do lists, alarm clock, collapsible groups, Markdown Preview and Edit modes, priority alarm sounds, system tray alarms and in-app updates for Windows and Linux.",
+        "applicationCategory": "ProductivityApplication",
+        "applicationSubCategory": "Notes and task management",
+        "operatingSystem": "Windows 10, Windows 11, Linux",
+        "softwareVersion": "0.5.0",
+        "datePublished": "2026-12-25",
+        "license": "https://opensource.org/licenses/MIT",
+        "isAccessibleForFree": true,
+        "downloadUrl": "https://github.com/AntlersLabs/sol/releases/latest",
+        "codeRepository": "https://github.com/AntlersLabs/sol",
+        "url": "https://antlerslabs.github.io/sol/",
+        "screenshot": [
+          "https://antlerslabs.github.io/sol/screenshots/notes-dark.png",
+          "https://antlerslabs.github.io/sol/screenshots/todo-groups-dark.png",
+          "https://antlerslabs.github.io/sol/screenshots/alarms-groups-dark.png",
+          "https://antlerslabs.github.io/sol/screenshots/ring-critical.png"
+        ],
+        "featureList": [
+          "Notion-style notes with formatted Markdown Preview and visual Edit toolbar",
+          "Clickable links and selectable, copyable Preview text",
+          "To-do lists with priorities, Active/Completed tabs and manual or priority sorting",
+          "Collapsible, reorderable groups for pages, to-dos and alarms",
+          "Real local-time alarms with weekly repeat, calendar date picker and priority sounds",
+          "System tray background alarms with Snooze and Dismiss notifications",
+          "In-app GitHub Releases updater and What's New release notes",
+          "Dark and light themes, keyboard shortcuts, local-first storage"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "Fahad Bhuiyan",
+          "alternateName": "@eXeis-ixt",
+          "url": "https://github.com/eXeis-ixt"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Antlers Labs",
+          "url": "https://github.com/AntlersLabs"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://antlerslabs.github.io/sol/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is Sol free and open source?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Sol is free and open source under the MIT license. There is no account, subscription, advertising or telemetry."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Is Sol a Notion alternative?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sol is a lightweight, local-first Notion-style alternative for Windows and Linux. It focuses on clean Markdown pages, to-do lists, groups and alarms rather than team databases or cloud workspaces."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Sol work offline?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Everything is stored locally in a JSON store on your computer. The only network access is the optional update check and download from GitHub Releases."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which platforms does Sol support?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Windows 10/11 and Linux: a Windows installer, portable Windows exe and zip, a Linux AppImage and a standalone Linux binary. There is no macOS build yet."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I group pages, to-dos and alarms?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Pages in the sidebar and to-dos and alarms in their lists can be placed in named, collapsible, reorderable groups. Deleting a group keeps its items and moves them back to Ungrouped."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can alarms ring when the Sol window is closed?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. With Keep alarms running when closed enabled (the default), closing Sol hides it in the system tray and alarms still ring with Snooze and Dismiss actions."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap nav">
+      <a class="brand" href="#top" aria-label="Sol home">
+        <img src="icon.png" width="34" height="34" alt="Sol app icon">
+        <span>Sol</span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#download">Download</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/AntlersLabs/sol" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero wrap">
+      <div class="hero-copy">
+        <p class="eyebrow">Free &amp; open source · Windows &amp; Linux · 100% Rust on Rune</p>
+        <h1>Notes, to-dos and alarms in one calm, local-first workspace</h1>
+        <p class="lede">Sol is a lightweight, Notion-style desktop app for Windows and Linux: clean Markdown pages that open in a formatted Preview, to-do lists and alarms you can organise into collapsible groups, and real alarm sounds whose priority you can hear.</p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/AntlersLabs/sol/releases/latest">Download Sol</a>
+          <a class="btn" href="https://github.com/AntlersLabs/sol">View on GitHub</a>
+        </div>
+        <ul class="checks">
+          <li>No account, no cloud, no telemetry</li>
+          <li>Local JSON store — works offline</li>
+          <li>MIT licensed; source on GitHub</li>
+        </ul>
+      </div>
+      <figure class="hero-shot">
+        <img src="screenshots/notes-dark.png" width="1600" height="1328" alt="Sol notes app in dark mode showing the formatted Preview of the Welcome to Sol page with a sidebar and Markdown content" fetchpriority="high">
+        <figcaption>Sol Notes in formatted Preview (dark theme)</figcaption>
+      </figure>
+    </section>
+
+    <section id="features" class="wrap section">
+      <p class="eyebrow">Everything in one quiet app</p>
+      <h2>Notes, to-dos, alarms and the details that make them pleasant</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>Notion-style notes</h3>
+          <p>Pages open in a formatted Preview with headings, lists, checklists, quotes, code blocks, bold/italic/code, clickable links and selectable text. Switch to Edit for a visual formatting bar and keyboard shortcuts — no Markdown syntax to memorise.</p>
+        </article>
+        <article class="card">
+          <h3>Groups that stay tidy</h3>
+          <p>Organise pages, to-dos and alarms into named groups. Collapse, expand and reorder groups, move items between them, and delete a group without ever losing what's inside.</p>
+        </article>
+        <article class="card">
+          <h3>To-dos that finish</h3>
+          <p>Priorities, Active and Completed tabs, priority or manual sorting, inline editing, inline progress meter and quick add with a target group. Completing a to-do fades it out of Active and into Completed.</p>
+        </article>
+        <article class="card">
+          <h3>Alarms you can hear</h3>
+          <p>Local-time alarms with one-shot or weekly repeat, calendar date picking and four synthesized priority sounds — Low, Medium, High and Critical each have their own cadence, loudness and character. Live countdowns tick every second.</p>
+        </article>
+        <article class="card">
+          <h3>Runs quietly in the tray</h3>
+          <p>Closing the window hides Sol in the system tray so alarms keep running. Alarms bring the window back with Snooze 5 min and Dismiss buttons on screen and in system notifications.</p>
+        </article>
+        <article class="card">
+          <h3>Polished and self-updating</h3>
+          <p>Spring-animated dialogs and themes, a pulsing ringing card, rolling countdown digits, dark and light palettes, What's New release notes, and a built-in updater that verifies downloads from GitHub Releases.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="screenshots" class="wrap section">
+      <p class="eyebrow">A look around</p>
+      <h2>Screenshots</h2>
+      <div class="shots">
+        <figure>
+          <img src="screenshots/notes-dark.png" loading="lazy" width="1600" height="1328" alt="Sol notes in formatted Preview with headings, checklist, quote and code block">
+          <figcaption>Notes — formatted Preview</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/notes-edit.png" loading="lazy" width="1600" height="1328" alt="Sol notes in Edit mode with formatting bar and keyboard shortcut chips">
+          <figcaption>Notes — Edit toolbar &amp; shortcut hints</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/todo-groups-dark.png" loading="lazy" width="1600" height="1328" alt="Sol to-do list with Work and Errands groups, priorities and progress meter">
+          <figcaption>To-dos in groups</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/alarms-groups-dark.png" loading="lazy" width="1600" height="1328" alt="Sol alarm list with Mornings and Evenings groups, live countdown and next alarm banner">
+          <figcaption>Alarms in groups</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/ring-critical.png" loading="lazy" width="1600" height="1328" alt="Sol critical priority alarm ringing overlay with Snooze 5 min and Dismiss buttons">
+          <figcaption>Critical priority alarm ringing</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/links-dark.png" loading="lazy" width="1600" height="1328" alt="Sol Preview showing clickable links, inline code, quote and numbered list">
+          <figcaption>Clickable links and copyable Preview</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="download" class="wrap section">
+      <p class="eyebrow">Free download</p>
+      <h2>Download Sol for Windows or Linux</h2>
+      <p class="section-lede">Every release is published on GitHub with installers, portable builds and checksums. Pick the build for your system:</p>
+      <div class="download-grid">
+        <article class="card">
+          <h3>Windows 10 / 11</h3>
+          <ul>
+            <li><strong>Installer:</strong> <code>Sol-&lt;version&gt;-Windows-x64-Setup.exe</code> — Start Menu shortcut, optional desktop icon and uninstaller.</li>
+            <li><strong>Portable:</strong> <code>Sol-&lt;version&gt;-Windows-x64.exe</code> or the <code>.zip</code>.</li>
+          </ul>
+          <a class="btn primary" href="https://github.com/AntlersLabs/sol/releases/latest">Get the Windows build</a>
+        </article>
+        <article class="card">
+          <h3>Linux</h3>
+          <ul>
+            <li><strong>AppImage:</strong> <code>Sol-&lt;version&gt;-x86_64.AppImage</code> — make executable and run.</li>
+            <li><strong>Standalone binary:</strong> <code>Sol-&lt;version&gt;-x86_64-linux</code> — used by the built-in updater.</li>
+          </ul>
+          <a class="btn primary" href="https://github.com/AntlersLabs/sol/releases/latest">Get the Linux build</a>
+        </article>
+      </div>
+      <p class="note">Sol is free and open source. Windows builds are currently unsigned while code signing is being set up, so Windows Smart App Control may block them until signed releases ship. Build from source with Cargo at any time.</p>
+    </section>
+
+    <section id="faq" class="wrap section">
+      <p class="eyebrow">Good to know</p>
+      <h2>Frequently asked questions</h2>
+      <div class="faq">
+        <details open>
+          <summary>Is Sol free and open source?</summary>
+          <p>Yes. Sol is free under the MIT license. There is no account, subscription, advertising or telemetry — the complete source is on <a href="https://github.com/AntlersLabs/sol">GitHub</a>.</p>
+        </details>
+        <details>
+          <summary>Is Sol a Notion alternative?</summary>
+          <p>Sol is a lightweight, local-first Notion-style alternative for Windows and Linux. It focuses on clean Markdown pages, to-do lists, groups and alarms rather than team databases or cloud workspaces.</p>
+        </details>
+        <details>
+          <summary>Does Sol work offline?</summary>
+          <p>Yes. Notes, to-dos and alarms live in a local JSON store on your computer. The only network access is the optional update check and download from GitHub Releases.</p>
+        </details>
+        <details>
+          <summary>Which platforms does Sol support?</summary>
+          <p>Windows 10/11 and Linux: a Windows installer, portable Windows exe and zip, a Linux AppImage and a standalone Linux binary. There is no macOS build yet.</p>
+        </details>
+        <details>
+          <summary>Can I group pages, to-dos and alarms?</summary>
+          <p>Yes. Pages in the sidebar, and to-dos and alarms in their lists, can be placed in named, collapsible, reorderable groups. Deleting a group keeps its items and moves them back to Ungrouped.</p>
+        </details>
+        <details>
+          <summary>Can alarms ring when the Sol window is closed?</summary>
+          <p>Yes. With <em>Keep alarms running when closed</em> enabled (the default), closing Sol hides it in the system tray and alarms still ring with Snooze and Dismiss actions.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p><strong>Sol</strong> — a project of Lab's rat division by <a href="https://github.com/eXeis-ixt">Fahad Bhuiyan</a> and <a href="https://github.com/AntlersLabs">Antlers Labs</a>. MIT licensed.</p>
+      <p><a href="https://github.com/AntlersLabs/sol">GitHub</a> · <a href="https://github.com/AntlersLabs/sol/releases">Releases</a> · <a href="https://github.com/AntlersLabs/sol/blob/main/README.md">README</a> · <a href="llms.txt">llms.txt</a></p>
+    </div>
+  </footer>
+</body>
+</html>

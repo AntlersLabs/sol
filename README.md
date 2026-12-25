@@ -1,15 +1,26 @@
 # Sol
 
-<img src="assets/icons/sol-256.png" width="88" height="88" alt="Sol logo">
+<img src="assets/icons/sol-256.png" width="88" height="88" alt="Sol app icon — blue rounded square with a white S">
 
-**Notes, to-dos and alarms in one calm, Notion-like workspace — 100% Rust on [Rune](https://github.com/anomalyco/rune).**
+[![CI](https://github.com/AntlersLabs/sol/actions/workflows/ci.yml/badge.svg)](https://github.com/AntlersLabs/sol/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/AntlersLabs/sol?color=5b8def&label=release)](https://github.com/AntlersLabs/sol/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-5b8def.svg)](LICENSE)
+[![Platforms: Windows & Linux](https://img.shields.io/badge/platforms-Windows%20%26%20Linux-5b8def.svg)](#download)
+[![Built with Rust & Rune](https://img.shields.io/badge/built%20with-Rust%20%26%20Rune-f0b04a.svg)](https://github.com/anomalyco/rune)
+[![Website](https://img.shields.io/badge/website-antlerslabs.github.io%2Fsol-5b8def.svg)](https://antlerslabs.github.io/sol/)
 
-Sol is a single-window desktop app for **Windows and Linux**. It pairs Notion-style pages and a
-quiet sidebar with a checklist page that is a joy to finish and real alarms whose **priority is
-something you can hear**: Low, Medium, High and Critical each have their own synthesized sound,
-cadence, loudness and colour.
+**Sol is a free, open-source, local-first Notion-style notes, to-do list and alarm app for Windows and Linux — built in Rust on [Rune](https://github.com/anomalyco/rune).**
 
-![Sol — Notes open in the formatted Preview by default](docs/screenshots/notes-dark.png)
+Sol is a single-window desktop app for **Windows and Linux** that keeps notes, to-dos and alarms in
+one calm, offline workspace — no account, no cloud, no telemetry. It pairs Notion-style Markdown
+pages (formatted **Preview** by default, with a visual **Edit** toolbar and keyboard shortcuts) with
+a checklist page that is a joy to finish, collapsible groups for pages, to-dos and alarms, and real
+alarms whose **priority is something you can hear**: Low, Medium, High and Critical each have their
+own synthesized sound, cadence, loudness and colour.
+
+**Quick links:** [Website](https://antlerslabs.github.io/sol/) · [Download the latest release](https://github.com/AntlersLabs/sol/releases/latest) · [Features](#features) · [Download](#download) · [Build & run](#build-and-run) · [FAQ](#frequently-asked-questions-faq)
+
+![Sol notes app in dark mode — Welcome to Sol page open in formatted Preview](docs/screenshots/notes-dark.png)
 
 | Notes — Preview (default) | Notes — Edit with formatting bar & kbd hints |
 | --- | --- |
@@ -32,6 +43,15 @@ alarm groups (`todo-groups-dark.png`, `alarms-groups-dark.png`)**, **clickable l
 Preview (`links-dark.png`)**, **the What's New release-notes tab (`releases-dark.png`)**, **update
 available banner (`update-available.png`) and update settings (`settings-update.png`)**, snoozed
 state, every ringing priority, settings and scripted flows.
+
+## Download
+
+Get the latest build from **[GitHub Releases](https://github.com/AntlersLabs/sol/releases/latest)**, or visit the project website at **[antlerslabs.github.io/sol](https://antlerslabs.github.io/sol/)**.
+
+- **Windows 10/11:** `Sol-<version>-Windows-x64-Setup.exe` (installer with Start Menu shortcut, optional desktop shortcut and uninstaller) or the portable `Sol-<version>-Windows-x64.exe` / `.zip`. Windows builds are currently unsigned while code signing is being set up, so Smart App Control may block them until signed releases ship (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)).
+- **Linux:** `Sol-<version>-x86_64.AppImage` (make executable and run) or the standalone `Sol-<version>-x86_64-linux` binary.
+
+Detailed install steps and building from source are in [Build and run](#build-and-run).
 
 ## Features
 
@@ -322,6 +342,51 @@ locally falls back to `anomalyco/sol`; override at runtime or build time with `S
 `Sol-0.5.0-Windows-x64-Setup.exe`, the portable `Sol-0.5.0-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and show the Update button.
 
+## Frequently asked questions (FAQ)
+
+### Is Sol free and open source?
+Yes. Sol is free under the **MIT license**, and the complete source is on
+[GitHub](https://github.com/AntlersLabs/sol). There is no account, subscription, advertising or
+telemetry.
+
+### Is Sol a good Notion alternative?
+Sol is a lightweight, local-first **Notion-style alternative** for Windows and Linux. It focuses on
+clean Markdown pages that open in a formatted Preview, to-do lists, collapsible groups and real
+alarms, rather than team databases, cloud sync or block-based workspaces. Everything lives on your
+computer in a single local store.
+
+### Does Sol work offline?
+Yes. Notes, to-dos, alarms, settings and groups are stored locally in a JSON file, and the app needs
+no internet connection to run. The only network access is the optional **Check for updates** and
+download from GitHub Releases.
+
+### Which platforms does Sol support?
+Sol runs on **Windows 10/11** and **Linux**. Releases include a Windows installer, portable Windows
+`.exe` and `.zip`, a Linux AppImage and a standalone Linux binary. There is no macOS build yet.
+
+### Can I put pages, to-dos and alarms in groups?
+Yes. Pages in the sidebar, to-dos in the To-dos list and alarms in the Alarms list can all be placed
+in named, collapsible, reorderable groups. Groups can be renamed or deleted at any time; deleting a
+group keeps every page, to-do and alarm and moves them back to Ungrouped. Page groups, to-do groups
+and alarm groups are saved with your data.
+
+### Do alarms ring when the Sol window is closed?
+Yes. With **Keep alarms running when closed** enabled (the default), closing the window hides Sol in
+the **system tray** and alarms keep their schedules. When an alarm is due, Sol brings the window
+back with the ringing overlay and shows an actionable system notification with **Snooze 5 min** and
+**Dismiss**. Alarms can be one-shot or repeat weekly, start on a chosen calendar date, and each of
+the four priorities (Low, Medium, High, Critical) has its own synthesized sound.
+
+### Is there a Windows installer, and does Sol update itself?
+Yes. The Windows release includes an Inno Setup installer (`Sol-<version>-Windows-x64-Setup.exe`)
+with a Start Menu shortcut and uninstaller, plus portable builds. On both Windows and Linux, Sol can
+check GitHub Releases from the sidebar or Settings, verify and download the update, and restart into
+the new version.
+
+### Is my data private?
+Yes. Sol keeps everything local and has no telemetry or cloud sync. See
+[Data and privacy](#data-and-privacy) for the exact file locations and update behaviour.
+
 ## Architecture
 
 Everything is plain Rust. The app depends on the `rune` crate pinned to a `dev` revision
@@ -600,7 +665,8 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   `docs/screenshots/`), runs four scripted input replays (typing a page and previewing it; adding
   prioritised to-dos, completing one and opening Completed; filling and saving an alarm; snoozing
   a ringing alarm) and asserts **960** a11y/element-tree checks across 16 scenes with
-  `scripts/check_trees.py`.
+  `scripts/check_trees.py`. It also validates the SEO landing page and metadata with
+  `scripts/check_seo.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
   A short real launch of the installed release binary stayed running and, with the autostart file removed

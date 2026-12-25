@@ -78,4 +78,7 @@ for scene in notes notes-edit links groups todos todo-groups alarms alarm-groups
 done
 python3 scripts/check_trees.py "$TREES"
 
+echo "==> SEO assets"
+python3 scripts/check_seo.py
+
 echo "==> all checks passed"

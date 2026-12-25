@@ -838,3 +838,32 @@ gradients.)
       release binary, AppImage and ~/.local/bin/sol rebuilt at v0.5.0.
 - [ ] **Release v0.5.0:** awaiting explicit approval to commit/push main, push tag v0.5.0 and
       publish; signed only if SignPath variables are configured.
+
+
+## 26. Addendum — SEO for search discovery (post-v0.5.0)
+
+User asked to do SEO so the applications get featured in search. First pass covers Sol; the same
+playbook can be applied to the other Antlers Labs public repos.
+
+- [x] **README SEO:** keyword-rich title/intro (free open-source Notion-style notes, to-do and
+alarm app for Windows and Linux, Rust + Rune), badge row (CI, latest release, MIT, platforms,
+built with, website), quick links, new Download section, FAQ section with question-style H3s
+(Notion alternative, offline, platforms, groups, background alarms, installer/updater, privacy),
+richer screenshot alt text.
+- [x] **Landing page (docs/, GitHub Pages ready):** docs/index.html + docs/styles.css — dark
+responsive page with hero, six feature cards, six screenshots, Windows/Linux download cards, FAQ
+details, header/footer; SEO head metadata (title, description, keywords, canonical, robots, OG,
+Twitter large card); JSON-LD SoftwareApplication + FAQPage matching visible copy; verified by
+headless Chromium screenshots at desktop and mobile widths. docs/icon.png copied from the Sol
+logo; docs/robots.txt, docs/sitemap.xml, docs/llms.txt and docs/.nojekyll added.
+- [x] **Cargo metadata:** repository, homepage, keywords fields in Cargo.toml.
+- [x] **Automated checks:** scripts/check_seo.py validates head metadata, JSON-LD, visible FAQ
+match, local links/assets, robots/sitemap/llms.txt/nojekyll, README badges/FAQ/Download and Cargo
+fields; wired into scripts/verify.sh.
+- [x] **Verification:** scripts/verify.sh green with the new SEO step (Rust tests unchanged: 95
+unit + 25 integration, 960 tree assertions across 16 scenes); landing page rendered in Chromium
+at 1440 px and 390 px widths and inspected.
+- [ ] **Remote rollout (needs approval):** commit & push main; set GitHub repo description,
+homepage https://antlerslabs.github.io/sol/ and topics; enable GitHub Pages from /docs; then submit
+sitemap in Google Search Console / Bing Webmaster Tools and consider directory/launch submissions.
+Other Antlers Labs public repos could get the same metadata/README pass later.

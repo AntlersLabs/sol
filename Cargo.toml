@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.99"
 description = "Sol — Notion-like notes, to-dos and alarms, built with Rune"
 license = "MIT"
+repository = "https://github.com/AntlersLabs/sol"
+homepage = "https://antlerslabs.github.io/sol/"
+keywords = ["notes", "todo", "alarms", "productivity", "rune"]
 publish = false
 
 [dependencies]

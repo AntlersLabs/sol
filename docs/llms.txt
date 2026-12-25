@@ -1,0 +1,33 @@
+# Sol
+
+> Sol is a free, open-source, local-first Notion-style notes, to-do list and alarm app for Windows and Linux, built in Rust with Rune.
+
+## Quick links
+
+- Website: https://antlerslabs.github.io/sol/
+- Source code: https://github.com/AntlersLabs/sol
+- Releases and downloads: https://github.com/AntlersLabs/sol/releases
+- README: https://github.com/AntlersLabs/sol/blob/main/README.md
+- License: MIT (https://github.com/AntlersLabs/sol/blob/main/LICENSE)
+- Windows code signing setup: https://github.com/AntlersLabs/sol/blob/main/docs/SIGNPATH.md
+
+## What Sol does
+
+- Notion-style notes with formatted Markdown Preview by default and a visual Edit toolbar with keyboard shortcut hints.
+- Clickable http(s) and mailto links, selectable Preview text, copy with Ctrl/Cmd+C, headings, lists, checklists, quotes, code blocks and inline styles.
+- To-do lists with Low/Medium/High/Critical priorities, Active/Completed tabs, priority or manual sorting and progress meter.
+- Collapsible, reorderable groups for pages, to-dos and alarms; deleting a group keeps its items.
+- Real local-time alarms with weekly repeat, calendar date picker, live countdown and four priority-synthesized sounds (Low, Medium, High, Critical).
+- System tray background operation with Snooze 5 min / Dismiss alarm actions in notifications and tray.
+- In-app updater from GitHub Releases, What's New release notes, dark and light themes, spring transitions, ringing glow and rolling digits.
+- Local-first JSON store; no account, cloud or telemetry. The optional update check talks to GitHub Releases.
+
+## Platforms and downloads
+
+- Windows 10/11: installer (Sol-<version>-Windows-x64-Setup.exe), portable exe and zip. Windows builds are currently unsigned; Smart App Control may block them until code signing is live.
+- Linux: AppImage (Sol-<version>-x86_64.AppImage) and standalone binary (Sol-<version>-x86_64-linux).
+- No macOS build yet.
+
+## Tech stack
+
+Rust, Rune UI toolkit (github.com/anomalyco/rune), rune-kit, rune-notify, serde, chrono, ureq with rustls/Schannel, sha2.
