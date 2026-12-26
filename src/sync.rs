@@ -24,11 +24,18 @@ use crate::updater::CURRENT_VERSION;
 
 pub const SYNC_INTERVAL_SECONDS: f64 = 30.0;
 pub const MAX_SYNC_CHANGES: usize = 100;
-pub const DEFAULT_BACKEND_URL: &str = "http://127.0.0.1:8000";
+/// Release builds bake the production backend origin in via `SOL_DEFAULT_BACKEND_URL`; local/dev
+/// builds without it fall back to the local backend.
+const BUILD_BACKEND_URL: Option<&str> = option_env!("SOL_DEFAULT_BACKEND_URL");
+pub const DEFAULT_BACKEND_URL: &str = match BUILD_BACKEND_URL {
+    Some(url) => url,
+    None => "http://127.0.0.1:8000",
+};
 pub const OAUTH_REDIRECT_URI: &str = "sol://auth/callback";
 const SETTINGS_KEY: &str = "settings:settings";
 
-/// Backend base URL: explicit override (tests), SOL_BACKEND_URL, stored server, then local default.
+/// Backend base URL: explicit override (tests), runtime `SOL_BACKEND_URL`, the production origin
+/// baked into release builds, the stored account server, then the local default.
 pub fn backend_url(override_url: Option<&str>, stored: &str) -> String {
     if let Some(url) = override_url.map(str::trim).filter(|url| !url.is_empty()) {
         return url.trim_end_matches('/').to_string();
@@ -39,11 +46,17 @@ pub fn backend_url(override_url: Option<&str>, stored: &str) -> String {
             return url.trim_end_matches('/').to_string();
         }
     }
+    if let Some(url) = BUILD_BACKEND_URL
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        return url.trim_end_matches('/').to_string();
+    }
     let stored = stored.trim();
     if !stored.is_empty() {
         return stored.trim_end_matches('/').to_string();
     }
-    DEFAULT_BACKEND_URL.to_string()
+    DEFAULT_BACKEND_URL.trim_end_matches('/').to_string()
 }
 
 pub fn device_label() -> String {
@@ -2603,5 +2616,31 @@ mod tests {
         assert!(!allowed_avatar_url("file:///etc/passwd"));
         assert!(!allowed_avatar_url("data:image/png;base64,AAAA"));
         assert!(!allowed_avatar_url("not a url"));
+    }
+
+    #[test]
+    fn backend_url_respects_override_compiled_default_and_stored_server() {
+        assert_eq!(
+            backend_url(Some("https://override.example/"), "https://stored.example"),
+            "https://override.example"
+        );
+        if std::env::var("SOL_BACKEND_URL").is_ok_and(|url| !url.trim().is_empty()) {
+            return;
+        }
+        if let Some(url) = option_env!("SOL_DEFAULT_BACKEND_URL")
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+        {
+            assert_eq!(
+                backend_url(None, "https://stored.example"),
+                url.trim_end_matches('/')
+            );
+        } else {
+            assert_eq!(
+                backend_url(None, "https://stored.example/"),
+                "https://stored.example"
+            );
+            assert_eq!(backend_url(None, ""), "http://127.0.0.1:8000");
+        }
     }
 }

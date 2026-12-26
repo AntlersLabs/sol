@@ -38,8 +38,11 @@ connection errors or implementation explanations are shown. Technical failures a
 messages such as “Can’t reach sync right now. Check your internet connection and try again.” or
 “Your session ended. Sign in again to keep syncing.”
 
-**Sync server URL:** defaults to `http://127.0.0.1:8000`. Override with the `SOL_BACKEND_URL`
-environment variable (or `sync.backend_override` in tests). For a production-like local backend:
+**Sync server URL:** official release builds bake in `https://sol-backend.kprsoftware.com` at
+compile time via `SOL_DEFAULT_BACKEND_URL` (set by the CI and Release workflows), so end users need
+no setup. `SOL_BACKEND_URL` is an optional runtime override (and `sync.backend_override` in
+tests); local/dev builds without the compile-time value default to `http://127.0.0.1:8000`. For a
+production-like local backend:
 
 ```sh
 cd ../sol-backend
@@ -295,7 +298,7 @@ invitations and accepted shares by owner, resource, recipient email/user and `st
   Invitations (`invitations`), double-click rearrange controls (`arrange`), shared Preview
   (`shared-page`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
   plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`); it checks
-  1339 tree assertions across 28 scenes (40 scene snapshots + 4 flows = 44 PNGs).
+  1350 tree assertions across 28 scenes (40 scene snapshots + 4 flows = 44 PNGs).
 - A one-off local compatibility run started the real Laravel for Rust backend (PostgreSQL 18 +
   local Ocean stub), completed Ocean sign-in/PKCE through Sol's `sync` client functions, uploaded,
   edited, pulled across two simulated devices (including group mappings, alarm deletion, list order

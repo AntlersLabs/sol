@@ -1240,3 +1240,44 @@ used for live presence.
       Windows tests & exe).
 - [ ] **Signing caveat:** Windows binaries remain unsigned until SignPath Foundation approval and
       repository signing variables are configured; in-app auto-update still applies from v0.4.1+.
+
+
+## 34. Addendum — Production deployment fix & release v0.6.1 (built-in backend)
+
+- [x] **Production deployment root cause:** Dokploy API inspection showed the container healthcheck
+      hitting `http://127.0.0.1:8000/api/health` with `Host: 127.0.0.1:8000`. In production,
+      Laravel `TrustHosts` only trusts the `APP_URL` host, so `/api/health` returned `400 Bad
+      Request`; the container stayed `health: starting`, Swarm rolled the update back (multiple
+      failed/replaced tasks), and Traefik returned 502. Reproduced locally with production env and
+      confirmed `Host: sol-backend.kprsoftware.com` returns 200.
+- [x] **Backend fix deployed:** Dockerfile healthcheck derives the `Host` header from `APP_URL`
+      (`764c1ed`, pushed to `AntlersLabs/sol-backend` `main`). Via Dokploy API set
+      `APP_DEBUG=false` and added explicit `OCEAN_REDIRECT_URI=https://sol-backend.kprsoftware.com/auth/ocean/callback`
+      (database, APP_KEY and Ocean client credentials left unchanged). Auto-deploy
+      `fPLmStwsoGMX34Bb7WExi` succeeded; container healthy; public and origin
+      `/api/health` return 200; `/api/auth/providers` reports Ocean enabled; `/api/auth/ocean/start`
+      redirects through the backend to Ocean login with the registered callback URL.
+- [x] **Sol built-in backend URL:** `src/sync.rs` now resolves explicit override → runtime
+      `SOL_BACKEND_URL` → compile-time `SOL_DEFAULT_BACKEND_URL` → stored server → local default;
+      CI and Release workflows build with `SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com`;
+      `build.rs` watches the env var; local/dev builds still default to `http://127.0.0.1:8000`.
+      Added unit test `backend_url_respects_override_compiled_default_and_stored_server` (tested
+      both dev and production compile-time builds). Bumped `0.6.0` → `0.6.1`
+      (`Cargo.toml`/`Cargo.lock`/`sol.iss`), added release note “Production sync built in” (ten
+      bundled releases, What's New (10)), moved next-update mocks to v0.7.0, updated landing
+      `softwareVersion` 0.6.1 and README/docs.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **110 unit + 30 integration = 140
+      tests**, **40 scene snapshots + 4 flows = 44 PNGs**, **1350 tree assertions across 28
+      scenes**, SEO checks; Windows cross-check
+      (`cargo check --target x86_64-pc-windows-gnu --lib --tests`) clean.
+- [x] **Local release build/install/relaunch:** `SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com`
+      release build produced `dist/Sol-0.6.1-x86_64.AppImage` (24 MB) and
+      `dist/Sol-0.6.1-x86_64-linux` (SHA-256 `771d2936…`, identical to `target/release/sol`;
+      production URL present in the binary). Extracting the AppImage confirmed `AppRun`,
+      `sol.desktop` (`Exec=sol %u`, `X-AppImage-Version=0.6.1`) and the matching binary; installed
+      to `~/.local/bin/sol` and relaunched (pid `3792582`).
+- [ ] **Push, tag & publish v0.6.1:** commit release, push `main`, push annotated tag `v0.6.1`,
+      monitor CI + Release workflows and verify all five release assets.
+- [ ] **Pending approval / caveats:** Windows binaries remain unsigned until SignPath Foundation
+      approval and repository signing variables are configured; in-app auto-update applies from
+      v0.4.1+.

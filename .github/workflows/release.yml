@@ -29,6 +29,7 @@ jobs:
       - name: Build AppImage and standalone Linux binary
         env:
           SOL_UPDATE_REPO: ${{ github.repository }}
+          SOL_DEFAULT_BACKEND_URL: https://sol-backend.kprsoftware.com
         run: bash scripts/build-appimage.sh
       - name: Verify artifacts
         run: |
@@ -61,6 +62,7 @@ jobs:
       - name: Build release executable
         env:
           SOL_UPDATE_REPO: ${{ github.repository }}
+          SOL_DEFAULT_BACKEND_URL: https://sol-backend.kprsoftware.com
         run: cargo build --release
       - name: Verify GUI subsystem (no console window)
         shell: pwsh

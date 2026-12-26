@@ -51,6 +51,22 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.1",
+        tag: "v0.6.1",
+        date: "December 26, 2026",
+        title: "Production sync built in",
+        summary: "Official Sol builds now connect to the production Sol backend automatically, so Ocean sign-in and sync work out of the box with no setup or environment variables.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[ReleaseSection {
+            heading: "Built-in backend",
+            items: &[
+                "Windows and Linux release builds now target https://sol-backend.kprsoftware.com by default — end users do not need to set environment variables or run any commands.",
+                "SOL_BACKEND_URL remains an optional runtime override for testing another deployment, while local development builds keep http://127.0.0.1:8000 as their default.",
+                "Includes everything from v0.6.0: Ocean accounts and local-first sync, internal invitations, live sharing and collaboration, the compact formatting toolbar and double-click sidebar rearranging.",
+            ],
+        }],
+    },
+    ReleaseNote {
         version: "0.6.0",
         tag: "v0.6.0",
         date: "December 26, 2026",

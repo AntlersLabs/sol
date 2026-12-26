@@ -218,9 +218,10 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.6.0",
-                             "release-tag-0.6.0", "release-title-0.6.0", "release-author-line-0.6.0",
-                             "release-0.5.0",
+                             "releases-title", "releases-meta", "release-author", "release-0.6.1",
+                             "release-tag-0.6.1", "release-title-0.6.1", "release-author-line-0.6.1",
+                             "release-0.6.0", "release-tag-0.6.0", "release-title-0.6.0",
+                             "release-author-line-0.6.0", "release-0.5.0",
                              "release-tag-0.5.0", "release-title-0.5.0", "release-author-line-0.5.0",
                              "release-0.4.2",
                              "release-tag-0.4.2", "release-title-0.4.2", "release-author-line-0.4.2",
@@ -231,9 +232,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (9)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (10)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.6.1", label="v0.6.1")
+check_node(t, "releases", "release-title-0.6.1", label="Production sync built in")
+check_node(t, "releases", "release-author-line-0.6.1", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.6.0", label="v0.6.0")
 check_node(t, "releases", "release-title-0.6.0", label="Ocean accounts, sync, sharing & invitations")
 check_node(t, "releases", "release-author-line-0.6.0", label="By Fahad Bhuiyan")
@@ -255,8 +259,9 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.6.0"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.6.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.6.1"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.6.1"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Official Sol builds now connect to the production Sol backend automatically"), "releases: v0.6.1 baked backend highlight should be listed")
 ok(any_a11y_contains(t, "Sign in with Ocean from the Account window"), "releases: v0.6.0 sync highlight should be listed")
 ok(any_a11y_contains(t, "Only internal Sol accounts can be invited"), "releases: v0.6.0 internal invitations highlight should be listed")
 ok(any_a11y_contains(t, "Invitations appear in the recipient's sidebar with Accept and Decline"), "releases: v0.6.0 accept/decline highlight should be listed")
