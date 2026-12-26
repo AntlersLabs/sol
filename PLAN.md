@@ -1231,8 +1231,12 @@ used for live presence.
       Extracting the AppImage confirmed `AppRun`, `sol.desktop` (`Exec=sol %u`, `Icon=sol`,
       `X-AppImage-Version=0.6.0`) and the matching binary. Installed to `~/.local/bin/sol` and
       relaunched (pid `3777105`).
-- [ ] **Push, tag & publish (explicitly approved):** commit release on `main`, push to
-      `AntlersLabs/sol`, push annotated tag `v0.6.0`, monitor CI + Release workflows and verify the
-      five GitHub Release assets.
+- [x] **Push, tag & publish (explicitly approved):** release commit `75e0900` pushed to `main` and
+      annotated tag `v0.6.0` pushed to `AntlersLabs/sol`. Release workflow run `51907647617`
+      succeeded and published https://github.com/AntlersLabs/sol/releases/tag/v0.6.0 with all five
+      assets (AppImage, Linux binary, Windows Setup exe, portable exe, zip). Initial CI run
+      `51907642499` failed only on the stale AppImage verification check (`Exec=sol` vs `Exec=sol %u`),
+      fixed in `6befb1d`; follow-up CI run `51908997846` passed green (Linux tests, Linux artifacts,
+      Windows tests & exe).
 - [ ] **Signing caveat:** Windows binaries remain unsigned until SignPath Foundation approval and
       repository signing variables are configured; in-app auto-update still applies from v0.4.1+.
