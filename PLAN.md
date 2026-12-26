@@ -1276,8 +1276,98 @@ used for live presence.
       production URL present in the binary). Extracting the AppImage confirmed `AppRun`,
       `sol.desktop` (`Exec=sol %u`, `X-AppImage-Version=0.6.1`) and the matching binary; installed
       to `~/.local/bin/sol` and relaunched (pid `3792582`).
-- [ ] **Push, tag & publish v0.6.1:** commit release, push `main`, push annotated tag `v0.6.1`,
-      monitor CI + Release workflows and verify all five release assets.
+- [x] **Push, tag & publish v0.6.1:** commit `c9f6906` pushed to `main` with annotated tag `v0.6.1`;
+      CI run `51912611640` and Release run `51912618021` both succeeded; GitHub Release
+      https://github.com/AntlersLabs/sol/releases/tag/v0.6.1 has all five assets.
 - [ ] **Pending approval / caveats:** Windows binaries remain unsigned until SignPath Foundation
       approval and repository signing variables are configured; in-app auto-update applies from
       v0.4.1+.
+
+
+## 35. Addendum — drag-and-drop sidebar rearranging (v0.6.2)
+
+- [x] **Regression:** v0.6.1 had replaced the sidebar's arrow buttons with double-click-only inline
+      controls and had no drag-and-drop, so users trying to drag pages/groups had no way to
+      rearrange. Drag-and-drop is now the primary gesture alongside the kept double-click controls.
+- [x] **Model:** `Store::reorder_note_relative(note, target, after)` inserts a page before/after a
+      target page within its group (or moves it across groups), compacts order values in affected
+      groups, and preserves the pinned-above-unpinned boundary. `move_note_to_group_end` appends a
+      page to the matching pinned/unpinned section when dropped on a group header, and
+      `reorder_group_relative` / `reorder_page_group_relative` handle group drops. Added unit test
+      `relative_reorder_supports_drag_drop_pages_groups_and_pinned_boundaries`.
+- [x] **In-app drag & drop:** `State` tracks `sidebar_dragging: Option<SidebarDrag>` and
+      `sidebar_drop: Option<SidebarDrop>` (`Page(id)`/`Group(id)`). Sidebar rows use Rune's
+      `DragPayload` handlers: pages and group rows are drag sources (`on_drag_payload`,
+      `on_payload_drag_start/end`), rows are drop targets (`accepts_payload`, `on_payload_hover`,
+      `on_payload_drop`). Page rows accept before/after drops based on pointer half; group headers
+      accept group reorder drops and page drops (moving the page into that group and expanding it
+      if collapsed). Visual feedback: source row gets a subtle fill while a preview ghost follows
+      the pointer; target row gets accent-soft fill plus a 2 pt accent insertion line top/bottom
+      (paint-only border, no layout shift); page→group shows accent highlight on the group row.
+      Search results remain flat/non-draggable; double-click inline up/down/done and arrow keys
+      still work.
+- [x] **Scene/tests/docs:** new `drag-reorder` scene + `drag-reorder-dark.png`; headless test
+      `sidebar_drag_and_drop_reorders_pages_groups_and_moves_between_groups` drives real pointer
+      drags across pages, group headers (including collapsed-group expansion), group reordering,
+      drops on a second page, persistence, and disabled dragging while searching. Updated README,
+      `docs/SYNC.md`, `docs/index.html`, and release notes for v0.6.2.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **111 unit + 31 integration = 142
+      tests**, **41 scene snapshots + 4 flows = 45 PNGs**, **1375 tree assertions across 29
+      scenes**, SEO checks; Windows cross-check
+      (`cargo check --target x86_64-pc-windows-gnu --lib --tests`) clean.
+- [x] **Local v0.6.2 release build/install/relaunch:** built `dist/Sol-0.6.2-x86_64.AppImage`
+      (24 MB) and `dist/Sol-0.6.2-x86_64-linux` (SHA-256 `dbd5f440…`, identical to
+      `target/release/sol`); AppImage extraction confirmed `AppRun`, `Exec=sol %u`,
+      `X-AppImage-Version=0.6.2` and matching binary; installed to `~/.local/bin/sol` and
+      relaunched (pid `3802476`).
+- [ ] **Push/tag/publish v0.6.2:** awaiting explicit approval (no remote write for v0.6.2 yet).
+
+
+## 36. Addendum — sharing permissions (View only / Can edit / Can edit & delete)
+
+- [x] **Semantics & defaults:** every share carries `permission` ∈ `read` (View only), `edit`
+  (Can edit; default; delete stays off) or `delete` (Can edit & delete). Owners always keep full
+  access; a recipient's effective permission for a page is the highest of any accepted direct page
+  share and any accepted group share containing it.
+- [x] **Backend (`sol-backend`, local commit `d5d3218`):** migration
+  `2026_12_26_000007_add_share_permission` adds `resource_shares.permission` default `'edit'`;
+  `ResourceShare.permission`; `POST /api/shares` accepts optional `permission` (default edit,
+  unknown/invalid → 422) and updates the permission on re-invite; new owner-only
+  `PATCH /api/shares/{id}`; `ShareDto`, `InvitationDto`, `SharedGroupDto`, `SharedPageDto` carry
+  permission (`shared_workspace` computes effective page permission); `POST /api/collab/...`
+  ignores title/body pushes for `read` (returns conflict flags), stores read-only members as
+  viewers (no field/typing/cursor) and returns `can_edit`, `can_delete`, `permission`; `DELETE
+  /api/collab/pages/{id}?owner_user_id=` now allows the owner or an effective `delete` recipient
+  (writes an owner tombstone, clears page shares/presence; others 403). Backend tests: 4 collab
+  tests including full permission upgrade/default/delete flow; 20 tests total, clippy/fmt clean.
+- [x] **Sol client:** `src/sync.rs` permission constants/normalizers/labels/cycling, DTO fields
+  with safe defaults, `create_share_request` permission, `update_share_permission_request`
+  (`PATCH`), `delete_shared_page_request` (`DELETE` collab page); unit test for defaults/labels/
+  cycling. `src/sharing.rs` dialog `permission` + `permission_pending`, row permission cycling
+  worker/event, `SharedDeleteEvent`/worker, shared-page permission/effective edit/delete helpers,
+  collab sessions track `can_edit`/`permission`, read-only polls send no edits/typing, read-only
+  downgrade mirrors server text and forces Preview with a toast; `src/app.rs` blocks entering Edit
+  and formatting on view-only pages. `src/views/sharing.rs` permission picker (View only / Can
+  edit / Can edit & delete, default Can edit), per-row permission pill (cycles on click), invitation
+  permission subtitle, updated delete-rule dialog copy. `src/views/notes.rs` read-only shared page
+  shows View only header pill + permission meta, heading title and Preview only (no Edit tabs/body
+  editor/hint); Can edit keeps tabs with delete hidden; delete permission adds the Delete button
+  and rule text.
+- [x] **Scenes, tests, docs & release notes:** new `shared-readonly` scene/snapshot; sharing scene
+  shows permission picker + row pills; new headless `share_permissions_view_only_edit_delete_flow`
+  drives invite-as-View-only, row permission cycling, read-only UI/blocked Edit shortcut, live
+  upgrades to Can edit then Can edit & delete with server-accepted edit and recipient delete; mock
+  backend supports permission fields/PATCH/collab delete/read-only ignores. v0.6.2 release note
+  expanded to “Drag-and-drop rearranging & sharing permissions”; README, docs/SYNC.md,
+  docs/index.html, docs/llms.txt and backend README updated.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **112 unit + 32 integration = 144
+  tests**, **42 scene snapshots + 4 flows = 46 PNGs**, **1432 tree assertions across 30 scenes**,
+  SEO checks; Windows cross-check (`cargo check --target x86_64-pc-windows-gnu --lib --tests`) clean.
+- [x] **Local v0.6.2 release rebuild/install/relaunch:** rebuilt with permissions and
+  `SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com`: `dist/Sol-0.6.2-x86_64.AppImage`
+  (24 MB) and `dist/Sol-0.6.2-x86_64-linux` (SHA-256 `1a4dc24f…`, identical to
+  `target/release/sol`); AppImage extraction confirmed `AppRun`, `Exec=sol %u`,
+  `X-AppImage-Version=0.6.2`; installed to `~/.local/bin/sol` and relaunched (pid `3813800`).
+- [ ] **Push/deploy/release approval:** pushing backend `d5d3218` (migration 000007 auto-applies on
+  Dokploy deploy), pushing Sol `main` + tag `v0.6.2` and publishing the release await explicit
+  approval.

@@ -51,6 +51,32 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.2",
+        tag: "v0.6.2",
+        date: "December 26, 2026",
+        title: "Drag-and-drop rearranging & sharing permissions",
+        summary: "Sidebar pages and groups can be dragged again to rearrange, and sharing now lets the owner choose View only, Can edit, or Can edit & delete per person (with delete off by default).",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Drag pages & groups",
+                items: &[
+                    "Drag any sidebar page onto another page to place it before or after; drop a page on a group header to move it into that group, and collapsed groups expand automatically.",
+                    "Drag group rows onto each other to reorder groups; the source row dims, a preview follows the pointer, and the drop target shows an accent highlight and insertion line.",
+                    "Double-click still opens inline up/down/done controls with arrow-key support, and search results stay flat without dragging.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Sharing permissions",
+                items: &[
+                    "Each invitation now has a permission: View only, Can edit, or Can edit & delete. Can edit is the default, so delete stays off until you explicitly allow it.",
+                    "Click a person's permission pill in the Share dialog to change it at any time between View only, Can edit and Can edit & delete; invitations show the chosen permission before accepting.",
+                    "View only pages open read-only without Edit mode or the body editor; Can edit allows live collaboration without Delete; Can edit & delete adds Delete and lets that person remove the page. The server enforces every permission.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.6.1",
         tag: "v0.6.1",
         date: "December 26, 2026",

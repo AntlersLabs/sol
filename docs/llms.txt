@@ -21,7 +21,7 @@
 - Real local-time alarms with weekly repeat, calendar date picker, live countdown and four priority-synthesized sounds (Low, Medium, High, Critical).
 - System tray background operation with Snooze 5 min / Dismiss alarm actions in notifications and tray.
 - In-app updater from GitHub Releases, What's New release notes, dark and light themes, spring transitions, ringing glow and rolling digits.
-- Local-first JSON store: works fully offline with no account required and no telemetry. Optional Ocean accounts unlock interval sync and page/group sharing through a self-hosted Laravel + Rust backend (PostgreSQL): invite other internal Sol accounts to a page or whole group by name/email search, let invitees accept or decline in Sol, revoke access anytime, see live presence (who is viewing, editing or typing where, with cursor/selection quotes), edit shared pages together, and keep page deletion owner-only.
+- Local-first JSON store: works fully offline with no account required and no telemetry. Optional Ocean accounts unlock interval sync and page/group sharing through a self-hosted Laravel + Rust backend (PostgreSQL): invite other internal Sol accounts to a page or whole group by name/email search, choose View only, Can edit, or Can edit & delete per person (delete off by default), let invitees accept or decline in Sol, change or revoke access anytime, see live presence (who is viewing, editing or typing where, with cursor/selection quotes), edit shared pages together, and let only the owner or someone explicitly given delete access remove a page.
 - The optional GitHub Releases update check is the only other network access.
 
 ## Platforms and downloads

@@ -131,6 +131,7 @@ struct ShareRec {
     name: Option<String>,
     linked: bool,
     status: String,
+    permission: String,
 }
 
 #[derive(Clone)]
@@ -258,42 +259,66 @@ impl Backend {
         }
     }
 
-    fn share_for(
+    fn perm_rank(permission: &str) -> u8 {
+        match permission {
+            "delete" => 3,
+            "edit" => 2,
+            _ => 1,
+        }
+    }
+
+    fn normalized_permission(permission: &str) -> &'static str {
+        match permission.trim().to_ascii_lowercase().as_str() {
+            "read" => "read",
+            "delete" => "delete",
+            _ => "edit",
+        }
+    }
+
+    fn accepted_permission(
         &self,
         owner_user_id: i64,
         kind: &str,
         resource_id: &str,
         email: &str,
-    ) -> Option<&ShareRec> {
-        self.shares.iter().find(|share| {
-            share.owner_user_id == owner_user_id
-                && share.kind == kind
-                && share.resource_id == resource_id
-                && share.email == email
-        })
+    ) -> Option<&'static str> {
+        self.shares
+            .iter()
+            .filter(|share| {
+                share.owner_user_id == owner_user_id
+                    && share.kind == kind
+                    && share.resource_id == resource_id
+                    && share.email == email
+                    && share.status == "accepted"
+            })
+            .map(|share| Self::normalized_permission(&share.permission))
+            .max_by_key(|permission| Self::perm_rank(permission))
     }
 
-    fn has_accepted_share(
+    fn effective_permission(
         &self,
-        owner_user_id: i64,
-        kind: &str,
-        resource_id: &str,
+        user_id: i64,
         email: &str,
-    ) -> bool {
-        self.share_for(owner_user_id, kind, resource_id, email)
-            .is_some_and(|share| share.status == "accepted")
-    }
-
-    fn has_access(&self, user_id: i64, email: &str, page_id: &str, page: &PageRec) -> bool {
+        page_id: &str,
+        page: &PageRec,
+    ) -> Option<&'static str> {
         if page.owner_user_id == user_id {
-            return true;
+            return Some("delete");
         }
-        if self.has_accepted_share(page.owner_user_id, "page", page_id, email) {
-            return true;
+        let page_perm = self.accepted_permission(page.owner_user_id, "page", page_id, email);
+        let group_perm = page.group_id.as_deref().and_then(|group_id| {
+            self.accepted_permission(page.owner_user_id, "group", group_id, email)
+        });
+        match (page_perm, group_perm) {
+            (Some(a), Some(b)) => Some(if Self::perm_rank(a) >= Self::perm_rank(b) {
+                a
+            } else {
+                b
+            }),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
         }
-        page.group_id.as_deref().is_some_and(|group_id| {
-            self.has_accepted_share(page.owner_user_id, "group", group_id, email)
-        })
     }
 
     fn share_json(share: &ShareRec) -> JsonValue {
@@ -305,10 +330,17 @@ impl Backend {
             "name": share.name,
             "linked": share.linked,
             "status": share.status,
+            "permission": Self::normalized_permission(&share.permission),
         })
     }
 
-    fn page_json(&self, page_id: &str, page: &PageRec, shared_via_group: bool) -> JsonValue {
+    fn page_json(
+        &self,
+        page_id: &str,
+        page: &PageRec,
+        shared_via_group: bool,
+        permission: &str,
+    ) -> JsonValue {
         let (_, owner_name, owner_email) = Self::user_by_id(page.owner_user_id).unwrap_or((
             0,
             "Olivia Owner",
@@ -327,6 +359,7 @@ impl Backend {
             "created_ms": page.created_ms,
             "updated_ms": page.updated_ms,
             "order": page.order,
+            "permission": permission,
         })
     }
 
@@ -371,6 +404,7 @@ impl Backend {
                     "owner_email": owner_email,
                     "title": title,
                     "page_count": page_count,
+                    "permission": Self::normalized_permission(&share.permission),
                     "created_at": 0,
                 }))
             })
@@ -409,6 +443,7 @@ impl Backend {
                 "name": group.name,
                 "collapsed": group.collapsed,
                 "created_ms": group.created_ms,
+                "permission": Self::normalized_permission(&share.permission),
             }));
             let mut group_pages: Vec<(&String, &PageRec)> = self
                 .pages
@@ -422,7 +457,10 @@ impl Backend {
             group_pages.sort_by_key(|(_, page)| (page.order, page.created_ms));
             for (page_id, page) in group_pages {
                 seen_pages.push(page_id.clone());
-                pages.push(self.page_json(page_id, page, true));
+                let permission = self
+                    .effective_permission(user_id, email, page_id, page)
+                    .unwrap_or("edit");
+                pages.push(self.page_json(page_id, page, true, permission));
             }
         }
         for share in self.shares.iter().filter(|share| {
@@ -441,7 +479,10 @@ impl Backend {
                 continue;
             }
             seen_pages.push(share.resource_id.clone());
-            pages.push(self.page_json(&share.resource_id, page, false));
+            let permission = self
+                .effective_permission(user_id, email, &share.resource_id, page)
+                .unwrap_or("edit");
+            pages.push(self.page_json(&share.resource_id, page, false, permission));
         }
 
         let mine: Vec<&ShareRec> = self
@@ -506,6 +547,7 @@ impl Backend {
         kind: &str,
         resource_id: &str,
         email: &str,
+        permission: &str,
     ) -> (u16, JsonValue) {
         let email = email.trim().to_ascii_lowercase();
         if !email.contains('@') {
@@ -540,17 +582,14 @@ impl Backend {
                 json!({"message": "This page hasn't finished syncing yet. Please try again in a moment."}),
             );
         }
-        if let Some(existing) = self
-            .shares
-            .iter()
-            .find(|share| {
-                share.owner_user_id == caller_id
-                    && share.kind == kind
-                    && share.resource_id == resource_id
-                    && share.email == email
-            })
-            .cloned()
-        {
+        if let Some(index) = self.shares.iter().position(|share| {
+            share.owner_user_id == caller_id
+                && share.kind == kind
+                && share.resource_id == resource_id
+                && share.email == email
+        }) {
+            self.shares[index].permission = permission.to_string();
+            let existing = self.shares[index].clone();
             return (201, Self::share_json(&existing));
         }
         let share = ShareRec {
@@ -562,6 +601,7 @@ impl Backend {
             name: Some(recipient.name.to_string()),
             linked: true,
             status: "pending".to_string(),
+            permission: permission.to_string(),
         };
         self.next_share_id += 1;
         let json = Self::share_json(&share);
@@ -596,6 +636,7 @@ impl Backend {
             name: recipient.map(|user| user.name.to_string()),
             linked: true,
             status: "accepted".to_string(),
+            permission: "edit".to_string(),
         };
         let id = share.id;
         self.next_share_id += 1;
@@ -618,12 +659,14 @@ impl Backend {
         if page.owner_user_id != owner_user_id || page.deleted {
             return (404, json!({"message": "This page isn't available."}));
         }
-        if !self.has_access(user_id, user_email, page_id, page) {
+        let Some(permission) = self.effective_permission(user_id, user_email, page_id, page) else {
             return (
                 403,
                 json!({"message": "This page isn't shared with you anymore."}),
             );
-        }
+        };
+        let can_edit = permission != "read";
+        let can_delete = permission == "delete";
         let device_id = body["device_id"].as_str().unwrap_or("").to_string();
         self.poll_counter += 1;
         let seen = self.poll_counter;
@@ -638,10 +681,22 @@ impl Backend {
             page_id: page_id.to_string(),
             user_id,
             device_id,
-            field: body["field"].as_str().map(str::to_string),
-            typing: body["typing"].as_bool().unwrap_or(false),
-            cursor: body["cursor"].as_i64(),
-            selection_end: body["selection_end"].as_i64(),
+            field: if can_edit {
+                body["field"].as_str().map(str::to_string)
+            } else {
+                None
+            },
+            typing: can_edit && body["typing"].as_bool().unwrap_or(false),
+            cursor: if can_edit {
+                body["cursor"].as_i64()
+            } else {
+                None
+            },
+            selection_end: if can_edit {
+                body["selection_end"].as_i64()
+            } else {
+                None
+            },
             seen,
         });
         let cutoff = seen.saturating_sub(30);
@@ -654,7 +709,7 @@ impl Backend {
         let mut new_body = None;
         if let Some(pushed) = body.get("push_title").and_then(|value| value.as_str()) {
             let base = body.get("push_title_base").and_then(|value| value.as_str());
-            if base == Some(page.title.as_str()) {
+            if can_edit && base == Some(page.title.as_str()) {
                 new_title = Some(pushed.to_string());
             } else {
                 conflict_title = true;
@@ -662,7 +717,7 @@ impl Backend {
         }
         if let Some(pushed) = body.get("push_body").and_then(|value| value.as_str()) {
             let base = body.get("push_body_base").and_then(|value| value.as_str());
-            if base == Some(page.body.as_str()) {
+            if can_edit && base == Some(page.body.as_str()) {
                 new_body = Some(pushed.to_string());
             } else {
                 conflict_body = true;
@@ -722,7 +777,9 @@ impl Backend {
                     "body": page.body,
                     "rev": page.rev,
                     "updated_ms": page.updated_ms,
-                    "can_delete": user_id == page.owner_user_id,
+                    "can_delete": can_delete,
+                    "can_edit": can_edit,
+                    "permission": permission,
                 },
                 "presence": presence,
                 "conflict_title": conflict_title,
@@ -758,7 +815,43 @@ impl Backend {
                 let kind = request.body["kind"].as_str().unwrap_or("");
                 let resource_id = request.body["resource_id"].as_str().unwrap_or("");
                 let email = request.body["email"].as_str().unwrap_or("");
-                self.create_share(user_id, user_email, kind, resource_id, email)
+                let raw_permission = request.body["permission"].as_str().unwrap_or("edit");
+                if !matches!(raw_permission, "read" | "edit" | "delete") {
+                    return (
+                        422,
+                        json!({"message": "Choose view only, edit, or edit and delete."}),
+                    );
+                }
+                self.create_share(
+                    user_id,
+                    user_email,
+                    kind,
+                    resource_id,
+                    email,
+                    Self::normalized_permission(raw_permission),
+                )
+            }
+            ("PATCH", path) if path.starts_with("/api/shares/") => {
+                let id = path.trim_start_matches("/api/shares/").parse::<i64>().ok();
+                let raw_permission = request.body["permission"].as_str().unwrap_or("");
+                if !matches!(raw_permission, "read" | "edit" | "delete") {
+                    return (
+                        422,
+                        json!({"message": "Choose view only, edit, or edit and delete."}),
+                    );
+                }
+                let permission = Self::normalized_permission(raw_permission);
+                if let Some(index) = id.and_then(|id| {
+                    self.shares
+                        .iter()
+                        .position(|share| share.id == id && share.owner_user_id == user_id)
+                }) {
+                    self.shares[index].permission = permission.to_string();
+                    let share = self.shares[index].clone();
+                    (200, Self::share_json(&share))
+                } else {
+                    (404, json!({"message": "Share not found."}))
+                }
             }
             ("GET", path) if path.starts_with("/api/shares/") => {
                 let rest = path.trim_start_matches("/api/shares/");
@@ -848,6 +941,43 @@ impl Backend {
                         "server_time_ms": client_time_ms,
                     }),
                 )
+            }
+            ("DELETE", path) if path.starts_with("/api/collab/pages/") => {
+                let page_id = path.trim_start_matches("/api/collab/pages/");
+                let owner_user_id = raw_query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("owner_user_id="))
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or(user_id);
+                let Some(page) = self.pages.get(page_id).cloned() else {
+                    return (404, json!({"message": "This page isn't available."}));
+                };
+                if page.owner_user_id != owner_user_id || page.deleted {
+                    return (404, json!({"message": "This page isn't available."}));
+                }
+                let allowed = self
+                    .effective_permission(user_id, user_email, page_id, &page)
+                    .is_some_and(|permission| permission == "delete");
+                if !allowed {
+                    return (
+                        403,
+                        json!({"message": "You don't have permission to delete this page."}),
+                    );
+                }
+                if let Some(page) = self.pages.get_mut(page_id) {
+                    page.deleted = true;
+                    page.rev += 1;
+                    page.updated_ms += 1000;
+                }
+                self.shares.retain(|share| {
+                    !(share.owner_user_id == owner_user_id
+                        && share.kind == "page"
+                        && share.resource_id == page_id)
+                });
+                self.presence.retain(|entry| {
+                    !(entry.owner_user_id == owner_user_id && entry.page_id == page_id)
+                });
+                (204, JsonValue::Null)
             }
             ("POST", path) if path.starts_with("/api/collab/pages/") => {
                 let page_id = path.trim_start_matches("/api/collab/pages/");
@@ -1144,7 +1274,10 @@ fn directory_search_invitations_accept_decline_and_revoke() {
     let tree = owner.accessibility_json();
     assert!(contains_text(&tree, "Share group"));
     assert!(contains_text(&tree, "including pages added later"));
-    assert!(contains_text(&tree, "Only you can delete its pages"));
+    assert!(contains_text(
+        &tree,
+        "Only people you give delete access can delete its pages"
+    ));
     assert!(by_key(&tree, "share-empty").is_some());
 
     // Search by name: two Riley matches appear, and picking one fills the recipient chip.
@@ -1289,7 +1422,10 @@ fn directory_search_invitations_accept_decline_and_revoke() {
     owner.frame(DT);
     let tree = owner.accessibility_json();
     assert!(contains_text(&tree, "Share page"));
-    assert!(contains_text(&tree, "Only you can delete it"));
+    assert!(contains_text(
+        &tree,
+        "Only people you give delete access can delete it"
+    ));
     owner.click("share-email");
     owner.frame(DT);
     type_text(&mut owner, "recipient");
@@ -1845,4 +1981,305 @@ fn accepted_group_share_supports_live_editing_presence_and_revocation() {
     owner.frame(DT);
     assert!(!owner.state.group_is_shared(fixture.group_id));
     assert!(owner.state.store.note(fixture.note_one).is_some());
+}
+
+#[test]
+fn share_permissions_view_only_edit_delete_flow() {
+    let server = MockServer::start();
+    let base = server.base.clone();
+
+    let mut owner_state =
+        signed_in_state(&base, "owner-token", 1, "Olivia Owner", "owner@example.com");
+    let fixture = fixture_store(&mut owner_state);
+    let mut owner = start(owner_state);
+    wait_until(&mut owner, "owner initial workspace", |s| {
+        s.shared.workspace_loaded
+    });
+    owner.frame(DT);
+
+    // Open the group Share dialog: default permission is Can edit (delete is off).
+    owner.click(&format!("group-share-{}", fixture.group_id));
+    owner.frame(DT);
+    wait_until(&mut owner, "group share dialog loaded", |s| {
+        s.shared
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.loaded && dialog.title == "Team Plan")
+    });
+    owner.frame(DT);
+    let tree = owner.accessibility_json();
+    assert!(by_key(&tree, "share-permission-picker").is_some());
+    assert_eq!(
+        owner.state.shared.dialog.as_ref().unwrap().permission,
+        "edit"
+    );
+    assert!(by_key(&tree, "share-perm-read").is_some());
+    assert!(by_key(&tree, "share-perm-edit").is_some());
+    assert!(by_key(&tree, "share-perm-delete").is_some());
+
+    // Choose View only, search the recipient, and send the invite.
+    owner.click("share-perm-read");
+    owner.frame(DT);
+    assert_eq!(
+        owner.state.shared.dialog.as_ref().unwrap().permission,
+        "read"
+    );
+    owner.click("share-email");
+    owner.frame(DT);
+    type_text(&mut owner, "riley");
+    wait_until(&mut owner, "riley suggestions", |s| {
+        s.shared
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.suggestions.len() == 2)
+    });
+    owner.frame(DT);
+    owner.click("share-suggestion-2");
+    owner.frame(DT);
+    owner.click("share-submit");
+    wait_until(&mut owner, "read-only invitation sent", |s| {
+        s.shared
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| !dialog.submitting && dialog.shares.len() == 1)
+    });
+    owner.frame(DT);
+    {
+        let dialog = owner.state.shared.dialog.as_ref().unwrap();
+        assert_eq!(dialog.shares[0].permission, "read");
+        assert!(dialog.shares[0].pending());
+    }
+    let tree = owner.accessibility_json();
+    assert!(by_key(&tree, "share-permission-1").is_some());
+    assert!(contains_text(&tree, "View only"));
+
+    // Clicking the row permission pill cycles: read -> edit -> delete -> read.
+    owner.click("share-permission-1");
+    wait_until(&mut owner, "permission edit", |s| {
+        s.shared.dialog.as_ref().is_some_and(|dialog| {
+            dialog.permission_pending.is_none()
+                && dialog
+                    .shares
+                    .first()
+                    .is_some_and(|share| share.permission == "edit")
+        })
+    });
+    owner.click("share-permission-1");
+    wait_until(&mut owner, "permission delete", |s| {
+        s.shared.dialog.as_ref().is_some_and(|dialog| {
+            dialog.permission_pending.is_none()
+                && dialog
+                    .shares
+                    .first()
+                    .is_some_and(|share| share.permission == "delete")
+        })
+    });
+    owner.click("share-permission-1");
+    wait_until(&mut owner, "permission read again", |s| {
+        s.shared.dialog.as_ref().is_some_and(|dialog| {
+            dialog.permission_pending.is_none()
+                && dialog
+                    .shares
+                    .first()
+                    .is_some_and(|share| share.permission == "read")
+        })
+    });
+    owner.frame(DT);
+    owner.click("share-done");
+    owner.frame(DT);
+
+    // Recipient sees the pending invitation with its View only permission and accepts it.
+    let mut recipient_state = signed_in_state(
+        &base,
+        "recipient-token",
+        2,
+        "Riley Reader",
+        "recipient@example.com",
+    );
+    let _ = fixture_store(&mut recipient_state);
+    let mut recipient = start(recipient_state);
+    wait_until(&mut recipient, "recipient invitation", |s| {
+        s.shared.workspace_loaded
+            && s.shared.workspace.invitations.len() == 1
+            && s.shared.workspace.invitations[0].permission == "read"
+    });
+    recipient.frame(DT);
+    let tree = recipient.accessibility_json();
+    assert!(contains_text(&tree, "View only"));
+    let invitation_id = recipient.state.shared.workspace.invitations[0].id;
+    recipient.click(&format!("invitation-accept-{invitation_id}"));
+    wait_until(&mut recipient, "recipient accepted read-only group", |s| {
+        s.shared.workspace.invitations.is_empty()
+            && s.shared.workspace.with_me.groups.len() == 1
+            && s.shared.workspace.with_me.pages.len() == 2
+            && s.shared
+                .workspace
+                .with_me
+                .pages
+                .iter()
+                .all(|page| page.permission == "read")
+    });
+    recipient.frame(DT);
+
+    // Open the shared page: view-only shows preview only, no edit fields or delete control.
+    recipient.click(&format!("shared-page-1-{NOTE_ONE}"));
+    wait_until(&mut recipient, "recipient live read-only session", |s| {
+        s.selected_shared.is_some()
+            && s.shared_collab_for_selected()
+                .is_some_and(|session| session.status == CollabStatus::Live)
+    });
+    recipient.frame(DT);
+    let tree = recipient.accessibility_json();
+    assert!(by_key(&tree, "shared-view-only").is_some());
+    assert!(by_key(&tree, "note-body").is_none());
+    assert!(by_key(&tree, "mode-write").is_none());
+    assert!(by_key(&tree, "note-delete").is_none());
+    assert!(contains_text(&tree, "View only"));
+    assert!(contains_text(
+        &tree,
+        "Only Olivia Owner can edit or delete this page"
+    ));
+
+    // Ctrl+Shift+P cannot enter Edit on a view-only page.
+    recipient.key(KeyEvent {
+        key: Key::Command('p'),
+        mods: rune::Mods::CMD | rune::Mods::SHIFT,
+    });
+    recipient.frame(DT);
+    assert!(recipient.state.note_preview);
+    assert!(by_key(&recipient.accessibility_json(), "mode-write").is_none());
+
+    // Owner upgrades to Can edit: the live session updates without reopening the page.
+    owner.click(&format!("group-share-{}", fixture.group_id));
+    owner.frame(DT);
+    wait_until(&mut owner, "owner dialog reopened", |s| {
+        s.shared.dialog.as_ref().is_some_and(|dialog| {
+            dialog.loaded && dialog.shares.len() == 1 && dialog.shares[0].permission == "read"
+        })
+    });
+    owner.frame(DT);
+    owner.click("share-permission-1");
+    wait_until(&mut owner, "owner upgraded to edit", |s| {
+        s.shared.dialog.as_ref().is_some_and(|dialog| {
+            dialog.permission_pending.is_none()
+                && dialog
+                    .shares
+                    .first()
+                    .is_some_and(|share| share.permission == "edit")
+        })
+    });
+    owner.click("share-done");
+    owner.frame(DT);
+
+    wait_until(&mut recipient, "recipient becomes editable", |s| {
+        s.shared_page_can_edit()
+            && s.shared_collab_for_selected()
+                .is_some_and(|session| session.can_edit && !session.can_delete)
+    });
+    recipient.frame(DT);
+    let tree = recipient.accessibility_json();
+    assert!(by_key(&tree, "shared-view-only").is_none());
+    assert!(by_key(&tree, "mode-write").is_some());
+    assert!(by_key(&tree, "note-delete").is_none());
+    assert!(contains_text(&tree, "Can edit"));
+    assert!(contains_text(
+        &tree,
+        "Only Olivia Owner can delete this page"
+    ));
+    recipient.click("mode-write");
+    recipient.frame(DT);
+    recipient.update(|s, tx| {
+        if let Some(draft) = s.shared.draft.as_mut() {
+            draft.body.replace_text("Edited after upgrade");
+            draft.body.focus = draft.body.text.len();
+            draft.body.anchor = draft.body.focus;
+        }
+        tx.focus("note-body", false);
+        tx.instant();
+    });
+    recipient.frame(DT);
+    for _ in 0..80 {
+        if server
+            .backend
+            .lock()
+            .unwrap()
+            .pages
+            .get(NOTE_ONE)
+            .is_some_and(|page| page.body == "Edited after upgrade")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        recipient.frame(DT);
+    }
+    assert_eq!(
+        server
+            .backend
+            .lock()
+            .unwrap()
+            .pages
+            .get(NOTE_ONE)
+            .unwrap()
+            .body,
+        "Edited after upgrade"
+    );
+
+    // Owner upgrades to Can edit & delete: recipient gets a delete control and can delete it.
+    owner.click(&format!("group-share-{}", fixture.group_id));
+    owner.frame(DT);
+    wait_until(&mut owner, "owner dialog edit", |s| {
+        s.shared.dialog.as_ref().is_some_and(|dialog| {
+            dialog.loaded && dialog.shares.len() == 1 && dialog.shares[0].permission == "edit"
+        })
+    });
+    owner.frame(DT);
+    owner.click("share-permission-1");
+    wait_until(&mut owner, "owner upgraded to delete", |s| {
+        s.shared.dialog.as_ref().is_some_and(|dialog| {
+            dialog.permission_pending.is_none()
+                && dialog
+                    .shares
+                    .first()
+                    .is_some_and(|share| share.permission == "delete")
+        })
+    });
+    owner.click("share-done");
+    owner.frame(DT);
+
+    wait_until(&mut recipient, "recipient becomes deletable", |s| {
+        s.shared_page_can_delete()
+            && s.shared_collab_for_selected()
+                .is_some_and(|session| session.can_edit && session.can_delete)
+    });
+    recipient.frame(DT);
+    let tree = recipient.accessibility_json();
+    assert!(by_key(&tree, "note-delete").is_some());
+    assert!(contains_text(&tree, "Can edit & delete"));
+    assert!(contains_text(&tree, "You can edit or delete this page"));
+    recipient.click("note-delete");
+    wait_until(&mut recipient, "shared page deleted by recipient", |s| {
+        s.selected_shared.is_none()
+            && s.shared
+                .workspace
+                .with_me
+                .pages
+                .iter()
+                .all(|page| page.page_id != NOTE_ONE)
+    });
+    recipient.frame(DT);
+    assert!(recipient.state.selected_note.is_some());
+    assert!(contains_text(
+        &recipient.accessibility_json(),
+        "Page deleted"
+    ));
+    assert!(
+        server
+            .backend
+            .lock()
+            .unwrap()
+            .pages
+            .get(NOTE_ONE)
+            .unwrap()
+            .deleted
+    );
 }

@@ -77,6 +77,19 @@ pub enum ShareEvent {
         share_id: i64,
         result: Result<(), String>,
     },
+    PermissionChanged {
+        generation: u64,
+        share_id: i64,
+        result: Result<sync::ShareRecord, String>,
+    },
+}
+
+pub enum SharedDeleteEvent {
+    Deleted {
+        generation: u64,
+        key: SharedKey,
+        result: Result<(), String>,
+    },
 }
 
 pub enum SearchEvent {
@@ -122,10 +135,13 @@ pub struct ShareDialog {
     pub searching: bool,
     pub search_error: Option<String>,
     pub shares: Vec<sync::ShareRecord>,
+    /// Permission applied to the next invitation (and re-invites): read / edit / delete.
+    pub permission: String,
     pub loading: bool,
     pub loaded: bool,
     pub submitting: bool,
     pub removing: Option<i64>,
+    pub permission_pending: Option<i64>,
     pub error: Option<String>,
     pub notice: Option<String>,
 }
@@ -138,6 +154,8 @@ pub struct CollabSession {
     pub local_note: Option<u64>,
     pub shared_via_group: bool,
     pub can_delete: bool,
+    pub can_edit: bool,
+    pub permission: String,
     pub rev: i64,
     pub title_base: String,
     pub body_base: String,
@@ -185,6 +203,10 @@ pub struct SharedUi {
     pub invitation_generation: u64,
     /// `(invitation id, accepting)` while a response is in flight.
     pub invitation_pending: Option<(i64, bool)>,
+    /// Recipient delete of a shared page (when permission includes delete).
+    pub delete_rx: Option<Receiver<SharedDeleteEvent>>,
+    pub delete_generation: u64,
+    pub delete_pending: bool,
 }
 
 impl Default for SharedUi {
@@ -218,6 +240,9 @@ impl SharedUi {
             invitation_rx: None,
             invitation_generation: 0,
             invitation_pending: None,
+            delete_rx: None,
+            delete_generation: 0,
+            delete_pending: false,
         }
     }
 }
@@ -228,6 +253,8 @@ struct CollabTarget {
     owner_email: String,
     local_note: Option<u64>,
     shared_via_group: bool,
+    permission: String,
+    can_edit: bool,
     initial_title: String,
     initial_body: String,
 }
@@ -308,6 +335,9 @@ impl State {
         self.shared.invitation_rx = None;
         self.shared.invitation_generation += 1;
         self.shared.invitation_pending = None;
+        self.shared.delete_rx = None;
+        self.shared.delete_generation += 1;
+        self.shared.delete_pending = false;
         self.stop_collab_session();
     }
 
@@ -408,6 +438,14 @@ impl State {
         self.shared.workspace_error = None;
 
         if let Some(key) = self.selected_shared.clone() {
+            if self.shared.workspace.with_me.pages.iter().any(|page| {
+                page.owner_user_id == key.owner_user_id
+                    && page.page_id == key.page_id
+                    && !page.can_edit()
+            }) {
+                self.note_preview = true;
+                self.format_shortcuts_open = false;
+            }
             let existed =
                 previous.with_me.pages.iter().any(|page| {
                     page.owner_user_id == key.owner_user_id && page.page_id == key.page_id
@@ -547,10 +585,12 @@ impl State {
             searching: false,
             search_error: None,
             shares: Vec::new(),
+            permission: sync::PERMISSION_EDIT.to_string(),
             loading: true,
             loaded: false,
             submitting: false,
             removing: None,
+            permission_pending: None,
             error: None,
             notice: None,
         });
@@ -665,6 +705,7 @@ impl State {
         };
         let base_url = self.sync_base_url();
         let (kind, resource_id) = (dialog.kind.as_str(), dialog.resource_id.clone());
+        let permission = sync::normalize_permission(&dialog.permission).to_string();
         if let Some(dialog) = self.shared.dialog.as_mut() {
             dialog.submitting = true;
             dialog.error = None;
@@ -676,9 +717,67 @@ impl State {
         self.shared.share_rx = Some(receiver);
         let waker = self.waker.clone();
         std::thread::spawn(move || {
-            let result =
-                sync::create_share_request(&base_url, &session.token, kind, &resource_id, &email);
+            let result = sync::create_share_request(
+                &base_url,
+                &session.token,
+                kind,
+                &resource_id,
+                &email,
+                &permission,
+            );
             let _ = sender.send(ShareEvent::ShareCreated { generation, result });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    /// Picks the permission applied to the next invitation (or re-invite).
+    pub fn select_share_permission(&mut self, permission: &str) {
+        if let Some(dialog) = self.shared.dialog.as_mut() {
+            dialog.permission = sync::normalize_permission(permission).to_string();
+            dialog.error = None;
+        }
+    }
+
+    /// Cycles one share row's permission (view only -> can edit -> can edit & delete).
+    pub fn cycle_share_permission(&mut self, share_id: i64) {
+        let Some(dialog) = self.shared.dialog.as_ref() else {
+            return;
+        };
+        if dialog.submitting || dialog.removing.is_some() || dialog.permission_pending.is_some() {
+            return;
+        }
+        let Some(share) = dialog.shares.iter().find(|share| share.id == share_id) else {
+            return;
+        };
+        let permission = sync::next_permission(&share.permission);
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        if let Some(dialog) = self.shared.dialog.as_mut() {
+            dialog.permission_pending = Some(share_id);
+            dialog.error = None;
+            dialog.notice = None;
+        }
+        self.shared.share_generation += 1;
+        let generation = self.shared.share_generation;
+        let (sender, receiver) = mpsc::channel();
+        self.shared.share_rx = Some(receiver);
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let result = sync::update_share_permission_request(
+                &base_url,
+                &session.token,
+                share_id,
+                permission,
+            );
+            let _ = sender.send(ShareEvent::PermissionChanged {
+                generation,
+                share_id,
+                result,
+            });
             if let Some(wake) = waker {
                 wake();
             }
@@ -885,6 +984,7 @@ impl State {
                 dialog.loading = false;
                 dialog.submitting = false;
                 dialog.removing = None;
+                dialog.permission_pending = None;
                 dialog.error = Some("Sharing stopped unexpectedly. Please try again.".into());
             }
             return true;
@@ -988,6 +1088,46 @@ impl State {
                     }
                 }
             }
+            ShareEvent::PermissionChanged {
+                generation,
+                share_id,
+                result,
+            } => {
+                if generation != self.shared.share_generation {
+                    return false;
+                }
+                let Some(dialog) = self.shared.dialog.as_mut() else {
+                    return false;
+                };
+                dialog.permission_pending = None;
+                match result {
+                    Ok(share) => {
+                        if let Some(existing) =
+                            dialog.shares.iter_mut().find(|row| row.id == share_id)
+                        {
+                            *existing = share.clone();
+                        }
+                        dialog.error = None;
+                        dialog.notice = Some(format!(
+                            "{} can now {}",
+                            share
+                                .name
+                                .clone()
+                                .filter(|name| !name.trim().is_empty())
+                                .unwrap_or_else(|| share.email.clone()),
+                            match sync::normalize_permission(&share.permission) {
+                                sync::PERMISSION_READ => "view only",
+                                sync::PERMISSION_DELETE => "edit and delete",
+                                _ => "edit",
+                            }
+                        ));
+                        self.refresh_shared_workspace();
+                    }
+                    Err(message) => {
+                        dialog.error = Some(sync::friendly_share_error(&message));
+                    }
+                }
+            }
         }
         true
     }
@@ -1083,6 +1223,124 @@ impl State {
             .pages
             .iter()
             .find(|page| page.owner_user_id == key.owner_user_id && page.page_id == key.page_id)
+    }
+
+    /// Effective permission of the open shared page (live session wins over the last workspace
+    /// snapshot so permission changes arrive on the next collaborative poll).
+    pub fn shared_page_permission(&self) -> &'static str {
+        if let Some(session) = self.shared_collab_for_selected() {
+            if !session.can_edit {
+                return sync::PERMISSION_READ;
+            }
+            return if session.can_delete {
+                sync::PERMISSION_DELETE
+            } else {
+                sync::PERMISSION_EDIT
+            };
+        }
+        self.shared_page()
+            .map(|page| sync::normalize_permission(&page.permission))
+            .unwrap_or(sync::PERMISSION_EDIT)
+    }
+
+    pub fn shared_page_can_edit(&self) -> bool {
+        self.selected_shared.is_some() && self.shared_page_permission() != sync::PERMISSION_READ
+    }
+
+    pub fn shared_page_can_delete(&self) -> bool {
+        self.selected_shared.is_some() && self.shared_page_permission() == sync::PERMISSION_DELETE
+    }
+
+    /// Deletes the open shared page via the owner-scoped collab endpoint. Only available when the
+    /// recipient was granted delete permission.
+    pub fn delete_shared_page(&mut self) {
+        if !self.shared_page_can_delete() || self.shared.delete_pending {
+            return;
+        }
+        let Some(key) = self.selected_shared.clone() else {
+            return;
+        };
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        self.shared.delete_pending = true;
+        self.shared.delete_generation += 1;
+        let generation = self.shared.delete_generation;
+        let (sender, receiver) = mpsc::channel();
+        self.shared.delete_rx = Some(receiver);
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let result = sync::delete_shared_page_request(
+                &base_url,
+                &session.token,
+                key.owner_user_id,
+                &key.page_id,
+            );
+            let _ = sender.send(SharedDeleteEvent::Deleted {
+                generation,
+                key,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    fn poll_shared_delete(&mut self) -> bool {
+        let received = self
+            .shared
+            .delete_rx
+            .as_ref()
+            .map(|rx| match rx.try_recv() {
+                Ok(event) => Ok(event),
+                Err(TryRecvError::Empty) => Err(false),
+                Err(TryRecvError::Disconnected) => Err(true),
+            });
+        match received {
+            Some(Ok(SharedDeleteEvent::Deleted {
+                generation,
+                key,
+                result,
+            })) => {
+                self.shared.delete_rx = None;
+                self.shared.delete_pending = false;
+                if generation != self.shared.delete_generation {
+                    return false;
+                }
+                match result {
+                    Ok(()) => {
+                        if self.selected_shared.as_ref() == Some(&key) {
+                            self.selected_shared = None;
+                            self.shared.draft = None;
+                            self.stop_collab_session();
+                            if self.section == crate::app::Section::Notes {
+                                self.selected_note = self
+                                    .store
+                                    .notes_in_sidebar_order()
+                                    .first()
+                                    .map(|note| note.id);
+                            }
+                        }
+                        self.toast("Page deleted");
+                        self.refresh_shared_workspace();
+                    }
+                    Err(message) => {
+                        self.toast(sync::friendly_share_error(&message));
+                        self.refresh_shared_workspace();
+                    }
+                }
+                true
+            }
+            Some(Err(true)) => {
+                self.shared.delete_rx = None;
+                self.shared.delete_pending = false;
+                self.toast("Couldn't delete this page. Please try again.");
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn select_shared_page(&mut self, owner_user_id: i64, page_id: &str, tx: &mut Tx) {
@@ -1231,6 +1489,8 @@ impl State {
                 owner_email: page.owner_email.clone(),
                 local_note: None,
                 shared_via_group: page.shared_via_group,
+                permission: page.permission.clone(),
+                can_edit: page.can_edit(),
                 initial_title: draft.title.text.clone(),
                 initial_body: draft.body.text.clone(),
             });
@@ -1270,6 +1530,8 @@ impl State {
             owner_email: session.user.email.clone(),
             local_note: Some(note_id),
             shared_via_group: shared_group && !shared_page,
+            permission: sync::PERMISSION_DELETE.to_string(),
+            can_edit: true,
             initial_title,
             initial_body,
         })
@@ -1286,6 +1548,8 @@ impl State {
             local_note: target.local_note,
             shared_via_group: target.shared_via_group,
             can_delete: false,
+            can_edit: target.can_edit,
+            permission: target.permission,
             rev: 0,
             title_base: String::new(),
             body_base: String::new(),
@@ -1314,6 +1578,7 @@ impl State {
             return;
         };
         let local_note = session.local_note;
+        let can_edit = session.can_edit;
         let (
             title_text,
             body_text,
@@ -1356,7 +1621,7 @@ impl State {
         let mut cursor: Option<i64> = None;
         let mut selection_end: Option<i64> = None;
         let mut resolved_field = session.last_field.clone();
-        if !self.note_preview {
+        if can_edit && !self.note_preview {
             if title_focused {
                 resolved_field = Some("title".into());
             } else if body_focused {
@@ -1372,7 +1637,7 @@ impl State {
                 selection_end = Some(body_anchor);
             }
         }
-        let typing = clock - session.last_activity_clock <= TYPING_HOLD_SECONDS;
+        let typing = can_edit && clock - session.last_activity_clock <= TYPING_HOLD_SECONDS;
         let mut request = sync::CollabPollRequest {
             owner_user_id: session.key.owner_user_id,
             device_id: self.sync.data.device_id.clone(),
@@ -1385,7 +1650,7 @@ impl State {
             push_body: None,
             push_body_base: None,
         };
-        if !session.needs_base {
+        if can_edit && !session.needs_base {
             if title_text != session.title_base {
                 request.push_title = Some(title_text);
                 request.push_title_base = Some(session.title_base.clone());
@@ -1400,7 +1665,7 @@ impl State {
         let page_id = session.key.page_id.clone();
         let generation = session.generation;
         if let Some(session) = self.shared.collab.as_mut() {
-            session.last_field = resolved_field;
+            session.last_field = if can_edit { resolved_field } else { None };
             session.in_flight = true;
             session.next_poll_at = clock + COLLAB_POLL_SECONDS;
             let (sender, receiver) = mpsc::channel();
@@ -1522,12 +1787,25 @@ impl State {
         let mut apply_title: Option<String> = None;
         let mut apply_body: Option<String> = None;
         let mut conflict = false;
+        let was_editable = session.can_edit;
+        let read_only = !poll.page.editable();
         let updated_ms = if poll.page.updated_ms > 0 {
             poll.page.updated_ms
         } else {
             session.rev.max(0) + now
         };
-        if session.needs_base {
+        if read_only {
+            // View-only recipients mirror the server copy; any stale edit attempt is discarded.
+            session.needs_base = false;
+            session.title_base = poll.page.title.clone();
+            session.body_base = poll.page.body.clone();
+            if current_title != poll.page.title {
+                apply_title = Some(poll.page.title.clone());
+            }
+            if current_body != poll.page.body {
+                apply_body = Some(poll.page.body.clone());
+            }
+        } else if session.needs_base {
             session.needs_base = false;
             if session.local_note.is_some() {
                 // The owner's local draft is the source for unsynced edits. Apply the server's
@@ -1578,6 +1856,8 @@ impl State {
         }
         session.rev = poll.page.rev;
         session.can_delete = poll.page.can_delete;
+        session.can_edit = !read_only;
+        session.permission = poll.page.permission.clone();
         session.presence = poll.presence;
         session.status = CollabStatus::Live;
         session.error = None;
@@ -1610,12 +1890,22 @@ impl State {
                 page.body = poll.page.body.clone();
             }
             page.updated_ms = poll.page.updated_ms;
+            page.permission = poll.page.permission.clone();
+        }
+        if read_only && session.local_note.is_none() {
+            if self.selected_shared.as_ref() == Some(&session.key) {
+                self.note_preview = true;
+                self.format_shortcuts_open = false;
+            }
+            if was_editable {
+                self.toast("This page is now view-only");
+            }
         }
         if let Some((title, body)) = self.collab_texts(session.local_note) {
             session.last_title_seen = title;
             session.last_body_seen = body;
         }
-        if conflict {
+        if conflict && !read_only {
             self.toast("Someone else updated this page — your edit will be saved in a moment");
         }
         true
@@ -1631,6 +1921,9 @@ impl State {
             changed = true;
         }
         if self.poll_invitation_events() {
+            changed = true;
+        }
+        if self.poll_shared_delete() {
             changed = true;
         }
 

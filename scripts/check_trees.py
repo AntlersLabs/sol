@@ -218,8 +218,10 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.6.1",
-                             "release-tag-0.6.1", "release-title-0.6.1", "release-author-line-0.6.1",
+                             "releases-title", "releases-meta", "release-author", "release-0.6.2",
+                             "release-tag-0.6.2", "release-title-0.6.2", "release-author-line-0.6.2",
+                             "release-0.6.1", "release-tag-0.6.1", "release-title-0.6.1",
+                             "release-author-line-0.6.1",
                              "release-0.6.0", "release-tag-0.6.0", "release-title-0.6.0",
                              "release-author-line-0.6.0", "release-0.5.0",
                              "release-tag-0.5.0", "release-title-0.5.0", "release-author-line-0.5.0",
@@ -232,9 +234,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (10)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (11)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.6.2", label="v0.6.2")
+check_node(t, "releases", "release-title-0.6.2", label="Drag-and-drop rearranging & sharing permissions")
+check_node(t, "releases", "release-author-line-0.6.2", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.6.1", label="v0.6.1")
 check_node(t, "releases", "release-title-0.6.1", label="Production sync built in")
 check_node(t, "releases", "release-author-line-0.6.1", label="By Fahad Bhuiyan")
@@ -259,8 +264,12 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.6.1"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.6.1"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.6.2"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.6.2"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Drag any sidebar page onto another page to place it before or after"), "releases: v0.6.2 drag highlight should be listed")
+ok(any_a11y_contains(t, "Double-click still opens inline up/down/done controls"), "releases: v0.6.2 double-click highlight should be listed")
+ok(any_a11y_contains(t, "Each invitation now has a permission: View only, Can edit, or Can edit & delete"), "releases: v0.6.2 permissions highlight should be listed")
+ok(any_a11y_contains(t, "Can edit is the default, so delete stays off"), "releases: v0.6.2 default delete-off highlight should be listed")
 ok(any_a11y_contains(t, "Official Sol builds now connect to the production Sol backend automatically"), "releases: v0.6.1 baked backend highlight should be listed")
 ok(any_a11y_contains(t, "Sign in with Ocean from the Account window"), "releases: v0.6.0 sync highlight should be listed")
 ok(any_a11y_contains(t, "Only internal Sol accounts can be invited"), "releases: v0.6.0 internal invitations highlight should be listed")
@@ -555,7 +564,10 @@ require_keys(t, "sharing", ["pages-list", "group-share-18", "note-share", "share
                             "share-dialog", "share-heading", "share-description", "share-form",
                             "share-email", "share-submit", "share-done", "share-close",
                             "share-people", "share-count", "share-row-1", "share-row-2",
-                            "share-row-3", "share-remove-1", "share-remove-2", "share-remove-3"])
+                            "share-row-3", "share-remove-1", "share-remove-2", "share-remove-3",
+                            "share-permission-picker", "share-perm-read", "share-perm-edit",
+                            "share-perm-delete", "share-permission-1", "share-permission-2",
+                            "share-permission-3"])
 check_node(t, "sharing", "share-dialog", role="dialog", label="Share group", state="modal")
 check_node(t, "sharing", "share-heading", role="heading", label="Share group")
 check_node(t, "sharing", "share-submit", role="button", label="Send invite")
@@ -565,9 +577,16 @@ check_node(t, "sharing", "share-count", label="3")
 check_node(t, "sharing", "share-email", role="text-input", label="Search people")
 check_node(t, "sharing", "share-remove-1", role="button", label="Revoke access for sam@example.com")
 check_node(t, "sharing", "share-remove-2", role="button", label="Cancel invitation for jordan@example.com")
+check_node(t, "sharing", "share-perm-read", role="button", label="View only", not_state="selected")
+check_node(t, "sharing", "share-perm-edit", role="button", label="Can edit", state="selected")
+check_node(t, "sharing", "share-perm-delete", role="button", label="Can edit & delete", not_state="selected")
+check_node(t, "sharing", "share-permission-1", role="button", label="Permission for sam@example.com: Can edit. Click to change.")
+check_node(t, "sharing", "share-permission-2", role="button", label="Permission for jordan@example.com: View only. Click to change.")
+check_node(t, "sharing", "share-permission-3", role="button", label="Permission for riley@example.com: Can edit & delete. Click to change.")
+ok(any_a11y_contains(t, "Invited people can"), "sharing: dialog should explain the permission options")
 ok(any_a11y_contains(t, "including pages added later"),
    "sharing: group dialog should explain every page is included automatically")
-ok(any_a11y_contains(t, "Only you can delete its pages"),
+ok(any_a11y_contains(t, "Only people you give delete access can delete its pages"),
    "sharing: group dialog should state the delete rule")
 ok(any_a11y_contains(t, "Only people with Sol accounts can be invited"),
    "sharing: dialog should explain that only Sol accounts can be invited")
@@ -611,10 +630,10 @@ check_node(t, "invitations", "invitation-22", role="group",
 check_node(t, "invitations", "invitation-accept-22", role="button", label="Accept")
 check_node(t, "invitations", "invitation-decline-22", role="button", label="Decline")
 ok(any_a11y_contains(t, "INVITATIONS"), "invitations: sidebar should show an Invitations section")
-ok(any_a11y_contains(t, "Alex Morgan · Group · 3 pages"),
-   "invitations: group invitation should say it covers the whole group")
-ok(any_a11y_contains(t, "Sam Rivera · Page"),
-   "invitations: page invitation should name the sender")
+ok(any_a11y_contains(t, "Alex Morgan · Group · 3 pages · Can edit"),
+   "invitations: group invitation should say it covers the whole group and its permission")
+ok(any_a11y_contains(t, "Sam Rivera · Page · View only"),
+   "invitations: page invitation should name the sender and View only permission")
 ok("shared-pages" not in el_keys(t),
    "invitations: pending invitations do not appear under Shared with me yet")
 
@@ -629,6 +648,14 @@ check_node(t, "arrange", "page-arrange-done-2", role="button",
 ok("page-up-3" not in el_keys(t), "arrange: other pages keep their normal rows without arrows")
 ok("page-up-1" not in el_keys(t) and "group-up-18" not in el_keys(t),
    "arrange: reorder controls only appear on the double-clicked row")
+
+# ----- drag-and-drop rearrange feedback in the sidebar ------------------------------------------
+t = load("drag-reorder")
+require_keys(t, "drag-reorder", ["pages-list", "page-2", "page-3", "group-row-18", "group-share-18"])
+check_node(t, "drag-reorder", "page-2", role="button", label="Product sync — Dec 18")
+check_node(t, "drag-reorder", "page-3", role="button", label="Reading list")
+ok("page-up-2" not in el_keys(t), "drag-reorder: inline arrow controls stay out of drag mode")
+ok("page-up-3" not in el_keys(t), "drag-reorder: target rows keep their normal controls")
 
 # ----- shared page opened by a recipient: compact live cluster + inline collaborator flags ---
 t = load("shared-page")
@@ -649,6 +676,7 @@ check_node(t, "shared-page", "shared-page-7-55555555-5555-4555-8555-555555555555
 check_node(t, "shared-page", "note-title", role="text-input", label="Page title", value="Launch checklist")
 check_node(t, "shared-page", "shared-delete-rule", label="Only Alex Morgan can delete this page")
 check_node(t, "shared-page", "shared-owner", role="group", contains="Shared by Alex Morgan")
+check_node(t, "shared-page", "shared-permission", label="Can edit")
 check_node(t, "shared-page", "note-delete", present=False)
 check_node(t, "shared-page", "note-pin", present=False)
 check_node(t, "shared-page", "note-share", present=False)
@@ -658,6 +686,24 @@ ok(any_a11y_contains(t, "Sam Rivera"), "shared-page: title flag should name Sam"
 ok(any_a11y_contains(t, "SHARED WITH ME"), "shared-page: sidebar should list shared pages")
 for banned in ["Sync server", "127.0.0.1", "localhost", "Changes save live", "other people here"]:
     ok(not any_a11y_contains(t, banned), f"shared-page: noisy/technical copy should not appear: {banned}")
+
+# ----- shared page with view-only permission ------------------------------------------------
+t = load("shared-readonly")
+require_keys(t, "shared-readonly", ["notes-toolbar", "presence-cluster", "shared-page", "shared-owner",
+                                   "shared-permission", "shared-view-only", "shared-delete-rule",
+                                   "note-preview-pane", "note-title", "shared-with-me"])
+check_node(t, "shared-readonly", "shared-view-only", role="group", label="View only")
+check_node(t, "shared-readonly", "shared-permission", label="View only")
+check_node(t, "shared-readonly", "shared-delete-rule",
+           label="Only Alex Morgan can edit or delete this page")
+check_node(t, "shared-readonly", "note-title", role="heading", label="Launch checklist")
+check_node(t, "shared-readonly", "note-delete", present=False)
+ok("mode-write" not in el_keys(t) and "note-body" not in el_keys(t),
+   "shared-readonly: view-only pages hide Edit mode and the body editor")
+ok("preview-cursor-7-alex-laptop" in el_keys(t),
+   "shared-readonly: live presence still shows inline collaborator cursors")
+ok(any_a11y_contains(t, "Only Alex Morgan can edit or delete this page"),
+   "shared-readonly: delete/edit rule should be stated")
 
 # ----- Who's here popover anchored under the avatar cluster ---------------------------------
 t = load("shared-people")
@@ -716,4 +762,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 28 scenes")
+print(f"OK: {checks} headless tree assertions passed across 30 scenes")

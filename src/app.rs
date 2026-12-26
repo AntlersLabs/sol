@@ -49,6 +49,21 @@ pub enum ArrangeItem {
     Group(u64),
 }
 
+/// A page or page group being dragged in the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarDrag {
+    Page(u64),
+    Group(u64),
+}
+
+/// The sidebar row currently under an in-flight drag, with insert-before/after placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SidebarDrop {
+    pub drag: SidebarDrag,
+    pub target: SidebarDrag,
+    pub after: bool,
+}
+
 impl Section {
     pub const ALL: [Section; 4] = [
         Section::Notes,
@@ -316,6 +331,10 @@ pub struct State {
     pub selected_shared: Option<SharedKey>,
     /// Sidebar page or group exposed to inline up/down reorder controls (set by double-click).
     pub sidebar_arrange: Option<ArrangeItem>,
+    /// Page or group currently being dragged in the sidebar.
+    pub sidebar_dragging: Option<SidebarDrag>,
+    /// Hovered drop target for the active sidebar drag.
+    pub sidebar_drop: Option<SidebarDrop>,
     pub note_drafts: HashMap<u64, NoteDraft>,
     pub note_search: TextEdit,
     pub note_preview: bool,
@@ -523,6 +542,8 @@ impl State {
             selected_note,
             selected_shared: None,
             sidebar_arrange: None,
+            sidebar_dragging: None,
+            sidebar_drop: None,
             note_drafts: drafts,
             note_search: TextEdit::default(),
             note_preview: true,
@@ -1958,6 +1979,8 @@ impl State {
         if self.section != section {
             self.section = section;
             self.sidebar_arrange = None;
+            self.sidebar_dragging = None;
+            self.sidebar_drop = None;
             self.shared.people_open = false;
             self.format_shortcuts_open = false;
             self.todo_edit = None;
@@ -2133,6 +2156,64 @@ impl State {
             Some(ArrangeItem::Page(id)) => self.move_note(id, delta),
             Some(ArrangeItem::Group(id)) => self.move_group(id, delta),
             None => {}
+        }
+    }
+
+    /// Starts an in-sidebar drag (called by Rune's payload drag start handler).
+    pub fn begin_sidebar_drag(&mut self, drag: SidebarDrag) {
+        self.sidebar_dragging = Some(drag);
+        self.sidebar_drop = None;
+    }
+
+    /// Ends a sidebar drag, clearing both the source and any drop indicator.
+    pub fn finish_sidebar_drag(&mut self) {
+        self.sidebar_dragging = None;
+        self.sidebar_drop = None;
+    }
+
+    /// Updates the highlighted drop target while a sidebar drag hovers a row.
+    pub fn hover_sidebar_drop(&mut self, drag: SidebarDrag, target: SidebarDrag, after: bool) {
+        let next = SidebarDrop {
+            drag,
+            target,
+            after,
+        };
+        if self.sidebar_drop != Some(next) {
+            self.sidebar_drop = Some(next);
+        }
+    }
+
+    /// Clears the drop indicator only when it belongs to `target` (so entering the next row
+    /// before the previous row's Leave event doesn't wipe out the new highlight).
+    pub fn clear_sidebar_drop(&mut self, target: SidebarDrag) {
+        if self.sidebar_drop.is_some_and(|drop| drop.target == target) {
+            self.sidebar_drop = None;
+        }
+    }
+
+    /// Commits a drag-and-drop reorder or cross-group page move.
+    pub fn drop_sidebar_item(&mut self, drag: SidebarDrag, target: SidebarDrag, after: bool) {
+        self.finish_sidebar_drag();
+        match (drag, target) {
+            (SidebarDrag::Page(note), SidebarDrag::Page(target_note)) => {
+                if self.store.reorder_note_relative(note, target_note, after) {
+                    self.touch();
+                }
+            }
+            (SidebarDrag::Page(note), SidebarDrag::Group(group)) => {
+                if self.store.move_note_to_group_end(note, Some(group)) {
+                    self.store.set_page_group_collapsed(group, false);
+                    self.touch();
+                }
+            }
+            (SidebarDrag::Group(group), SidebarDrag::Group(target_group))
+                if self
+                    .store
+                    .reorder_page_group_relative(group, target_group, after) =>
+            {
+                self.touch();
+            }
+            _ => {}
         }
     }
 
@@ -2412,6 +2493,12 @@ impl State {
     /// Switches between the formatted Preview and the Edit view. Entering Edit focuses the
     /// body so typing and formatting shortcuts work right away.
     pub fn set_note_preview(&mut self, preview: bool, tx: &mut Tx) {
+        if !preview && self.selected_shared.is_some() && !self.shared_page_can_edit() {
+            self.note_preview = true;
+            self.format_shortcuts_open = false;
+            self.toast("This page is view-only");
+            return;
+        }
         self.note_preview = preview;
         self.format_shortcuts_open = false;
         if !preview
@@ -2425,6 +2512,10 @@ impl State {
     /// Applies one of the formatting bar commands to the selected note's body draft.
     pub fn apply_format(&mut self, action: FormatAction, tx: &mut Tx) {
         if self.selected_shared.is_some() {
+            if !self.shared_page_can_edit() {
+                self.toast("This page is view-only");
+                return;
+            }
             if let Some(draft) = self.shared.draft.as_mut() {
                 format::apply(&mut draft.body, action);
                 tx.focus("note-body", false);

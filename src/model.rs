@@ -757,6 +757,108 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         true
     }
 
+    /// Reorders `note_id` before or after `target_id` in the target's group (or Ungrouped),
+    /// moving the page across groups when dropped on another group's page. Pinned pages remain
+    /// above unpinned pages; order values are compacted for the affected groups.
+    pub fn reorder_note_relative(&mut self, note_id: u64, target_id: u64, after: bool) -> bool {
+        if note_id == target_id {
+            return false;
+        }
+        let Some((pinned, old_group)) = self.note(note_id).map(|n| (n.pinned, n.group_id)) else {
+            return false;
+        };
+        let Some(target_group) = self.note(target_id).map(|n| n.group_id) else {
+            return false;
+        };
+        let mut ids: Vec<u64> = self
+            .notes_in_group(target_group)
+            .into_iter()
+            .filter(|n| n.id != note_id)
+            .map(|n| n.id)
+            .collect();
+        let Some(target_pos) = ids.iter().position(|&id| id == target_id) else {
+            return false;
+        };
+        let pinned_count = ids
+            .iter()
+            .filter(|&&id| self.note(id).is_some_and(|n| n.pinned))
+            .count();
+        let mut index = if after { target_pos + 1 } else { target_pos };
+        if pinned {
+            index = index.min(pinned_count);
+        } else {
+            index = index.max(pinned_count);
+        }
+        ids.insert(index, note_id);
+        if let Some(note) = self.note_mut(note_id) {
+            note.group_id = target_group;
+        }
+        for (index, id) in ids.into_iter().enumerate() {
+            if let Some(note) = self.note_mut(id) {
+                note.order = index as i64;
+            }
+        }
+        if old_group != target_group {
+            let old_ids: Vec<u64> = self
+                .notes_in_group(old_group)
+                .into_iter()
+                .map(|n| n.id)
+                .collect();
+            for (index, id) in old_ids.into_iter().enumerate() {
+                if let Some(note) = self.note_mut(id) {
+                    note.order = index as i64;
+                }
+            }
+        }
+        true
+    }
+
+    /// Moves a page into a group (or Ungrouped) and appends it at the end of the matching
+    /// pinned/unpinned section of that list (used when dropping a page on a group header).
+    pub fn move_note_to_group_end(&mut self, note_id: u64, group: Option<u64>) -> bool {
+        if let Some(group_id) = group
+            && self.page_group(group_id).is_none()
+        {
+            return false;
+        }
+        let Some((pinned, old_group)) = self.note(note_id).map(|n| (n.pinned, n.group_id)) else {
+            return false;
+        };
+        let mut ids: Vec<u64> = self
+            .notes_in_group(group)
+            .into_iter()
+            .filter(|n| n.id != note_id)
+            .map(|n| n.id)
+            .collect();
+        let pinned_count = ids
+            .iter()
+            .filter(|&&id| self.note(id).is_some_and(|n| n.pinned))
+            .count();
+        let index = if pinned { pinned_count } else { ids.len() };
+        ids.insert(index, note_id);
+        if let Some(note) = self.note_mut(note_id) {
+            note.group_id = group;
+        }
+        for (index, id) in ids.into_iter().enumerate() {
+            if let Some(note) = self.note_mut(id) {
+                note.order = index as i64;
+            }
+        }
+        if old_group != group {
+            let old_ids: Vec<u64> = self
+                .notes_in_group(old_group)
+                .into_iter()
+                .map(|n| n.id)
+                .collect();
+            for (index, id) in old_ids.into_iter().enumerate() {
+                if let Some(note) = self.note_mut(id) {
+                    note.order = index as i64;
+                }
+            }
+        }
+        true
+    }
+
     /// Notes directly inside one group (or ungrouped when group is None), in sidebar order.
     pub fn notes_in_group(&self, group: Option<u64>) -> Vec<&Note> {
         self.notes_in_sidebar_order()
@@ -875,6 +977,40 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         }
         groups.swap(index, target as usize);
         true
+    }
+
+    /// Moves group `id` before or after `target_id` among groups of the same kind.
+    pub fn reorder_group_relative(
+        &mut self,
+        kind: GroupKind,
+        id: u64,
+        target_id: u64,
+        after: bool,
+    ) -> bool {
+        if id == target_id {
+            return false;
+        }
+        let groups = self.groups_mut(kind);
+        let Some(from) = groups.iter().position(|g| g.id == id) else {
+            return false;
+        };
+        if !groups.iter().any(|g| g.id == target_id) {
+            return false;
+        }
+        let moved = groups.remove(from);
+        let Some(mut index) = groups.iter().position(|g| g.id == target_id) else {
+            return false;
+        };
+        if after {
+            index += 1;
+        }
+        groups.insert(index, moved);
+        true
+    }
+
+    /// Page-group wrapper for drag-and-drop group reordering.
+    pub fn reorder_page_group_relative(&mut self, id: u64, target_id: u64, after: bool) -> bool {
+        self.reorder_group_relative(GroupKind::Pages, id, target_id, after)
     }
 
     // ----- page groups -----------------------------------------------------
@@ -1869,5 +2005,66 @@ mod tests {
         assert_eq!(format_countdown(now, now), "now");
         assert_eq!(format_time_hm(7, 5), "07:05");
         assert_eq!(format_time_hm(23, 59), "23:59");
+    }
+
+    #[test]
+    fn relative_reorder_supports_drag_drop_pages_groups_and_pinned_boundaries() {
+        let mut s = Store::empty();
+        let work = s.add_page_group(1, "Work");
+        let personal = s.add_page_group(2, "Personal");
+        let archive = s.add_page_group(3, "Archive");
+        let a = s.add_note(10, "A", "");
+        let b = s.add_note(11, "B", "");
+        let c = s.add_note(12, "C", "");
+        let d = s.add_note(13, "D", "");
+        for id in [a, b, c] {
+            assert!(s.move_note_to_group(id, Some(work)));
+        }
+        let ids = |s: &Store, group: Option<u64>| {
+            s.notes_in_group(group)
+                .iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&s, Some(work)), vec![c, b, a]);
+        assert!(s.reorder_note_relative(a, c, false));
+        assert_eq!(ids(&s, Some(work)), vec![a, c, b]);
+        assert!(s.reorder_note_relative(b, a, false));
+        assert_eq!(ids(&s, Some(work)), vec![b, a, c]);
+        assert!(s.reorder_note_relative(c, a, false));
+        assert_eq!(ids(&s, Some(work)), vec![b, c, a]);
+        assert!(!s.reorder_note_relative(a, a, true));
+
+        // Dropping onto a group appends at the end of the matching pinned section.
+        assert!(s.move_note_to_group_end(d, Some(work)));
+        assert_eq!(ids(&s, Some(work)), vec![b, c, a, d]);
+        s.note_mut(b).unwrap().pinned = true;
+        // Pinned page can't be dropped below unpinned pages; unpinned can't go above pinned.
+        assert!(s.reorder_note_relative(d, b, false));
+        assert_eq!(ids(&s, Some(work)), vec![b, d, c, a]);
+        s.note_mut(c).unwrap().pinned = true;
+        assert!(s.reorder_note_relative(c, b, false));
+        assert_eq!(ids(&s, Some(work)), vec![c, b, d, a]);
+
+        // Moving a page to another group compacts both groups and supports relative drops.
+        assert!(s.move_note_to_group_end(c, Some(personal)));
+        assert_eq!(ids(&s, Some(work)), vec![b, d, a]);
+        assert_eq!(ids(&s, Some(personal)), vec![c]);
+        assert!(s.reorder_note_relative(a, c, true));
+        assert_eq!(ids(&s, Some(work)), vec![b, d]);
+        assert_eq!(ids(&s, Some(personal)), vec![c, a]);
+
+        // Group drops reorder relative to a target group.
+        assert!(s.reorder_page_group_relative(archive, work, false));
+        assert_eq!(
+            s.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![archive, work, personal]
+        );
+        assert!(s.reorder_page_group_relative(archive, personal, true));
+        assert_eq!(
+            s.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![work, personal, archive]
+        );
+        assert!(!s.reorder_page_group_relative(archive, archive, true));
     }
 }

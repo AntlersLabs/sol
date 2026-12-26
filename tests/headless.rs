@@ -2368,6 +2368,147 @@ fn sidebar_pages_and_groups_rearrange_after_double_click() {
 }
 
 #[test]
+fn sidebar_drag_and_drop_reorders_pages_groups_and_moves_between_groups() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    rt.update(|s, tx| {
+        let now = s.now_ms();
+        s.store.add_page_group(now, "Work");
+        s.store.add_page_group(now, "Personal");
+        s.store.add_page_group(now, "Archive");
+        let work = s.store.groups[0].id;
+        s.store.move_note_to_group(2, Some(work));
+        s.store.move_note_to_group(3, Some(work));
+        s.store.move_note_to_group(4, Some(work));
+        tx.instant();
+    });
+    rt.frame(DT);
+    let work = rt.state.store.groups[0].id;
+    let personal = rt.state.store.groups[1].id;
+    let archive = rt.state.store.groups[2].id;
+    let group_names = |rt: &Runtime<State>| {
+        rt.state
+            .store
+            .groups
+            .iter()
+            .map(|group| group.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let group_ids = |rt: &Runtime<State>, gid: u64| {
+        rt.state
+            .store
+            .notes_in_group(Some(gid))
+            .iter()
+            .map(|note| note.id)
+            .collect::<Vec<_>>()
+    };
+    let drag = |rt: &mut Runtime<State>, from: &str, to: &str, offset_y: f32| {
+        let (sx, sy) = rt
+            .find(from)
+            .unwrap_or_else(|| panic!("missing drag source {from}"));
+        rt.pointer_down(sx, sy);
+        rt.pointer_move(sx + 14.0, sy + 14.0);
+        rt.frame(DT);
+        assert!(rt.is_app_dragging(), "drag from {from} should start");
+        let (tx, ty) = rt
+            .find(to)
+            .unwrap_or_else(|| panic!("missing drop target {to}"));
+        rt.pointer_move(tx, ty + offset_y);
+        rt.frame(DT);
+        assert_eq!(rt.app_drag_hovered().as_deref(), Some(to));
+        assert!(
+            rt.state.sidebar_drop.is_some(),
+            "hovering {to} should show a drop indicator"
+        );
+        rt.pointer_up(tx, ty + offset_y);
+        rt.frame(DT);
+        assert!(!rt.is_app_dragging());
+        assert!(rt.state.sidebar_dragging.is_none());
+        assert!(rt.state.sidebar_drop.is_none());
+        // Let the sidebar's smooth layout settle before the next drag uses its coordinates.
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+    };
+
+    assert_eq!(group_ids(&rt, work), vec![2, 3, 4]);
+
+    // Drop a page on the upper half of another page in the same group: inserted before it.
+    drag(&mut rt, "page-4", "page-2", -9.0);
+    assert_eq!(group_ids(&rt, work), vec![4, 2, 3]);
+
+    // Drop on the lower half: inserted after the target page.
+    drag(&mut rt, "page-2", "page-3", 9.0);
+    assert_eq!(group_ids(&rt, work), vec![4, 3, 2]);
+
+    // Drop a page on a group header to move it into that group and expand it.
+    rt.click(&format!("group-toggle-{personal}"));
+    rt.frame(DT);
+    assert!(rt.state.store.page_group(personal).unwrap().collapsed);
+    drag(&mut rt, "page-2", &format!("group-row-{personal}"), 0.0);
+    assert_eq!(group_ids(&rt, work), vec![4, 3]);
+    assert_eq!(group_ids(&rt, personal), vec![2]);
+    assert!(
+        !rt.state.store.page_group(personal).unwrap().collapsed,
+        "dropping a page into a collapsed group should expand it"
+    );
+
+    // Drag groups relative to each other.
+    drag(
+        &mut rt,
+        &format!("group-row-{archive}"),
+        &format!("group-row-{work}"),
+        -9.0,
+    );
+    assert_eq!(group_names(&rt), vec!["Archive", "Work", "Personal"]);
+    drag(
+        &mut rt,
+        &format!("group-row-{work}"),
+        &format!("group-row-{personal}"),
+        9.0,
+    );
+    assert_eq!(group_names(&rt), vec!["Archive", "Personal", "Work"]);
+
+    // A second page dropped on the group header appends after existing pages.
+    drag(&mut rt, "page-4", &format!("group-row-{personal}"), 0.0);
+    assert_eq!(group_ids(&rt, work), vec![3]);
+    assert_eq!(group_ids(&rt, personal), vec![2, 4]);
+
+    // Reordered groups and pages persist in the store JSON.
+    let json = serde_json::to_string(&rt.state.store).unwrap();
+    let loaded: sol::model::Store = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        loaded
+            .groups
+            .iter()
+            .map(|g| g.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Archive", "Personal", "Work"]
+    );
+    assert_eq!(
+        loaded
+            .notes_in_group(Some(personal))
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        vec![2, 4]
+    );
+
+    // Search results stay flat and do not start a drag.
+    rt.click("note-search");
+    rt.frame(DT);
+    type_text(&mut rt, "Kyoto");
+    rt.frame(DT);
+    let (sx, sy) = rt.find("page-4").unwrap();
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx + 14.0, sy + 14.0);
+    rt.frame(DT);
+    assert!(!rt.is_app_dragging());
+    rt.pointer_up(sx + 14.0, sy + 14.0);
+    rt.frame(DT);
+}
+
+#[test]
 fn system_notification_actions_snooze_and_dismiss_the_alarm() {
     let click = |action: Option<&str>| Click {
         id: "sol-alarm".into(),
@@ -2468,11 +2609,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (ten bundled releases: 0.6.1 … 0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (eleven bundled releases: 0.6.2 … 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.6.2").is_some());
     assert!(rt.find("release-0.6.1").is_some());
     assert!(rt.find("release-0.6.0").is_some());
     assert!(rt.find("release-0.5.0").is_some());
@@ -2486,7 +2628,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (10)");
+    assert_eq!(name_of(nav), "What's New (11)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -2495,6 +2637,32 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "releases-title").expect("releases title")),
         "What's New"
     );
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.6.2").expect("v0.6.2 version pill"),
+        "v0.6.2"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.6.2").expect("v0.6.2 release title")),
+        "Drag-and-drop rearranging & sharing permissions"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.6.2").expect("v0.6.2 release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.6.2"));
+    assert!(contains_text(&tree, "You're running Sol v0.6.2"));
+    assert!(contains_text(
+        &tree,
+        "Sidebar pages and groups can be dragged again to rearrange"
+    ));
+    assert!(contains_text(
+        &tree,
+        "Drag any sidebar page onto another page to place it before or after"
+    ));
+    assert!(contains_text(
+        &tree,
+        "Each invitation now has a permission: View only, Can edit, or Can edit & delete"
+    ));
     assert!(contains_text(
         by_key(&tree, "release-tag-0.6.1").expect("v0.6.1 version pill"),
         "v0.6.1"
@@ -2507,8 +2675,6 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "release-author-line-0.6.1").expect("v0.6.1 release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.6.1"));
-    assert!(contains_text(&tree, "You're running Sol v0.6.1"));
     assert!(contains_text(
         &tree,
         "Official Sol builds now connect to the production Sol backend automatically"

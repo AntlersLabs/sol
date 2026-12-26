@@ -85,21 +85,26 @@ accepted shared pages together in real time. Only existing Sol accounts can be i
 
 1. Open any of your own pages and press the **Share** icon in its toolbar, or press the **Share**
    icon on a page group in the sidebar. Type a name or email and pick one of the matching Sol
-   accounts from the suggestions, then press **Send invite**. Unknown email addresses are rejected
-   with *No Sol account matches that person.* and nothing is stored.
-2. Sending an invite creates a **pending** invitation. The owner's dialog lists the person as
-   *Invitation pending* with a **Cancel invitation** action; the recipient sees an **Invitations**
-   section in the sidebar with **Accept** and **Decline** buttons and the sender's name (plus the
-   page count for a group). Nothing appears under **Shared with me** and no collaborative endpoint
-   grants access until the recipient presses **Accept**. Declining removes the invitation.
-3. **Pages** dialog: once accepted, the person can open and edit that one page. **Group** dialog:
-   once accepted, the person can open and edit **every page in the group**, including pages added
-   later — no need to share each page manually. Moving a page out of the group removes group-based
-   access automatically. A page dialog also notes when a page belongs to a shared group. The owner
-   sees the row refresh to *Has access* and can revoke it at any time with **Revoke access**.
+   accounts from the suggestions, choose a permission — **View only**, **Can edit** (the default;
+   delete stays off), or **Can edit & delete** — and press **Send invite**. Unknown email
+   addresses are rejected with *No Sol account matches that person.* and nothing is stored.
+2. Sending an invite creates a **pending** invitation carrying its permission. The owner's dialog
+   lists the person as *Invitation pending* with a permission pill and a **Cancel invitation**
+   action; clicking the permission pill cycles View only → Can edit → Can edit & delete (and
+   updates it server-side for pending or accepted shares). The recipient sees an **Invitations**
+   section in the sidebar with **Accept** and **Decline** buttons, the sender's name, page count
+   for groups and the permission. Nothing appears under **Shared with me** and no collaborative
+   endpoint grants access until the recipient presses **Accept**. Declining removes the invitation.
+3. **Pages** dialog: once accepted, **View only** opens the page in Preview without Edit mode or
+   the body editor, **Can edit** allows collaborative editing without delete, and **Can edit &
+   delete** adds the Delete button. **Group** dialog: the permission applies to **every page in the
+   group**, including pages added later; moving a page out removes group-based access. When both a
+   page share and a group share exist, the higher permission wins. The owner can change or revoke
+   permissions at any time from the same dialog.
 4. Recipients see **Shared with me** in the sidebar with accepted shared groups (and their pages)
-   plus any individually shared pages, attributed to the owner. Revoked or deleted access
-   disappears and an open shared page closes with a calm notice on the next poll.
+   plus any individually shared pages, attributed to the owner, and a quiet permission label in
+   each shared page. Revoked or deleted access disappears and an open shared page closes with a
+   calm notice on the next poll.
 5. Opening a shared page (or opening your own shared page) starts a live session. A compact
    **Live** avatar cluster in the page header opens a **Who's here** popover listing each person
    and what they are doing (typing/editing the title or body, or viewing) with a clean quoted
@@ -107,12 +112,13 @@ accepted shared pages together in real time. Only existing Sol accounts can be i
    subtle tinted rails, true inline selection highlights and colored caret bars; in Edit mode the
    title/body fields show remote selection highlights, caret bars and field flags. Edits appear on
    other open copies within about a second via short polling; there is no WebSocket server to
-   configure.
-6. **Only the owner can delete a page.** Shared views omit pin/share/delete controls and show
-   *Only {owner} can delete this page*; the backend also returns 403 if a recipient tries to delete
-   through the collaboration endpoint, and ordinary sync can only modify the caller's own records.
-   The owner's Delete button writes a normal sync tombstone and pushes it right away, ending active
-   shared sessions.
+   configure. View-only members still see live updates and appear as viewing, but their presence
+   never advertises typing and the server ignores edit pushes from them.
+6. **Permissions are enforced server-side.** The owner always has full access. A recipient delete
+   succeeds only when their effective permission for that page is `delete`; otherwise the backend
+   returns 403. The owner/authorized delete writes a normal sync tombstone on the owner's record
+   and removes page shares and presence so all devices and viewers sync the removal. Ordinary sync
+   can still only modify the caller's own records.
 
 Sharing metadata is stored in the backend (`resource_shares`) and live presence in
 `collab_presences`. Shared pages are not copied into the recipient's `store.json`; their drafts stay
@@ -252,26 +258,29 @@ Full request/response examples, database tables and deployment steps are in
 | `POST` | `/api/sync` | bearer | Push ≤100 changes, pull up to 500 changes after cursor. |
 | `GET` | `/api/sync/status` | bearer | Cursor + live record counts. |
 | `GET` | `/api/users/search?q=` | bearer | Search internal Sol accounts by name or email (case-insensitive, up to 8, excludes yourself) for invite suggestions. |
-| `GET` | `/api/shares/{kind}/{resource_id}` | bearer | List invitations/access for your `page` or `group`, each with `status` (`pending` or `accepted`). |
-| `POST` | `/api/shares` | bearer | Invite an existing Sol account to a page/group (`{kind, resource_id, email}`); creates a pending invitation; unknown email → 422. |
+| `GET` | `/api/shares/{kind}/{resource_id}` | bearer | List invitations/access for your `page` or `group`, each with `status` (`pending` or `accepted`) and `permission` (`read`, `edit`, `delete`). |
+| `POST` | `/api/shares` | bearer | Invite an existing Sol account to a page/group (`{kind, resource_id, email, permission?}`); `permission` defaults to `edit` (no delete); creates a pending invitation; unknown email or invalid permission → 422. Re-inviting updates the permission. |
+| `PATCH` | `/api/shares/{id}` | bearer | Owner-only: change permission on a pending or accepted share (`{permission}` ∈ `read`/`edit`/`delete`). |
 | `DELETE` | `/api/shares/{id}` | bearer | Owner-only: cancel a pending invitation or revoke an accepted share. |
-| `GET` | `/api/shared` | bearer | Accepted shared-with-me groups/pages (group pages derived automatically), accepted shared-by-me ids, and the caller's pending `invitations`. |
+| `GET` | `/api/shared` | bearer | Accepted shared-with-me groups/pages with effective `permission` (group pages derived automatically; highest of page/group share), accepted shared-by-me ids, and the caller's pending `invitations` with `permission`. |
 | `POST` | `/api/invitations/{id}/accept` | bearer | Recipient-only: accept a pending invitation; access starts now. |
 | `POST` | `/api/invitations/{id}/decline` | bearer | Recipient-only: decline and remove a pending invitation. |
-| `POST` | `/api/collab/pages/{page_id}` | bearer | Presence + base-checked title/body push + current page/presence response. |
-| `DELETE` | `/api/collab/pages/{page_id}?owner_user_id={id}` | bearer | Owner-only page delete (403 for recipients). |
+| `POST` | `/api/collab/pages/{page_id}` | bearer | Presence + base-checked title/body push (ignored when permission is `read`) + current page (`rev`, `updated_ms`, `can_delete`, `can_edit`, `permission`) and presence response. |
+| `DELETE` | `/api/collab/pages/{page_id}?owner_user_id={id}` | bearer | Delete a page when the caller is its owner or has effective `delete` permission (403 otherwise); writes a tombstone on the owner's record. |
 
 Backend persistence: PostgreSQL tables `users`, `auth_identities`, `auth_attempts`, `api_tokens`,
 `sync_records` (latest state per `(user_id, kind, record_id)`, including tombstones),
 `sync_changes` (append-only change log whose id is the pull cursor), `resource_shares` (page/group
-invitations and accepted shares by owner, resource, recipient email/user and `status`) and
-`collab_presences` (per-device live presence, pruned after ~10 seconds), all cascading from `users`.
+invitations and accepted shares by owner, resource, recipient email/user, `status` and
+`permission` default `edit`) and `collab_presences` (per-device live presence, pruned after
+~10 seconds), all cascading from `users`.
 
 ## Verification
 
-- Backend (`../sol-backend`): `cargo test` (19 feature tests across auth/api/sync/**collab**/welcome,
-  including 3 tests for internal search, invitations/accept/decline/revoke, group auto-share and
-  live collaboration) and `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
+- Backend (`../sol-backend`): `cargo test` (20 feature tests across auth/api/sync/**collab**/welcome,
+  including 4 tests for internal search, invitations/accept/decline/revoke, share permissions
+  (View only / Can edit / Can edit & delete, default delete-off), group auto-share and live
+  collaboration) and `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
   was built locally with Podman and smoke-tested against a fresh PostgreSQL database (migrations,
   `/api/health`, `/up`, welcome page + assets, auth providers, 401 on protected routes, non-root
   UID 10001 and graceful shutdown); both Compose files validate.
@@ -290,18 +299,21 @@ invitations and accepted shares by owner, resource, recipient email/user and `st
   another (access starts only after acceptance, and a group brings in every page including pages
   added later), owner dialog refreshes to *Has access*, accepted group and page access can be
   revoked, and live sessions cover presence/typing/cursor snippets, two-way edits into drafts and
-  the owner's local store, revoking access while a page is open, and no delete controls for
-  recipients.
+  the owner's local store, revoking access while a page is open, and a full permission flow
+  (default Can edit without delete, View only preview-only UI, live upgrades to Can edit and Can
+  edit & delete, recipient deletion, permission pill cycling).
 - `scripts/verify.sh` renders the Account window states (`account`, `account-signin`,
   `account-browser`), the compact Settings account card (`settings-account`), the group Share dialog
   with pending/accepted rows (`sharing`), name/email suggestions (`sharing-search`), sidebar
-  Invitations (`invitations`), double-click rearrange controls (`arrange`), shared Preview
-  (`shared-page`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
+  Invitations (`invitations`), double-click rearrange controls (`arrange`), drag-and-drop insertion
+  feedback (`drag-reorder`), shared Preview (`shared-page`), a view-only shared page
+  (`shared-readonly`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
   plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`); it checks
-  1350 tree assertions across 28 scenes (40 scene snapshots + 4 flows = 44 PNGs).
+  1432 tree assertions across 30 scenes (42 scene snapshots + 4 flows = 46 PNGs).
 - A one-off local compatibility run started the real Laravel for Rust backend (PostgreSQL 18 +
   local Ocean stub), completed Ocean sign-in/PKCE through Sol's `sync` client functions, uploaded,
   edited, pulled across two simulated devices (including group mappings, alarm deletion, list order
-  and settings), and verified logout revocation. The backend source now lives in its own local git
-  repository with an `origin` remote pointing at `AntlersLabs/sol-backend` and Docker/Dokploy
-  manifests, but has not been pushed or deployed.
+  and settings), and verified logout revocation. The backend lives in `AntlersLabs/sol-backend`
+  (Docker/Dokploy manifests) and is deployed in production on Dokploy at
+  `https://sol-backend.kprsoftware.com`, with Ocean at `https://ocean.kprsoftware.com`; official
+  Sol builds bake that backend URL in as their compile-time default.

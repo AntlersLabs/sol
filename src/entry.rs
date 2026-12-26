@@ -294,6 +294,8 @@ fn scene_sharing(s: &mut State) {
         suggestions: Vec::new(),
         searching: false,
         search_error: None,
+        permission: "edit".into(),
+        permission_pending: None,
         shares: vec![
             crate::sync::ShareRecord {
                 id: 1,
@@ -303,6 +305,7 @@ fn scene_sharing(s: &mut State) {
                 name: Some("Sam Rivera".into()),
                 linked: true,
                 status: "accepted".into(),
+                permission: "edit".into(),
             },
             crate::sync::ShareRecord {
                 id: 2,
@@ -312,6 +315,7 @@ fn scene_sharing(s: &mut State) {
                 name: Some("Jordan Lee".into()),
                 linked: true,
                 status: "pending".into(),
+                permission: "read".into(),
             },
             crate::sync::ShareRecord {
                 id: 3,
@@ -321,6 +325,7 @@ fn scene_sharing(s: &mut State) {
                 name: Some("Riley Chen".into()),
                 linked: true,
                 status: "accepted".into(),
+                permission: "delete".into(),
             },
         ],
         loading: false,
@@ -373,6 +378,7 @@ fn scene_invitations(s: &mut State) {
             owner_email: "alex@example.com".into(),
             title: "Launch".into(),
             page_count: 3,
+            permission: "edit".into(),
         },
         crate::sync::InvitationRecord {
             id: 22,
@@ -383,6 +389,7 @@ fn scene_invitations(s: &mut State) {
             owner_email: "sam@example.com".into(),
             title: "Roadmap notes".into(),
             page_count: 1,
+            permission: "read".into(),
         },
     ];
     s.toast = None;
@@ -436,6 +443,7 @@ This page updates live while we work."
         name: "Launch".into(),
         collapsed: false,
         created_ms: now - 86_400_000,
+        permission: "edit".into(),
     }];
     s.shared.workspace.with_me.pages = vec![
         crate::sync::SharedPage {
@@ -451,6 +459,7 @@ This page updates live while we work."
             created_ms: now - 86_400_000,
             updated_ms: now - 42_000,
             order: 0,
+            permission: "edit".into(),
         },
         crate::sync::SharedPage {
             owner_user_id: OWNER_ID,
@@ -465,6 +474,7 @@ This page updates live while we work."
             created_ms: now - 86_400_000,
             updated_ms: now - 360_000,
             order: 1,
+            permission: "edit".into(),
         },
     ];
     s.shared.draft = Some(crate::sharing::SharedDraft {
@@ -481,6 +491,8 @@ This page updates live while we work."
         local_note: None,
         shared_via_group: true,
         can_delete: false,
+        can_edit: true,
+        permission: "edit".into(),
         rev: 4,
         title_base: title.clone(),
         body_base: body.clone(),
@@ -528,6 +540,23 @@ fn scene_format_shortcuts(s: &mut State) {
     s.format_shortcuts_open = true;
 }
 
+fn scene_shared_readonly(s: &mut State) {
+    scene_shared_page(s);
+    if let Some(group) = s.shared.workspace.with_me.groups.first_mut() {
+        group.permission = "read".into();
+    }
+    for page in &mut s.shared.workspace.with_me.pages {
+        page.permission = "read".into();
+    }
+    if let Some(session) = s.shared.collab.as_mut() {
+        session.can_edit = false;
+        session.can_delete = false;
+        session.permission = "read".into();
+        session.last_field = None;
+    }
+    s.toast = None;
+}
+
 fn scene_shared_people(s: &mut State) {
     scene_shared_page(s);
     s.shared.people_open = true;
@@ -536,6 +565,29 @@ fn scene_shared_people(s: &mut State) {
 fn scene_shared_edit(s: &mut State) {
     scene_shared_page(s);
     s.note_preview = false;
+}
+
+fn scene_drag_reorder(s: &mut State) {
+    scene_groups(s);
+    let work = s.store.groups.first().map(|group| group.id);
+    if let Some(work) = work {
+        let pages: Vec<u64> = s
+            .store
+            .notes_in_group(Some(work))
+            .iter()
+            .map(|note| note.id)
+            .collect();
+        if let (Some(&dragged), Some(&target)) = (pages.first(), pages.get(1)) {
+            let drag = crate::app::SidebarDrag::Page(dragged);
+            s.sidebar_dragging = Some(drag);
+            s.sidebar_drop = Some(crate::app::SidebarDrop {
+                drag,
+                target: crate::app::SidebarDrag::Page(target),
+                after: true,
+            });
+        }
+    }
+    s.toast = None;
 }
 
 fn scene_empty(s: &mut State) {
@@ -723,7 +775,9 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("sharing-search", scene_sharing_search),
     ("invitations", scene_invitations),
     ("arrange", scene_arrange),
+    ("drag-reorder", scene_drag_reorder),
     ("shared-page", scene_shared_page),
+    ("shared-readonly", scene_shared_readonly),
     ("shared-people", scene_shared_people),
     ("shared-edit", scene_shared_edit),
     ("update-available", scene_update_available),

@@ -1722,6 +1722,53 @@ pub fn ensure_mappings(store: &Store, ws: &mut WorkspaceSync) {
 
 // ----- sharing & live collaboration ---------------------------------------------------------
 
+pub const PERMISSION_READ: &str = "read";
+pub const PERMISSION_EDIT: &str = "edit";
+pub const PERMISSION_DELETE: &str = "delete";
+
+fn default_permission() -> String {
+    PERMISSION_EDIT.to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Normalizes API permission strings; unknown/missing values stay on the safe editable default.
+pub fn normalize_permission(value: &str) -> &'static str {
+    match value.trim().to_ascii_lowercase().as_str() {
+        PERMISSION_READ | "read_only" | "readonly" | "view" | "view_only" => PERMISSION_READ,
+        PERMISSION_DELETE | "deletable" | "edit_delete" => PERMISSION_DELETE,
+        _ => PERMISSION_EDIT,
+    }
+}
+
+/// Short non-technical label for sharing rows, invitations, and shared page badges.
+pub fn permission_label(value: &str) -> &'static str {
+    match normalize_permission(value) {
+        PERMISSION_READ => "View only",
+        PERMISSION_DELETE => "Can edit & delete",
+        _ => "Can edit",
+    }
+}
+
+pub fn permission_can_edit(value: &str) -> bool {
+    normalize_permission(value) != PERMISSION_READ
+}
+
+pub fn permission_can_delete(value: &str) -> bool {
+    normalize_permission(value) == PERMISSION_DELETE
+}
+
+/// Cycles permissions for the compact share-row control: view -> edit -> edit & delete -> view.
+pub fn next_permission(value: &str) -> &'static str {
+    match normalize_permission(value) {
+        PERMISSION_READ => PERMISSION_EDIT,
+        PERMISSION_DELETE => PERMISSION_READ,
+        _ => PERMISSION_DELETE,
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SharedWithMe {
@@ -1765,6 +1812,8 @@ pub struct InvitationRecord {
     pub owner_email: String,
     pub title: String,
     pub page_count: i64,
+    #[serde(default = "default_permission")]
+    pub permission: String,
 }
 
 fn default_share_status() -> String {
@@ -1781,6 +1830,8 @@ pub struct SharedGroup {
     pub name: String,
     pub collapsed: bool,
     pub created_ms: i64,
+    #[serde(default = "default_permission")]
+    pub permission: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1798,6 +1849,18 @@ pub struct SharedPage {
     pub created_ms: i64,
     pub updated_ms: i64,
     pub order: i64,
+    #[serde(default = "default_permission")]
+    pub permission: String,
+}
+
+impl SharedPage {
+    pub fn can_edit(&self) -> bool {
+        permission_can_edit(&self.permission)
+    }
+
+    pub fn can_delete(&self) -> bool {
+        permission_can_delete(&self.permission)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -1814,11 +1877,21 @@ pub struct ShareRecord {
     pub linked: bool,
     #[serde(default = "default_share_status")]
     pub status: String,
+    #[serde(default = "default_permission")]
+    pub permission: String,
 }
 
 impl ShareRecord {
     pub fn pending(&self) -> bool {
         self.status == "pending"
+    }
+
+    pub fn can_edit(&self) -> bool {
+        permission_can_edit(&self.permission)
+    }
+
+    pub fn can_delete(&self) -> bool {
+        permission_can_delete(&self.permission)
     }
 }
 
@@ -1832,6 +1905,16 @@ pub struct CollabPage {
     pub rev: i64,
     pub updated_ms: i64,
     pub can_delete: bool,
+    #[serde(default = "default_true")]
+    pub can_edit: bool,
+    #[serde(default = "default_permission")]
+    pub permission: String,
+}
+
+impl CollabPage {
+    pub fn editable(&self) -> bool {
+        self.can_edit && permission_can_edit(&self.permission)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1953,12 +2036,14 @@ pub fn create_share_request(
     kind: &str,
     resource_id: &str,
     email: &str,
+    permission: &str,
 ) -> Result<ShareRecord, String> {
     let url = format!("{}/api/shares", base_url.trim_end_matches('/'));
     let body = serde_json::json!({
         "kind": kind,
         "resource_id": resource_id,
         "email": email,
+        "permission": normalize_permission(permission),
     });
     let (status, value) = http_json("POST", &url, Some(token), Some(&body))?;
     if status == 201 || status == 200 {
@@ -1966,6 +2051,41 @@ pub fn create_share_request(
             .map_err(|error| format!("Couldn't read the new share: {error}"))
     } else {
         Err(api_error(status, &value, "Couldn't share this page"))
+    }
+}
+
+pub fn update_share_permission_request(
+    base_url: &str,
+    token: &str,
+    share_id: i64,
+    permission: &str,
+) -> Result<ShareRecord, String> {
+    let url = format!("{}/api/shares/{share_id}", base_url.trim_end_matches('/'));
+    let body = serde_json::json!({ "permission": normalize_permission(permission) });
+    let (status, value) = http_json("PATCH", &url, Some(token), Some(&body))?;
+    if status == 200 {
+        serde_json::from_value::<ShareRecord>(value)
+            .map_err(|error| format!("Couldn't read the updated share: {error}"))
+    } else {
+        Err(api_error(status, &value, "Couldn't update permission"))
+    }
+}
+
+pub fn delete_shared_page_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    page_id: &str,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/api/collab/pages/{page_id}?owner_user_id={owner_user_id}",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("DELETE", &url, Some(token), None)?;
+    if status == 204 || status == 200 || status == 404 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't delete this page"))
     }
 }
 
@@ -2642,5 +2762,24 @@ mod tests {
             );
             assert_eq!(backend_url(None, ""), "http://127.0.0.1:8000");
         }
+    }
+
+    #[test]
+    fn sharing_permissions_default_safely_and_cycle_in_order() {
+        assert_eq!(normalize_permission(""), PERMISSION_EDIT);
+        assert_eq!(normalize_permission("unknown"), PERMISSION_EDIT);
+        assert_eq!(normalize_permission("read_only"), PERMISSION_READ);
+        assert_eq!(normalize_permission("edit"), PERMISSION_EDIT);
+        assert_eq!(normalize_permission("deletable"), PERMISSION_DELETE);
+        assert_eq!(permission_label(PERMISSION_READ), "View only");
+        assert_eq!(permission_label(PERMISSION_EDIT), "Can edit");
+        assert_eq!(permission_label(PERMISSION_DELETE), "Can edit & delete");
+        assert_eq!(next_permission(PERMISSION_READ), PERMISSION_EDIT);
+        assert_eq!(next_permission(PERMISSION_EDIT), PERMISSION_DELETE);
+        assert_eq!(next_permission(PERMISSION_DELETE), PERMISSION_READ);
+        assert!(!permission_can_edit(PERMISSION_READ));
+        assert!(permission_can_edit(PERMISSION_EDIT));
+        assert!(!permission_can_delete(PERMISSION_EDIT));
+        assert!(permission_can_delete(PERMISSION_DELETE));
     }
 }

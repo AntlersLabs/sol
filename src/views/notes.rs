@@ -346,6 +346,10 @@ fn shared_view(s: &State, p: &Palette) -> El {
         return empty_view(p);
     };
     let session = s.shared_collab_for_selected();
+    let permission = s.shared_page_permission();
+    let can_edit = permission != crate::sync::PERMISSION_READ;
+    let can_delete = permission == crate::sync::PERMISSION_DELETE;
+    let permission_label = crate::sync::permission_label(permission);
     let now = s.now_ms();
     let display_title = if draft.title.text.trim().is_empty() {
         "Untitled".to_string()
@@ -408,6 +412,42 @@ fn shared_view(s: &State, p: &Palette) -> El {
             .truncate(),
     );
 
+    let mut actions = row()
+        .gap(6.0)
+        .center_y()
+        .child(sharing::presence_cluster(s, p, session));
+    if can_edit {
+        actions = actions.child(mode_tabs(s.note_preview, p));
+    } else {
+        actions = actions.child(
+            row()
+                .key("shared-view-only")
+                .role("group")
+                .label("View only")
+                .h(26.0)
+                .px(10.0)
+                .center_y()
+                .radius(999.0)
+                .fill(p.panel)
+                .border(1.0, p.border)
+                .child(text("View only").font(CAPTION).color(p.text_secondary)),
+        );
+    }
+    if can_delete {
+        actions = actions.child(
+            icon_button(
+                "note-delete",
+                "Delete page",
+                Icon::Trash,
+                32.0,
+                16.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|s: &mut State| s.delete_shared_page()),
+        );
+    }
+
     let header = row()
         .key("notes-toolbar")
         .w_full()
@@ -417,41 +457,47 @@ fn shared_view(s: &State, p: &Palette) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
         .child(breadcrumb)
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(sharing::presence_cluster(s, p, session))
-                .child(mode_tabs(s.note_preview, p)),
-        );
+        .child(actions);
 
-    let title_field = text_input(&draft.title, PAGE_TITLE)
-        .key("note-title")
-        .label("Page title")
-        .placeholder("Untitled", p.text_tertiary)
-        .color(p.text)
-        .fill(p.canvas)
-        .border(0.0, Color::TRANSPARENT)
-        .caret(p.accent, p.accent_soft)
-        .single_line()
-        .align_y(rune::Align::Center)
-        .w_full()
-        .h(46.0)
-        .px(0.0)
-        .py(0.0)
-        .spans(sharing::input_presence_spans(
-            session,
-            "title",
-            &draft.title.text,
-            p,
-        ))
-        .text_highlights(sharing::input_presence_carets(
-            session,
-            "title",
-            &draft.title.text,
-            p,
-        ))
-        .on_edit_opt(|s: &mut State| s.shared.draft.as_mut().map(|d| &mut d.title));
+    let title_field = if can_edit {
+        text_input(&draft.title, PAGE_TITLE)
+            .key("note-title")
+            .label("Page title")
+            .placeholder("Untitled", p.text_tertiary)
+            .color(p.text)
+            .fill(p.canvas)
+            .border(0.0, Color::TRANSPARENT)
+            .caret(p.accent, p.accent_soft)
+            .single_line()
+            .align_y(rune::Align::Center)
+            .w_full()
+            .h(46.0)
+            .px(0.0)
+            .py(0.0)
+            .spans(sharing::input_presence_spans(
+                session,
+                "title",
+                &draft.title.text,
+                p,
+            ))
+            .text_highlights(sharing::input_presence_carets(
+                session,
+                "title",
+                &draft.title.text,
+                p,
+            ))
+            .on_edit_opt(|s: &mut State| s.shared.draft.as_mut().map(|d| &mut d.title))
+    } else {
+        text(display_title.clone())
+            .key("note-title")
+            .role("heading")
+            .level(1)
+            .font(PAGE_TITLE)
+            .color(p.text)
+            .w_full()
+            .min_h(46.0)
+            .align_y(rune::Align::Center)
+    };
 
     let meta = row()
         .key("note-meta")
@@ -474,9 +520,10 @@ fn shared_view(s: &State, p: &Palette) -> El {
         )
         .child(el().size(3.0, 3.0).radius(1.5).fill(p.text_tertiary))
         .child(
-            text(if s.note_preview { "Preview" } else { "Editing" })
+            text(permission_label)
+                .key("shared-permission")
                 .font(CAPTION)
-                .color(p.text_tertiary),
+                .color(p.text_secondary),
         )
         .child(el().size(3.0, 3.0).radius(1.5).fill(p.text_tertiary))
         .child(
@@ -505,10 +552,16 @@ fn shared_view(s: &State, p: &Palette) -> El {
         )
         .child(el().size(3.0, 3.0).radius(1.5).fill(p.text_tertiary))
         .child(
-            text(format!("Only {owner_name} can delete this page"))
-                .key("shared-delete-rule")
-                .font(CAPTION)
-                .color(p.text_tertiary),
+            text(if can_delete {
+                "You can edit or delete this page".to_string()
+            } else if !can_edit {
+                format!("Only {owner_name} can edit or delete this page")
+            } else {
+                format!("Only {owner_name} can delete this page")
+            })
+            .key("shared-delete-rule")
+            .font(CAPTION)
+            .color(p.text_tertiary),
         );
 
     let mut page_col = col()
@@ -529,15 +582,16 @@ fn shared_view(s: &State, p: &Palette) -> El {
     }
     page_col = page_col.child(title_field).child(meta).child(divider(p));
 
-    if s.note_preview {
-        page_col = page_col.child(
-            col()
-                .key("note-preview-pane")
-                .w_full()
-                .gap(12.0)
-                .child(preview(&draft.body.text, p, session))
-                .child(preview_hint(p)),
-        );
+    if s.note_preview || !can_edit {
+        let mut pane = col()
+            .key("note-preview-pane")
+            .w_full()
+            .gap(12.0)
+            .child(preview(&draft.body.text, p, session));
+        if can_edit {
+            pane = pane.child(preview_hint(p));
+        }
+        page_col = page_col.child(pane);
     } else {
         let mut edit = col()
             .key("note-edit-pane")

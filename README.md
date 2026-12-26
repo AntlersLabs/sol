@@ -74,13 +74,15 @@ Detailed install steps and building from source are in [Build and run](#build-an
   ungrouped. Search stays flat across every group (even collapsed ones), and the page breadcrumb
   shows the group name. Older store files load with no groups; orphaned group references are
   repaired on load.
-- **Reorder pages and groups by double-clicking:** double-click any sidebar page row (grouped or
-  ungrouped) to turn on compact up/down/done controls for that row, or double-click a page group
-  row to reorder the groups. Arrow keys also move the chosen row while rearranging, and Escape,
-  Done or selecting another page leaves the mode. Controls appear only for the chosen row, so the
-  normal sidebar stays uncluttered. Pinned pages stay above unpinned ones (reordering never crosses
-  the pinned boundary), the manual order is saved with your data and survives edits, and search
-  results stay flat without rearrange mode. Missing order fields in older stores default cleanly.
+- **Reorder pages and groups by dragging or double-clicking:** drag any sidebar page row onto
+  another page to insert it before or after, or drop it on a page group header to move it into that
+  group (a collapsed group expands automatically). Drag group rows onto each other to reorder
+  groups. A preview follows the pointer, the source row dims, and the target shows an accent
+  highlight plus an insertion line above or below it. Double-clicking a page or group row still
+  opens compact inline up/down/done controls with arrow-key support; Escape, Done or selecting
+  another page leaves the mode. Pinned pages stay above unpinned ones, the manual order is saved
+  with your data and survives edits, and search results stay flat without dragging or controls.
+  Missing order fields in older stores default cleanly.
 - **Opens in the formatted Preview by default.** Selecting any existing page shows the rendered page —
   headings, lists, checkboxes, quotes, code blocks and styled inline text — instead of raw Markdown.
   A brand-new empty page opens in **Edit** so you can start typing immediately; the **Edit / Preview**
@@ -232,8 +234,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+4`) shows the bundled release notes for
-  the running build, newest first. Ten releases are bundled: **v0.6.1** (production sync backend
-  baked into official builds so end users need no setup), **v0.6.0** (Ocean accounts and
+  the running build, newest first. Eleven releases are bundled: **v0.6.2** (drag-and-drop sidebar
+  rearranging with insertion feedback and cross-group page drops, plus sharing permissions —
+  View only / Can edit / Can edit & delete with delete off by default), **v0.6.1** (production sync
+  backend baked into official builds so end users need no setup), **v0.6.0** (Ocean accounts and
   local-first sync, internal invitations, live sharing, compact formatting toolbar and
   double-click sidebar rearranging), **v0.5.0** (groups for to-dos and alarms, spring transitions,
   ring glow & rolling digits), **v0.4.2** (clickable links,
@@ -315,6 +319,11 @@ and deployment notes.
   and every page group has a **Share** button in the sidebar. Search for a Sol account by name or
   email, pick a suggestion and press **Send invite**. Only existing Sol accounts can be invited:
   unknown addresses are rejected with *No Sol account matches that person.* and nothing is stored.
+- **Choose a permission for each person.** The Share dialog has a compact permission picker —
+  **View only**, **Can edit** (default), or **Can edit & delete**. Delete is off unless you
+  explicitly choose *Can edit & delete*; **Can edit** lets someone collaborate live without being
+  able to remove the page. Each invitation and share row shows its permission, and clicking the
+  permission pill on a row cycles between View only, Can edit and Can edit & delete at any time.
 - **Invitations wait for acceptance.** Sending an invite lists the person as **Invitation
   pending** in the owner's dialog and appears under **Invitations** in the recipient's sidebar
   with **Accept** and **Decline** buttons. No access is granted until the recipient accepts;
@@ -347,17 +356,21 @@ and deployment notes.
   Changes propagate within about a second via short polling, with no WebSocket server to configure.
   Concurrent edits use a base-checked push per field; the local edit is kept and retried against
   the new server text instead of being lost.
-- **Only the person who shared the page can delete it.** Shared pages opened by a recipient have no
-  delete (or pin/share) controls and state plainly *Only {owner} can delete this page*. The backend
-  also rejects recipient deletes with 403, and ordinary sync only modifies the caller's own
-  records. When the owner deletes a page, it is tombstoned and synced immediately so open shared
-  sessions end.
+- **Permissions are enforced end to end.** A **View only** shared page opens the formatted Preview
+  only — no Edit tab, body editor or formatting shortcuts, and a quiet **View only** pill — while
+  still showing live presence and receiving the owner's edits. **Can edit** allows live collaborative
+  editing and hides Delete (*Only {owner} can delete this page*). **Can edit & delete** adds the
+  Delete button and states *You can edit or delete this page* (a deleted page is tombstoned on the
+  owner's account and synced immediately so open sessions end). The backend ignores read-only
+  pushes, keeps read-only viewers as Viewing in presence, rejects edits/deletes without permission
+  with 403/ignored updates, and ordinary sync still only modifies the caller's own records.
 - **Calm, non-technical sharing UI.** The Share dialog searches people by name or email with
-  avatar suggestions, shows a recipient chip before sending, and lists invitations and access with
-  **Invitation pending** / **Has access** status and **Cancel invitation** / **Revoke access**
-  actions. Errors are plain language with **Try again** on failure. The Account window, sharing
-  surfaces, cursor flags and popover use flat surfaces, solid collaborator colors and simple
-  initials with no glow effects; the sidebar and notes tools show shared state quietly.
+  avatar suggestions, shows a recipient chip before sending, the **Invited people can** permission
+  picker, and lists invitations and access with **Invitation pending** / **Has access** status,
+  permission pills and **Cancel invitation** / **Revoke access** actions. Errors are plain language
+  with **Try again** on failure. The Account window, sharing surfaces, cursor flags and popover use
+  flat surfaces, solid collaborator colors and simple initials with no glow effects; the sidebar
+  and notes tools show shared state quietly.
 
 ### Settings, themes and shortcuts
 - **Theme:** Dark (default), Light or System; follow-OS via `Cx::system_dark`, or cycle with the
@@ -444,10 +457,10 @@ you are on v0.3.1 or v0.4.0 on Windows, install v0.4.1 once manually, then in-ap
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.6.1`), commit, then push a tag
-`v0.6.1` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.6.1-x86_64.AppImage`, `Sol-0.6.1-x86_64-linux`, the Windows installer
-`Sol-0.6.1-Windows-x64-Setup.exe`, the portable `Sol-0.6.1-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.6.2`), commit, then push a tag
+`v0.6.2` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.6.2-x86_64.AppImage`, `Sol-0.6.2-x86_64-linux`, the Windows installer
+`Sol-0.6.2-Windows-x64-Setup.exe`, the portable `Sol-0.6.2-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and show the Update button.
 
 ## Frequently asked questions (FAQ)
@@ -493,13 +506,14 @@ sync as tombstones, and conflicts resolve per record with deterministic last-wri
 [Accounts, sharing & local-first sync](docs/SYNC.md).
 
 ### Can I share a page or page group and edit it live with someone else?
-Yes. Sign in with Ocean, press **Share** on a page or page group, and add the other person's Ocean
-account email. Sharing a group automatically includes every page in it (including pages added
-later). When either of you opens the page, a compact **Live** avatar cluster sits in the header,
-colored name flags and caret bars mark where each person is in the title or body, and clicking the
-cluster opens **Who's here** with what everyone is doing and a clean quoted snippet. Edits appear on
-the other side within about a second. Only the person who shared the page can delete it —
-recipients have no delete button and the backend blocks recipient deletes. See
+Yes. Sign in with Ocean, press **Share** on a page or page group, and find the other Sol account by
+name or email. Pick their permission — **View only**, **Can edit** (the default; delete stays off),
+or **Can edit & delete** — and send the invitation. Sharing a group automatically includes every
+page in it (including pages added later). When either of you opens the page, a compact **Live**
+avatar cluster sits in the header, colored name flags and caret bars mark where each person is in
+the title or body, and clicking the cluster opens **Who's here** with what everyone is doing and a
+clean quoted snippet. Edits appear on the other side within about a second. Only the owner (or
+someone explicitly given delete access) can delete a page — the backend enforces it. See
 [Sharing pages, page groups & live collaboration](docs/SYNC.md).
 
 ### Is there a Windows installer, and does Sol update itself?
@@ -683,8 +697,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.6.1-x86_64.AppImage  (~23 MB, self-contained)
-# → dist/Sol-0.6.1-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.6.2-x86_64.AppImage  (~23 MB, self-contained)
+# → dist/Sol-0.6.2-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -693,8 +707,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.6.1-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.6.1-x86_64.AppImage
+./dist/Sol-0.6.2-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.6.2-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -736,20 +750,20 @@ environment variable), not its temporary mount path.
   `install-setup` when signing is configured), which invokes `ISCC.exe installer\sol.iss
   /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner doesn't already have
   it) and packages the portable
-  `Sol-0.6.1-Windows-x64.exe` + `Sol-0.6.1-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.6.2-Windows-x64.exe` + `Sol-0.6.2-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.6.1-x86_64.AppImage`, `Sol-0.6.1-x86_64-linux`); screenshots artifact |
-| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.6.1-Windows-x64-Setup.exe`, `Sol-0.6.1-Windows-x64.exe`, `Sol-0.6.1-Windows-x64.zip`) |
+| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.6.2-x86_64.AppImage`, `Sol-0.6.2-x86_64-linux`); screenshots artifact |
+| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.6.2-Windows-x64-Setup.exe`, `Sol-0.6.2-Windows-x64.exe`, `Sol-0.6.2-Windows-x64.zip`) |
 | `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in), signs the Windows exe/uninstaller-engine/installer through SignPath when configured (`docs/SIGNPATH.md`), and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
 
 The CI workflow runs on every push and uploads build artifacts to the Actions run page; the Release
 workflow runs on a `v*` tag (or manual **Release** dispatch) and publishes those files as downloadable
-GitHub Release assets. `v0.6.1` is the latest release (after `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+GitHub Release assets. `v0.6.2` is the latest release (after `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -768,32 +782,34 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 140 tests, 40 scene snapshots, 4 scripted flows, 1350 tree assertions
+# one-shot full check: fmt, clippy, 144 tests, 42 scene snapshots, 4 scripted flows, 1432 tree assertions
 scripts/verify.sh
 ```
 
 Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
-`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `shared-page`, `shared-people`, `shared-edit`, `empty`, `update-available`, `settings-update`, `releases`.
+`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `empty`, `update-available`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 110 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 112 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage**) + 30 headless integration
-  tests on `App::headless_runtime` (25 in `tests/headless.rs` + 3 mock-backend account/sync tests in
-  `tests/sync_account.rs` + 2 mock-backend sharing/invitation/collab tests in `tests/share_collab.rs`):
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage**) + 32 headless integration
+  tests on `App::headless_runtime` (26 in `tests/headless.rs` + 3 mock-backend account/sync tests in
+  `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in `tests/share_collab.rs`):
   **page groups (create via New group dialog + validation/Esc, new page in group, move via picker,
   create group from picker, rename, collapse/expand, search across collapsed groups, move to
-  Ungrouped, delete group keeping pages)**, **double-click sidebar rearrange mode for pages within
-  a group and groups among each other (inline controls only on the chosen row, arrow keys and
-  Done/Escape, order persistence, no rearrange mode while searching)**, **to-do groups (create, New to-do in group with sticky target, target picker,
+  Ungrouped, delete group keeping pages)**, **drag-and-drop and double-click sidebar rearrange mode
+  for pages within a group and groups among each other (source dimming, drop target highlight +
+  insertion line, before/after placement, dragging pages onto group headers with collapsed-group
+  expansion and cross-group moves, inline double-click controls, arrow keys, Done/Escape, order
+  persistence, no dragging or controls while searching)**, **to-do groups (create, New to-do in group with sticky target, target picker,
   move existing to-do, create group from picker, group reorder, manual reorder within a group,
   rename, collapse, ungroup, delete keeping to-dos)**, **alarm groups (create, Group chips in the
   alarm editor, move via picker, rename, collapse, group reorder, ungroup, delete keeping alarms)**,
@@ -803,7 +819,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   drag-select across paragraphs + Ctrl/Cmd+C to a memory clipboard, Ctrl/Cmd+A whole-preview copy
   with list prefixes, long Edit body wheel scroll and caret-follow typing**,
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
-  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (ten releases, release
+  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (eleven releases, release
   highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
   (Snooze 5 min / Dismiss control the ringing alarm, body click opens the hidden window, tray alarm
   commands)**, notes CRUD/search/typing, **notes opening in Preview by default,
@@ -825,23 +841,28 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   run against a local mock Sol backend: Ocean PKCE sign-in/cancel/state checks/sign-out, first
   pull-only then upload with UUID group references, 30-second interval pull, remote edit/tombstone,
   transparent token refresh, hard session expiry, inline sync failure UI, and local-first data
-  preservation. The two sharing/invitation/collab integration tests run simulated signed-in apps against a mock
-  backend: owner searches people by name and email with suggestions, unknown accounts are rejected,
-  pending invitations can be cancelled by the owner, the recipient declines one invitation and
-  accepts another (access starts only after acceptance and a group brings in every page), accepted
-  and pending states refresh in the owner dialog, accepted group and page access can be revoked, and
-  live sessions cover presence (typing, field and selection snippets), two-way edits into drafts
-  and the owner's store, popover/field flags, revoking access while a page is open, and no delete
-  controls for recipients. All green.
-- **`scripts/verify.sh`:** renders every scene (40 snapshots + 4 scripted flows = 44 PNGs in
+  preservation. The three sharing/invitation/permission/collab integration tests run simulated signed-in apps
+  against a mock backend: owner searches people by name and email with suggestions, unknown
+  accounts are rejected, pending invitations can be cancelled by the owner, the recipient declines
+  one invitation and accepts another (access starts only after acceptance and a group brings in
+  every page), accepted and pending states refresh in the owner dialog, accepted group and page
+  access can be revoked, and a complete permissions flow verifies the default Can edit (no delete),
+  View only preview-only UI and blocked Edit shortcut, live upgrade to Can edit with server-accepted
+  edits, live upgrade to Can edit & delete with a working Delete button, and permission cycling on
+  share rows. Live sessions cover presence (typing, field and selection snippets), two-way edits
+  into drafts and the owner's store, popover/field flags, and revoking access while a page is open.
+  All green.
+- **`scripts/verify.sh`:** renders every scene (42 snapshots + 4 scripted flows = 46 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
-  accepted statuses, name/email search suggestions, sidebar Invitations with Accept/Decline,
-  double-click rearrange controls, a shared page with inline flags/caret bars, the **Who's here**
+  accepted statuses, the permission picker and per-row permission pills, name/email search
+  suggestions, sidebar Invitations with Accept/Decline, double-click rearrange controls,
+  drag-and-drop insertion feedback, a shared page with inline flags/caret bars, a view-only shared
+  page (`shared-readonly-dark.png`), the **Who's here**
   popover and shared Edit mode with remote highlights), runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1350** a11y/element-tree checks
-  across 28 scenes with `scripts/check_trees.py`. It also validates the SEO landing page and
+  and saving an alarm; snoozing a ringing alarm) and asserts **1432** a11y/element-tree checks
+  across 30 scenes with `scripts/check_trees.py`. It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
@@ -886,20 +907,24 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   welcome (`account-signin.png`), browser-waiting step (`account-browser.png`) and compact
   Settings account card were inspected. For local checking, `sol-backend` can run against a
   development Ocean stub (`scripts/dev-ocean.py`) offering two demo accounts (Alex and Sam); the
-  backend includes Docker/Dokploy manifests and is not deployed, and production Ocean sign-in
-  requires a real Ocean OAuth client as described in [`docs/SYNC.md`](docs/SYNC.md).
-- **Sharing, invitations, page groups & live presence:** the Share dialog (`sharing-dark.png`),
-  name/email suggestions (`sharing-search-dark.png`), sidebar Invitations
-  (`invitations-dark.png`), double-click rearrange controls (`arrange-dark.png`), shared page
-  (`shared-page-dark.png`), Who's here popover (`shared-people-dark.png`) and shared Edit mode
-  (`shared-edit-dark.png`) were rendered and inspected. Backend tests cover internal-account
-  directory search by name/email, unknown-email rejection, pending invitations with owner cancel
-  and recipient Accept/Decline, group access derived automatically from group pages (including
-  pages added/moved later), recipient 403 on delete, base-check conflicts, presence fields and
-  owner tombstone removal. Sol tests cover search suggestions, invitation states and refresh,
-  accepting/declining, cancel/revoke, group automatic pages, individually shared pages, live edits
-  both ways, typing presence and revocation while a page is open; the Share/Invitations/Shared
-  with me/presence UI avoids gradients or glow effects and keeps non-technical copy.
+  backend includes Docker/Dokploy manifests, is deployed on Dokploy at
+  `https://sol-backend.kprsoftware.com` with production Ocean at `https://ocean.kprsoftware.com`,
+  and official Sol builds bake that backend URL in as their default.
+- **Sharing, invitations, permissions, page groups & live presence:** the Share dialog
+  (`sharing-dark.png`) with permission picker and per-row pills, name/email suggestions
+  (`sharing-search-dark.png`), sidebar Invitations (`invitations-dark.png`), double-click
+  rearrange controls (`arrange-dark.png`), drag-and-drop insertion feedback
+  (`drag-reorder-dark.png`), shared page (`shared-page-dark.png`), view-only shared page
+  (`shared-readonly-dark.png`), Who's here popover (`shared-people-dark.png`) and shared Edit mode
+  (`shared-edit-dark.png`) were rendered and inspected. Backend tests (20 total, 4 sharing/collab)
+  cover internal-account search, invitations/accept/decline/revoke, permission defaults
+  (Can edit without delete), read-only ignored edits and presence downgrade, editable without
+  delete, Can edit & delete recipient deletion via page and group shares, owner cancel/PATCH,
+  group auto-pages, base-check conflicts and owner tombstones. Sol tests cover search
+  suggestions, invitation states, permission picker/pill cycling, view-only UI enforcement,
+  live permission upgrades, recipient delete, group automatic pages, live edits both ways,
+  typing presence and revocation; the Share/Invitations/Shared with me/presence UI avoids
+  gradients or glow effects and keeps non-technical copy.
 - **Code signing wiring (prepared, awaiting SignPath Foundation approval):** `release.yml`,
   `.github/actions/signpath/action.yml`, `scripts/windows-installer.ps1`, `installer/sol.iss` and
   `signpath/*.xml` contain the two-request signing path for `Sol.exe` + Inno engine + installer,
@@ -907,7 +932,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
   must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
   App Control acceptance of a signed release remains to be confirmed on a Windows host.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.6.1-x86_64.AppImage` (24 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.6.2-x86_64.AppImage` (24 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at

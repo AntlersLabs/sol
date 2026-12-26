@@ -10,11 +10,11 @@ pub mod todos;
 
 use rune::tok::motion;
 use rune::{
-    Color, Cursor, Curve, Easing, El, ScrollSpec, SurfaceFit, Transition, Tx, col, el, row, text,
-    text_input,
+    Color, Cursor, Curve, DragPayload, Easing, El, ScrollSpec, SurfaceFit, Transition, Tx, col, el,
+    row, text, text_input,
 };
 
-use crate::app::{Section, State, SyncPhase, UpdatePhase};
+use crate::app::{Section, SidebarDrag, State, SyncPhase, UpdatePhase};
 use crate::icons::{Icon, icon};
 use crate::model::{ThemePref, format_updated};
 use crate::theme::*;
@@ -538,6 +538,61 @@ fn search_box(s: &State, p: &Palette) -> El {
     )
 }
 
+fn accepts_sidebar_drop(target: SidebarDrag, drag: SidebarDrag) -> bool {
+    match (drag, target) {
+        (SidebarDrag::Page(drag), SidebarDrag::Page(target)) => drag != target,
+        (SidebarDrag::Page(_), SidebarDrag::Group(_)) => true,
+        (SidebarDrag::Group(drag), SidebarDrag::Group(target)) => drag != target,
+        _ => false,
+    }
+}
+
+/// Makes a sidebar row an in-app drag source carrying its page/group id.
+fn sidebar_drag_source(el: El, item: SidebarDrag) -> El {
+    el.on_drag_payload(move |_: &State| Some(DragPayload::new(item)))
+        .on_payload_drag_start(|s: &mut State, payload, _tx| {
+            if let Some(drag) = payload.downcast_ref::<SidebarDrag>() {
+                s.begin_sidebar_drag(*drag);
+            }
+        })
+        .on_payload_drag_end(|s: &mut State, _outcome, _tx| s.finish_sidebar_drag())
+}
+
+/// Lets a sidebar row accept compatible page/group drags and report hover/drop placement.
+fn sidebar_drop_target(el: El, target: SidebarDrag) -> El {
+    el.accepts_payload(move |_: &State, payload| {
+        payload
+            .downcast_ref::<SidebarDrag>()
+            .is_some_and(|drag| accepts_sidebar_drop(target, *drag))
+    })
+    .on_payload_hover(move |s: &mut State, hover, _tx| {
+        let Some(drag) = hover.downcast_ref::<SidebarDrag>().copied() else {
+            return;
+        };
+        if hover.over() {
+            let after = matches!(
+                (drag, target),
+                (SidebarDrag::Page(_), SidebarDrag::Page(_))
+                    | (SidebarDrag::Group(_), SidebarDrag::Group(_))
+            ) && hover.point().is_some_and(|point| point.y > point.h * 0.5);
+            s.hover_sidebar_drop(drag, target, after);
+        } else if hover.left() {
+            s.clear_sidebar_drop(target);
+        }
+    })
+    .on_payload_drop(move |s: &mut State, payload, point, _tx| {
+        let Some(drag) = payload.downcast_ref::<SidebarDrag>().copied() else {
+            return;
+        };
+        let after = matches!(
+            (drag, target),
+            (SidebarDrag::Page(_), SidebarDrag::Page(_))
+                | (SidebarDrag::Group(_), SidebarDrag::Group(_))
+        ) && point.y > point.h * 0.5;
+        s.drop_sidebar_item(drag, target, after);
+    })
+}
+
 fn page_row(
     s: &State,
     note: &crate::model::Note,
@@ -548,6 +603,17 @@ fn page_row(
     let id = note.id;
     let selected = s.section == Section::Notes && s.selected_note == Some(id);
     let arranging = reorderable && s.arrange_is_page(id);
+    let dragging = reorderable && s.sidebar_dragging == Some(SidebarDrag::Page(id));
+    let drop_here = if reorderable {
+        s.sidebar_drop
+            .filter(|drop| drop.target == SidebarDrag::Page(id))
+    } else {
+        None
+    };
+    let drop_before =
+        drop_here.is_some_and(|drop| !drop.after && matches!(drop.drag, SidebarDrag::Page(_)));
+    let drop_after =
+        drop_here.is_some_and(|drop| drop.after && matches!(drop.drag, SidebarDrag::Page(_)));
     let title = if note.title.trim().is_empty() {
         "Untitled".to_string()
     } else {
@@ -557,7 +623,7 @@ fn page_row(
         .key(format!("page-{id}"))
         .role("button")
         .label(title.clone())
-        .help("Double-click to rearrange")
+        .help("Drag or double-click to rearrange")
         .focus_selected(selected)
         .a11y_selected(selected)
         .focusable(true)
@@ -571,14 +637,16 @@ fn page_row(
         .gap(8.0)
         .center_y()
         .radius(6.0)
-        .fill(if arranging {
+        .fill(if drop_here.is_some() || arranging {
             p.accent_soft
         } else if selected {
             p.selected
+        } else if dragging {
+            p.subtle
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(if arranging {
+        .hover_fill(if drop_here.is_some() || arranging {
             p.accent_soft
         } else if selected {
             p.selected
@@ -613,6 +681,21 @@ fn page_row(
         );
     if reorderable {
         item = item.on_double_press(move |s: &mut State| s.begin_page_arrange(id));
+        if drop_before || drop_after {
+            item = item.border_sides(
+                [
+                    if drop_before { 2.0 } else { 0.0 },
+                    0.0,
+                    if drop_after { 2.0 } else { 0.0 },
+                    0.0,
+                ],
+                p.accent,
+            );
+        }
+        item = sidebar_drop_target(
+            sidebar_drag_source(item, SidebarDrag::Page(id)),
+            SidebarDrag::Page(id),
+        );
     }
     if arranging {
         let can_up = s.store.can_move_note(id, -1);
@@ -671,6 +754,14 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
     let collapsed = group.collapsed;
     let notes = s.store.notes_in_group(Some(id));
     let arranging = s.arrange_is_group(id);
+    let dragging = s.sidebar_dragging == Some(SidebarDrag::Group(id));
+    let drop_here = s
+        .sidebar_drop
+        .filter(|drop| drop.target == SidebarDrag::Group(id));
+    let group_drop = drop_here.filter(|drop| matches!(drop.drag, SidebarDrag::Group(_)));
+    let drop_before = group_drop.is_some_and(|drop| !drop.after);
+    let drop_after = group_drop.is_some_and(|drop| drop.after);
+    let into_group = drop_here.is_some_and(|drop| matches!(drop.drag, SidebarDrag::Page(_)));
     let group_index = s.store.groups.iter().position(|g| g.id == id).unwrap_or(0);
     let group_count = s.store.groups.len();
 
@@ -678,7 +769,7 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
         .key(format!("group-row-{id}"))
         .role("group")
         .label(format!("Group {name}"))
-        .help("Double-click to rearrange")
+        .help("Drag to move · double-click to rearrange")
         .on_double_press(move |s: &mut State| s.begin_group_arrange(id))
         .w_full()
         .h(30.0)
@@ -687,8 +778,10 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
         .gap(1.0)
         .center_y()
         .radius(6.0)
-        .fill(if arranging {
+        .fill(if arranging || drop_here.is_some() {
             p.accent_soft
+        } else if dragging {
+            p.subtle
         } else {
             Color::TRANSPARENT
         })
@@ -809,6 +902,24 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
                 .on_press(move |s: &mut State| s.delete_group(id)),
             );
     }
+
+    if drop_before || drop_after {
+        header = header.border_sides(
+            [
+                if drop_before { 2.0 } else { 0.0 },
+                0.0,
+                if drop_after { 2.0 } else { 0.0 },
+                0.0,
+            ],
+            p.accent,
+        );
+    } else if into_group {
+        header = header.border(1.0, p.accent.alpha(0.65));
+    }
+    header = sidebar_drop_target(
+        sidebar_drag_source(header, SidebarDrag::Group(id)),
+        SidebarDrag::Group(id),
+    );
 
     let mut block = col()
         .key(format!("group-{id}"))

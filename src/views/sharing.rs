@@ -8,7 +8,7 @@ use rune::{
 use crate::app::State;
 use crate::icons::{Icon, icon};
 use crate::sharing::{CollabSession, CollabStatus, ShareKind};
-use crate::sync::{CollabPresence, ShareRecord};
+use crate::sync::{CollabPresence, ShareRecord, normalize_permission, permission_label};
 use crate::theme::*;
 use crate::widgets::{
     button, divider, ghost_button, icon_button, modal_backdrop, modal_card, section_label,
@@ -756,7 +756,7 @@ pub fn people_overlay(s: &State, p: &Palette) -> El {
 }
 // ----- Share dialog ------------------------------------------------------------------------
 
-fn share_row(share: &ShareRecord, busy: bool, p: &Palette) -> El {
+fn share_row(share: &ShareRecord, busy: bool, permission_busy: bool, p: &Palette) -> El {
     let share_id = share.id;
     let pending = share.pending();
     let display_name = share.name.clone().filter(|name| !name.trim().is_empty());
@@ -803,6 +803,40 @@ fn share_row(share: &ShareRecord, busy: bool, p: &Palette) -> El {
     if busy {
         remove = remove.opacity(0.45);
     }
+    let perm_label = permission_label(&share.permission);
+    let mut permission = el()
+        .key(format!("share-permission-{share_id}"))
+        .role("button")
+        .label(format!(
+            "Permission for {}: {}. Click to change.",
+            share.email, perm_label
+        ))
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .h(24.0)
+        .px(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(p.canvas)
+        .border(1.0, p.border)
+        .hover_fill(p.panel_hover)
+        .press_fill(p.panel_press)
+        .motion(rune::tok::motion::SNAPPY)
+        .on_press(move |s: &mut State| s.cycle_share_permission(share_id))
+        .child(text(perm_label).font(CAPTION).color(
+            if normalize_permission(&share.permission) == crate::sync::PERMISSION_READ {
+                p.text_secondary
+            } else if normalize_permission(&share.permission) == crate::sync::PERMISSION_DELETE {
+                p.accent
+            } else {
+                p.text_secondary
+            },
+        ));
+    if busy || permission_busy {
+        permission = permission.opacity(0.5);
+    }
     row()
         .key(format!("share-row-{share_id}"))
         .w_full()
@@ -823,6 +857,7 @@ fn share_row(share: &ShareRecord, busy: bool, p: &Palette) -> El {
                 .child(text(primary).font(LABEL).color(p.text).truncate())
                 .child(details),
         )
+        .child(permission)
         .child(remove)
 }
 
@@ -920,6 +955,67 @@ fn selected_recipient_row(user: &crate::sync::DirectoryUser, p: &Palette) -> El 
         )
 }
 
+fn permission_picker(selected: &str, p: &Palette) -> El {
+    let current = normalize_permission(selected);
+    let option = |key: &'static str, value: &'static str, label: &'static str, p: &Palette| -> El {
+        let active = current == value;
+        el().key(format!("share-perm-{key}"))
+            .role("button")
+            .label(label)
+            .focus_selected(active)
+            .a11y_selected(active)
+            .focusable(true)
+            .focus_on_press()
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .h(26.0)
+            .px(8.0)
+            .center_y()
+            .radius(6.0)
+            .fill(if active {
+                p.accent_soft
+            } else {
+                Color::TRANSPARENT
+            })
+            .border(
+                1.0,
+                if active {
+                    p.accent.alpha(0.55)
+                } else {
+                    p.border
+                },
+            )
+            .hover_fill(if active { p.accent_soft } else { p.subtle })
+            .press_fill(p.panel_press)
+            .motion(rune::tok::motion::SNAPPY)
+            .on_press(move |s: &mut State| s.select_share_permission(value))
+            .child(
+                text(label)
+                    .font(CAPTION)
+                    .color(if active { p.text } else { p.text_secondary }),
+            )
+    };
+    row()
+        .key("share-permission-picker")
+        .w_full()
+        .gap(5.0)
+        .center_y()
+        .child(
+            text("Invited people can")
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+        .child(el().grow(1.0))
+        .child(option("read", crate::sync::PERMISSION_READ, "View only", p))
+        .child(option("edit", crate::sync::PERMISSION_EDIT, "Can edit", p))
+        .child(option(
+            "delete",
+            crate::sync::PERMISSION_DELETE,
+            "Can edit & delete",
+            p,
+        ))
+}
+
 pub fn dialog_overlay(s: &State, p: &Palette) -> El {
     let Some(dialog) = &s.shared.dialog else {
         return el();
@@ -928,13 +1024,13 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
     let (heading, description, target_icon, target_kind) = match dialog.kind {
         ShareKind::Page => (
             "Share page",
-            "Invite people on Sol to edit this page. Only you can delete it.",
+            "Invite people on Sol to view or edit this page. Only people you give delete access can delete it.",
             Icon::Note,
             "Page",
         ),
         ShareKind::Group => (
             "Share group",
-            "Invite people on Sol to edit every page in this group, including pages added later. Only you can delete its pages.",
+            "Invite people on Sol to view or edit every page in this group, including pages added later. Only people you give delete access can delete its pages.",
             Icon::Folder,
             "Group",
         ),
@@ -1075,7 +1171,9 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    body = body.child(form);
+    body = body
+        .child(form)
+        .child(permission_picker(&dialog.permission, p));
 
     let query_text = dialog.query.text.trim().to_string();
     if let Some(user) = &dialog.selected_user {
@@ -1178,7 +1276,12 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
         );
     } else {
         for share in &dialog.shares {
-            people = people.child(share_row(share, busy, p));
+            people = people.child(share_row(
+                share,
+                busy,
+                dialog.permission_pending == Some(share.id),
+                p,
+            ));
         }
     }
     if dialog.error.is_some() && !dialog.loaded && !dialog.loading && !busy {
@@ -1349,10 +1452,13 @@ fn invitation_row(s: &State, invitation: &crate::sync::InvitationRecord, p: &Pal
                         .gap(1.0)
                         .child(text(title).font(LABEL).color(p.text).truncate())
                         .child(
-                            text(format!("{owner_label} · {kind_label}"))
-                                .font(CAPTION)
-                                .color(p.text_tertiary)
-                                .truncate(),
+                            text(format!(
+                                "{owner_label} · {kind_label} · {}",
+                                permission_label(&invitation.permission)
+                            ))
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .truncate(),
                         ),
                 ),
         )
