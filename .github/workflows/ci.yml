@@ -62,7 +62,7 @@ jobs:
           test -f squashfs-root/sol.png
           test -f squashfs-root/sol-256.png || true
           test -f squashfs-root/usr/share/icons/hicolor/scalable/apps/sol.svg
-          grep -q '^Exec=sol$' squashfs-root/sol.desktop
+          grep -q '^Exec=sol %u$' squashfs-root/sol.desktop
           grep -q '^Icon=sol$' squashfs-root/sol.desktop
           rm -rf squashfs-root
       - name: Upload Linux artifacts
