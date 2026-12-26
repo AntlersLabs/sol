@@ -1374,3 +1374,180 @@ used for live presence.
   public `/api/health` and `/api/auth/providers` return 200. Sol `c2eb366` and annotated tag
   `v0.6.2` pushed; CI run `51917545902` and Release run `51917550700` both green; GitHub Release
   https://github.com/AntlersLabs/sol/releases/tag/v0.6.2 published with all five assets.
+
+## 37. Roadmap — next five workstreams (pre-1.0, one at a time)
+
+**Working agreement for this roadmap**
+- Do these in order, one workstream at a time; stop after each and report changes/screenshots before starting the next.
+- **No version bump, no release-note entry, no tag, no release prep** while developing. Keep the current version number frozen and batch all work locally. Only version/tag/push when explicitly told to push in that message.
+- Each workstream ships data-compatible changes: new local fields use `#[serde(default)]`, new backend migrations are additive with safe defaults, and existing stores/sync data keep loading.
+- Local-first stays intact: edits save to `store.json` immediately and work offline; synced features degrade calmly when signed out/offline.
+- Existing sharing permissions are law: read-only recipients cannot edit/delete/comment; edit can edit; delete can delete; backend enforces what the UI hides.
+- Every workstream includes unit + headless integration tests, new/updated scenes and `scripts/check_trees.py` assertions, `scripts/verify.sh`, and Windows cross-check when Rust code changes.
+
+---
+
+### Workstream 1 — Undo/redo + Trash + Page history
+**Outcome:** Safe editing with recoverable mistakes: app-wide undo/redo, a real Trash with restore/permanent delete, and browsable/restorable page revisions.
+
+#### 1A. Undo / Redo
+- **New module `src/history.rs`** (or `src/undo.rs`):
+  - Bounded in-memory undo/redo stack (e.g. 80 entries) with labelled, typed operations rather than whole-store snapshots (cheap and precise): note text/title edit, create/delete/trash/restore, pin, move/group, reorder; TODO add/edit/complete/delete/group/reorder; alarm add/edit/delete/toggle; group create/rename/delete/reorder. Settings, account/sync actions, share-network actions and remote edits are **not** undoable.
+  - Text edits coalesce per `(target, field)` for ~800 ms or until focus leaves, capturing before/after text + caret/anchor positions so typing is one undo step, not one per key. Keep one undo entry per focus session / pause.
+  - Applying undo/redo restores the affected draft/store state, marks dirty + `nudge_sync()`, and for an editable shared page pushes through the existing base-checked collab path. Read-only shared pages refuse with the same toast as editing.
+  - Clear stack on account switch/sign-out and clear per-page text entries when remote collab overwrites that page.
+- **Shortcuts + feedback:** Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z (and Ctrl+Y on Windows/Linux) redo. Verify Rune text-field interception; hook title/body inputs if needed so native field undo doesn’t shadow app undo. Quiet toast (`Undid …` / `Redid …`); no new permanent buttons required (optional inline Edit menu later).
+- **Tests:** coalesced typing = one step; redo cleared on new action; restoring structural changes; shared editable push vs read-only refusal; undo after trash restore. New scenes aren’t strictly required unless a toolbar affordance is added.
+
+#### 1B. Trash
+- **Model/sync:** add `Note.trashed_ms: Option<i64>` and optional `trashed_by: Option<String>` (display name) to `Note` and the synced note payload, both `serde(default)`. Older clients ignoring the field still open the note gracefully; new clients filter trashed notes everywhere.
+- **Behavior:**
+  - Normal **Delete** moves a page to Trash (sets `trashed_ms`, records `trashed_by`), clears selection/draft, refreshes sidebar, and is undoable with Ctrl/Cmd+Z.
+  - Trashed pages are excluded from sidebar, search, group counts, pinned counts, shared workspace and live collab. Backend filters trashed notes from `shared_workspace`, `resource_exists`, share create, invitations, collab poll; collab returns unavailable (404) for trashed pages.
+  - Recipient with `delete` permission moving a shared page to Trash moves the **owner’s** page to the owner’s Trash (owner tombstone payload has `trashed_ms` + `trashed_by`); it disappears from all shared views/sessions and can be restored by the owner. Recipients can never permanently delete.
+  - **Restore:** clears `trashed_ms`/`trashed_by`, preserves title/body/group/order/pin and existing share rows, so restored sharing works again. If its group no longer exists, restore to Ungrouped.
+  - **Delete forever:** only owner (or local page) from Trash; confirmation modal; writes the existing hard-delete sync tombstone and removes shares/presence as today. Backend delete route gains explicit `permanent=true` (owner-only) while default delete = trash; old clients using no parameter move to trash (safe default).
+  - **Auto-purge:** permanently delete trashed pages older than 30 days on startup/poll when possible (owner/offline local); shows retention label in Trash view. Never purge while permanently-deleted confirmation pending.
+- **Trash UI:** compact `Trash` row below the pages list (visible when nonempty or always quiet in sidebar footer) with count. Main-pane Trash view in Notes section: rows show title, group, deleted date + byline; actions **Restore** and **Delete forever**; **Empty trash** with confirm; empty state with explanation. Search and counts ignore trash.
+- **Backend:** no schema migration needed (`sync_records.data` JSON already stores payload); update sync payload validation if any, shared/collab filters, delete endpoint behavior and tests; `sync_changes` stores trash/restore as normal revision updates.
+
+#### 1C. Page history
+- **Local history (`src/history_store.rs` + `history.json` next to `store.json`, owner-only permissions):**
+  - Per-page entries `{at_ms, title, body, reason: auto|restore|import|trash, device_id?}`.
+  - Snapshot rules: first change + then at most one auto snapshot per 60 s while editing, plus on focus leave/autosave, before trash/delete, on import, and on restore. Cap ~50 revisions and a total byte budget per page; drop oldest auto revisions first.
+  - Local-only pages use local history only; synced pages also have server history below.
+- **Backend history endpoint:** `GET /api/history/pages/{owner_user_id}/{page_id}?limit=50` (bearer; owner or accepted share can view; returns newest-first revisions `{rev, updated_at_ms, device_id, actor_name?, title, body}`). Add nullable `actor_user_id` to `sync_changes` in a migration (populated with caller for collab edits, owner for ordinary sync); resolve actor display names for the UI. No historical backfill required; older changes show device id.
+- **Restore:** new revision, never destructive history rewrite. Owner/local pages update note + sync immediately; shared pages require edit/delete permission and use base-checked collab push; if the server base changed since opening history, show a calm conflict prompt to retry restore (do not overwrite remote blindly). Restore is undoable.
+- **UI:** subtle **Page history** icon in the page toolbar (owner and shared pages with accepted access; hidden during read-only? read-only can view history but Restore disabled). Opens a right-side panel/sheet: revision list with timestamp, actor/device and snippet; selecting shows read-only formatted preview; **Restore** button when permitted; close/Esc. Loading/empty/error states.
+- **Tests/scenes:** undo/redo + trash model/unit tests; backend tests for trash filtering, recipient trash, permanent owner-only, history access/permissions/actor; headless flows for Delete→Trash→Restore, undo, history panel/restore; scenes `trash` and `history` + tree assertions.
+
+**Acceptance:** deleting never destroys immediately; anything accidental is recoverable via Undo, Trash restore, or a history revision; permissions hold on trash/restore/history; sync converges across devices.
+
+---
+
+### Workstream 2 — To-do due dates/reminders + recurring tasks
+**Outcome:** to-dos become real reminders/tasks: optional due date/time, notification reminders, repeating tasks with safe sync.
+
+#### 2A. Model & sync payload
+- Extend `Todo` (all `#[serde(default)]`): `due_ms: Option<i64>`, `remind_ms: Option<i64>` (next reminder instant), `reminder_offset_min: Option<i32>` (None = no reminder; 0 = at due time), `reminded_for_ms: Option<i64>` (dedupe key for fired reminder), `repeat: Option<TodoRepeat>`, `series_id: Option<String>`, `occurrence_due_ms: Option<i64>`.
+- `TodoRepeat` enum serialized lowercase: `daily`, `weekdays` (Mon–Fri), `weekly { days: Repeat bitmask }`, `monthly`, `yearly`. Store-free defaults keep old to-dos non-repeating.
+- Include new fields in todo sync payload; backend uses generic JSON so no schema migration is required (update sync schema tests if payload validation lists fields).
+- **Recurrence rule:** on completing a repeating to-do:
+  1. Keep the completed occurrence in Completed with its `completed_ms`/original due.
+  2. Spawn the next active to-do (new local id; same title/priority/group/notes) with `series_id` (created once from UUID), next `due_ms` computed from previous due (or completion time when undated), `remind_ms` recomputed, `completed_ms = None`.
+  3. Next dates: daily +1, weekdays next Mon–Fri, weekly next selected weekday, monthly same day-of-month clamped to month length, yearly same month/day (Feb 29 → Feb 28 non-leap). Preserve local time-of-day across DST by constructing local date+time, not adding 24h ms.
+  4. **Sync safety:** remote apply and pull dedupe active/completed to-dos by `(series_id, occurrence_due_ms)` — keep the earliest existing record and tombstone/ignore duplicate so two offline devices completing the same task do not nag with duplicate future tasks. Undo completing a recurring task removes the spawned occurrence and restores the original in one undo entry.
+- Manual un-complete of a spawned/completed recurring item only affects that occurrence; editing the next occurrence does not rewrite the series template (copy semantics).
+
+#### 2B. Reminder scheduler & notifications
+- New `src/reminders.rs` (or extend alarm clock scheduling): compute earliest `remind_ms` among active incomplete to-dos with a reminder; schedule one logical wake (`WAKE_REMINDER`) at that instant; tick each second only while due; works offline and while hidden in tray.
+- On due: send an actionable system notification via existing `rune-notify` bridge with **Complete** and **Snooze 10 min** actions (and click opens/focuses Sol + selects the to-do). Reuse/extend `tray.rs` notification action routing with a distinct todo payload (`sol://notification/todo/<id>?rune.action=complete|snooze`). Desktop fallbacks: in-app toast + selecting todo.
+- Snooze sets `remind_ms = now + 10 min`, clears `reminded_for_ms` for that new instant; Complete marks done (and spawns next recurrence if any). Marking done/editing reminder clears pending stale notification.
+- On launch: overdue reminders not yet fired produce one grouped “N to-dos are due” notification/toast, not a burst; reminders disabled if signed? No — to-dos are local, reminders work signed out.
+- Optional Settings toggle “To-do reminders” default on; reuse notification permission state/errors from alarms if available.
+
+#### 2C. To-do UI
+- Reuse/extract the alarm calendar + time input into shared `views/date_time.rs` (calendar picker, `parse_time_hm`, weekday chips) rather than duplicating; add a compact **Schedule** popover per to-do row (triggered by due/repeat/bell pill buttons, or an edit-mode schedule button):
+  - Due date (calendar) + optional time (`HH:MM`, default none/all-day; if reminder needs a time use 09:00 default and make it visible);
+  - Reminder dropdown: None, At due time, 10 min before, 1 hour before, 1 day before (computed `remind_ms`; hidden/disabled without due date);
+  - Repeat picker: None, Daily, Weekdays, Weekly (+ weekday chips), Monthly, Yearly; Clear schedule button.
+- Add-row: quick **Schedule** button next to priority/group opens same popover for the new to-do (due can be set before adding); keep add row compact.
+- Row metadata: due badge (`Today`, `Tomorrow`, `Mon DD`, overdue in danger tint), repeat icon/label, bell when reminder armed; completed rows retain due metadata non-due-colored. Manual/Priority sort behavior unchanged; overdue items sort as today (no hidden reordering); inline editing existing to-do continues to work.
+- Tests: date math incl. month-end/leap/DST; reminder wake/action/snooze/dedupe/overdue summary; sync roundtrip + recurrence duplicate guard; headless UI schedule popover/add/edit/complete spawning next/reminder notification actions; scenes `todo-due` / `todo-repeat` + trees; docs/README update (non-versioned).
+
+**Acceptance:** a user can set due date/time, reminder and repeat in a few clicks; completing a repeating to-do always creates exactly one next occurrence even across sync; reminders fire offline and when hidden in tray; old to-dos load unchanged.
+
+---
+
+### Workstream 3 — Images/attachments + Markdown import/export/PDF
+**Outcome:** pages hold real files/screenshots, and content moves in/out of Sol cleanly (Markdown/zip/PDF).
+
+#### 3A. Attachment model & local store
+- Add `src/attachments.rs`: content-addressed local store under `<data dir>/attachments/<sha256>.<ext>` plus metadata in `Store.attachments: BTreeMap<String, AttachmentMeta>` (`id` UUID, `name`, `mime`, `size`, `sha256`, `remote_url?`, `owner_user_id/page_id?`). Bound sizes (image ≤10 MB, other files ≤25 MB) and validate/decode images off the UI thread.
+- Markdown reference syntax: `![alt](sol-attachment://<uuid>)` for local/backend attachments (keep `alt` as filename/description). Rewrite parser/renderer (`src/markdown.rs`, `views/notes.rs`) to a new `Block::Image { alt, attachment_id }`; local path resolves from cache, missing remote shows calm placeholder/retry. Remote `https` Markdown images are not auto-fetched by default (privacy/local-first) — render as an explicit link/card with optional “Load image”; image insertion UI is attachments-first.
+- Reference scanning + GC: scan note bodies for `sol-attachment://` IDs; unreferenced local blobs older than 7 days deleted on startup; never delete blobs referenced by Trash pages (restore must keep working) or active export.
+- Editor UX: new image/attachment action in the compact toolbar (or attachment popover): file picker (multi-select), **drag/drop files onto Edit/Preview** via Rune drop handlers, and paste-image if Rune clipboard exposes image bytes (file/drop fallback otherwise). Inserts Markdown at caret, selects/scrolls to rendered image. Preview renders responsive block image, click opens lightbox (Esc closes), alt/filename caption optional. Decode limits (max dimensions/pixels) guard huge images.
+
+#### 3B. Backend attachment storage & sharing
+- New migration `attachments` (`id UUID`, `owner_user_id`, `uploader_user_id`, `sha256`, `name`, `mime`, `size_bytes`, `created_at`, unique `(owner_user_id, sha256)`) and `page_attachments` (`owner_user_id`, `page_id`, `attachment_id`, unique triple, timestamps).
+- Storage: filesystem directory configurable via `ATTACHMENTS_DIR` (default `/app/storage/attachments`) using a named Docker volume in both Compose manifests; document backup/restore; adapter boundary for future S3/R2. User quota (env default ~1 GB) enforced on upload.
+- Routes (bearer):
+  - `POST /api/attachments?owner_user_id=&page_id=` (raw/multipart ≤ limit): caller is owner or has accepted `edit`/`delete` access to the page; validates content type/bytes, hashes, dedupes, links to page, returns metadata.
+  - `GET /api/attachments/{id}?owner_user_id=&page_id=`: caller owner or any accepted share on that page; verifies page link, streams bytes with safe `Content-Type`/`Content-Disposition` (raster images inline; SVG/HTML/other always attachment download, no inline active content), private cache headers.
+  - `DELETE /api/attachments/{id}` (owner or uploader) unlinks; garbage-collects blob when no links remain (v1 lazy GC).
+- Sol sync/upload queue: ensure page remote UUID mapping before upload; local-only pages stay usable offline; pending uploads retry in background; remote attachments download on demand into local content cache, auth via bearer; shared pages use same fetch with page/owner context. Trashed pages excluded from fetching/collab; restored pages keep linked blobs.
+- Backend tests: upload size/type/quota/dedupe, shared fetch permissions (read/edit allowed; non-shared 403), read-only upload blocked, link checks, delete/GC, safe content headers.
+
+#### 3C. Markdown import/export & PDF
+- **Import:** Settings → Data (and sidebar Pages menu) **Import Markdown…**: multi-file `.md`/`.markdown`/`.txt`/`.zip`, folder import when native directory picker available. Parse optional YAML frontmatter (`title`, `pinned`, `group`, `created`, `updated`); else title from first H1 or filename, body preserved; relative image paths imported into attachment store (missing = warning/keep alt); create groups by folder/frontmatter (never overwrite existing groups/pages); duplicates get ` (imported)` suffix; summary dialog/toast with counts; imported edits sync normally.
+- **Export:**
+  - **Copy as Markdown** action in the page overflow menu.
+  - **Export page** as `.md` or `.zip` bundle (`page.md` with frontmatter + `assets/` rewritten relative); **Export all** as `.zip` mirroring groups with `workspace.json` backup metadata + attachments. Native save dialog when available, fallback timestamped file in `~/Documents/Sol Exports` with toast path.
+  - **Export PDF** (pure Rust PDF crate with embedded bundled font; reuse markdown AST, light print layout only): A4 margins, title/metadata, headings, paragraphs with inline bold/italic/code, lists/checklists, quotes, code blocks, images (fit/crop limits, missing placeholder), clickable links or printed URLs, page numbers/footer; background thread build + error toast. Settings Data section hosts Import/Export controls; page overflow menu hosts Page-specific export/PDF/Copy Markdown to keep the main toolbar calm.
+- Tests: markdown image parsing/render, attachment dedupe/GC, import/export roundtrip (frontmatter/group/attachments), zip safety (path traversal blocked), PDF smoke (valid `%PDF`, expected page count/text via parser/dev-dep), UI flows (insert image file, preview placeholder/load, import dialog, export actions), mock backend attachment endpoints + permission checks; scenes `image-preview`/`export-menu` (or extend notes) + trees.
+
+**Acceptance:** users can drop/pick images/files into pages, see them in Preview and in shared pages subject to permission, export a clean PDF/Markdown/zip, and import Markdown without losses or overwrites; attachments survive redeploys/backups and are access-controlled.
+
+---
+
+### Workstream 4 — Comments/@mentions + notification inbox
+**Outcome:** lightweight conversation around pages with mentions and a calm notification inbox for comments and existing share lifecycle events.
+
+#### 4A. Backend comments, mentions, notifications
+- Migration `comments` (`id`, `owner_user_id`, `page_id`, `author_user_id`, `body`, `anchor JSONB NULL` (`quote/prefix/suffix`), `parent_comment_id NULL`, `resolved_at NULL`, `resolved_by NULL`, `deleted_at NULL`, timestamps), `comment_mentions` (`comment_id`, `mentioned_user_id`), and `notifications` (`id`, `user_id`, `kind`, `actor_user_id NULL`, `owner_user_id NULL`, `page_id NULL`, `group_id NULL`, `comment_id NULL`, `share_id NULL`, `title`, `body`, `created_at`, `read_at NULL`; index `(user_id, read_at, created_at)`).
+- Access rules: page owner + accepted page/group members can read comments; creating/replies/editing own comments requires effective `edit` or `delete` permission (`read` only views); edit/delete own comment allowed for author; page owner can delete any comment and resolve/reopen threads; read-only members see comments/resolved state but no composer/actions. Mentions: only owner or currently accepted collaborators can be mentioned; server validates IDs, inserts mention rows; unknown/unshared mention → 422 friendly message.
+- Notification generation (same transaction as action, skip actor):
+  - New comment/reply → page owner + prior thread participants (except author) who still have access.
+  - `@mention` → mentioned users (dedup with above, comment/reply itself links to page/comment).
+  - Share lifecycle: invitation sent → recipient (`invitation`), accepted/declined → owner (`invite_accepted`/`invite_declined`), revoked → recipient (`share_revoked`), permission changed? optional skip noisy.
+- API (bearer): `GET/POST /api/pages/{owner_user_id}/{page_id}/comments`; `PATCH/DELETE /api/comments/{id}`; `POST /api/comments/{id}/resolve` (+reopen); `GET /api/pages/{owner}/{page}/collaborators` (owner + accepted share users for @ autocomplete); `GET /api/notifications?before=&limit=` returns items + unread count; `POST /api/notifications/{id}/read`; `POST /api/notifications/read-all`. All verify access; comments on trashed/deleted pages return 404/unavailable; restore keeps them.
+- Tests: comment thread/reply/resolve/edit/delete permissions (read vs edit vs delete, owner moderation), mention validation/notifications dedupe, share lifecycle notifications, unread/read-all, page access revocation hides comments.
+
+#### 4B. Sol client UI
+- **Comments panel:** new `Icon::Comment` in page toolbar (owner + shared pages with access; shows subtle unread dot/badge) toggles a right-side drawer (overlay, Esc/close; main content stays). Header `Comments` + count + Open/Resolved filter; threads newest/oldest; rows show avatar, author, relative time, body with mention chips, optional quoted snippet anchor, reply composer, resolve/reopen, author/owner overflow actions. Empty/loading/offline/error states; read-only hides composer/actions and explains *View only — you can read comments*.
+- **Composer & mentions:** plain-text multiline comment with `@` trigger: popup/collaborator picker using page collaborators (keyboard Up/Down/Enter/Tab, Esc; search name/email; avatar + name); insertion creates mention chip stored as explicit user IDs + offsets/plain text. Ctrl/Cmd+Enter sends, Esc cancels; optimistic send? No — keep spinner on send, preserve draft on error; calm backend error copy. Page-level comments in phase 1; if a Preview selection exists, optionally prefill anchor quote with context (prefix/suffix) and show quoted snippet in thread; inline highlight marks when anchor quote still matches, otherwise thread still listed (“Quote no longer found”). Phase 2 can add inline anchored markers/highlight in Preview.
+- **Notification inbox:**
+  - Add `Notification` icon in top bar/sidebar footer near Account (not a permanent status strip) with unread dot/count; click opens anchored popover or side sheet: All/Unread tabs, rows by kind (comment/mention/invite/accepted/revoked), actor avatar, short text, relative time, mark read; **Mark all read**; clicking navigates to the page and opens Comments (or Invitations section/settings for share events) and marks read.
+  - Polling: comments refresh every ~2 s only while a page’s comments panel is open (and on page open/poll), notifications inbox poll every ~15 s plus workspace refresh; unread count refreshes; no busy spinners. Optional desktop system notification for new mention/comment/invitation while hidden in tray, behind a Settings toggle default on, reusing existing `rune-notify` bridge.
+  - Shared editable page comment permissions mirror collab (`shared_page_can_edit`); share notifications navigate calmly without opening modals unexpectedly.
+- **Tests/scenes:** headless comment flow (owner + recipient edit/read-only) with mock backend: create thread, reply, @mention suggestion chips and validation, read-only no composer, resolve/reopen/delete, notifications unread→read/navigate, share invite notification; scenes `comments` and `notifications` + trees; backend tests above; update sharing tests for lifecycle notifications.
+
+**Acceptance:** collaborators can discuss a page with threaded comments/mentions; read-only viewers can read but not write; mentions and share changes land in one inbox with accurate unread state and navigation; permissions/revocation are enforced server-side.
+
+---
+
+### Workstream 5 — Mobile companion: responsive PWA quick capture, then Rune native
+**Outcome:** capture and use Sol from a phone quickly; build the lightweight web companion first, then evaluate/port a native Rune mobile shell.
+
+#### 5A. Responsive PWA quick capture (first)
+- **Stack & hosting:** reuse backend Vite + React + TypeScript + Tailwind scaffold for a mobile-first **PWA at `/app`** (manifest, icons 192/512/maskable, standalone display, theme colors matching Sol dark/light); service worker caches app shell/static assets only (network-only for API, app-level IndexedDB cache); served by backend Docker on same origin (`https://sol-backend.kprsoftware.com/app`), HTTPS, CSP, no third-party scripts/CDNs.
+- **Web auth/session:** add a browser-friendly OAuth finish: start Ocean via backend with `return_to` allowlist limited to same-origin `/app/...`, callback creates a short-lived one-time code or secure `HttpOnly; Secure; SameSite=Lax` session cookie (CSRF token for mutating requests) instead of desktop `sol://` deep link; reuse the same Ocean app/redirect `/auth/ocean/callback`; logout clears cookie + IndexedDB/service-worker caches; token/session expiry prompts calm re-login. No change to desktop `/api/auth/ocean/start` behavior; validate allowed redirects to prevent open redirects.
+- **Narrow web API for capture (shared backend sync writer):** rather than duplicating the full Rust sync mapping engine in TypeScript, add authenticated same-origin web endpoints that read/write the same `sync_records`/`sync_changes` format through shared server functions:
+  - `GET /api/web/workspace` → bootstrap snapshot of the user’s own notes/groups/to-dos/settings (summary/list + page bodies on demand), plus cursor/time.
+  - `POST /api/web/quick-capture` (`{kind:"note"|"todo", title/body, group_id?, priority?}`), `PATCH /api/web/notes/{id}` (title/body), `PATCH /api/web/todos/{id}` (completed/title/group/priority), `DELETE` minimal. Every write appends a normal `sync_changes` revision and updates `sync_records`, so desktop pulls it exactly like any other device; reject stale base with 409/conflict copy.
+  - Server owns timestamps/device id `"sol-pwa"`; no new sync schema; reuse validation/limits/rate limits.
+- **Mobile-first UI:** app bar (Sol mark, sync status, account/avatar menu), bottom nav or segmented tabs **Notes / To-dos / Capture / Inbox**; notes list → reader (safe markdown rendering; headings/lists/quotes/code/links/images via authenticated attachment fetch), to-do list with big tap targets, complete toggles, priority/group labels; quick capture sheet (single field for a page title/body or quick to-do, optional group/priority; one-tap save, stays open for rapid capture); share notifications/invitations read-only in v1 (or link to desktop for sharing controls). Responsive 320px–desktop; dark/light follows system; safe-area insets; touch targets ≥44px; no hover-only controls.
+- **Offline & PWA behavior:** IndexedDB stores workspace snapshot + optimistic quick-capture/todo-toggle queue; sync indicator (`Synced`, `Offline — saved on device`, `Syncing…`); reconnect flushes queue in order and pulls changes, with clear per-item error/retry; service worker offline shell; install prompt; Web Share Target (`share_target` POST for title/text/url → opens quick-capture prefilled) and manifest **New page** shortcut; iOS uses Share → Add to Home Screen (no share target, note limitation). Never cache API responses in service worker; clear caches on logout.
+- **Tests:** backend web auth/cookie/CSRF/redirect/capture mutation tests proving desktop `/api/sync` pulls a PWA-created page/todo (integration test with real Laravel+Postgres); frontend Vitest for offline queue, conflict handling, markdown sanitization; manual PWA/Lighthouse + responsive screenshots; API tests not requiring browser automation (optional Playwright later).
+
+#### 5B. Rune native mobile shell (after PWA validates behavior)
+- **Spike first:** verify current Rune iOS/Android host toolchain on this machine/CI (cargo targets, Gradle/Xcode host project, GPU/text/input/IME on simulator/device, static lib size). If mobile hosting has gaps, stay on PWA and report before committing to native.
+- **Shared core extraction:** factor platform-agnostic Rust modules (`model`, `storage` serialization, `sync`, `sharing` client, markdown parser, undo/trash/history pure logic, recurrence math) behind platform traits: app data dir, secure token store (Keychain/Keystore), HTTP, clock/wakers, clipboard/files, notifications, audio, deep links. Desktop keeps current implementations; mobile supplies mobile impls.
+- **Mobile UI port (Rune):** responsive El layout with drawer sidebar, bottom navigation, touch targets/gestures, long-press reorder equivalents, safe areas/keyboard avoidance; reuse editor/preview components with mobile sizing; unlock/app lifecycle; share-extension/quick-capture widget; camera/photos/files attachments; local notification scheduling for alarms/reminders (iOS caveat: no long-running ringing daemon/background audio; schedule notifications, ring only when app active; Android AlarmManager/foreground service); mobile OAuth via system browser/auth sheet with universal/app link callback and secure storage; background sync on foreground/refresh only, fully offline local-first.
+- **Release prep (gated on explicit approval later):** Apple Developer/Google Play accounts, signing/keystores, privacy/data-safety forms, TestFlight/closed testing, store assets/screenshots; no public mobile store release or version bump until explicitly told to push.
+- **Tests/verification:** core shared tests remain green; platform-specific tests/instrumented smoke; headless can’t run mobile UI, so document device/simulator test checklist; CI macOS runner for iOS compile/sign and Linux/macOS for Android; PWA remains fallback/companion.
+
+**Acceptance (5A):** adding `/app` to a phone home screen gives an installable, offline-capable quick-capture companion; captures/todo toggles appear on desktop via normal sync and survive reconnect; login/logout are secure; responsive screenshots reviewed.
+
+---
+
+### Sequencing, dependencies & rough shape
+| Order | Workstream | Size | Why now / depends on |
+|---|---|---|---|
+| 1 | Undo/redo + Trash + history | L | Builds safety primitives (undo entries, trash payload, local history) reused by 2/3/4; backend history/actor groundwork useful for comments |
+| 2 | To-do due/reminders + recurring | M–L | Independent local model + reminder scheduler/notification bridge; reuses alarm calendar/time widgets; notifications later reused by item 4 |
+| 3 | Attachments + import/export/PDF | L | Adds attachment store + backend storage/volumes; attachment rendering/upload also needed by PWA/mobile later |
+| 4 | Comments/@mentions + notification inbox | M–L | Reuses sharing permissions, notifications bridge, backend auth; comments/notifications exposed to PWA in item 5 |
+| 5 | Mobile companion PWA → Rune native | M (PWA) / L (native) | After APIs/content/safety land; PWA reuses web auth + same sync writer; native depends on Rune mobile spike and core extraction |
+
+**Per-workstream finish line:** implement in small local commits on the frozen current version; run `cargo fmt --check`, clippy, unit/headless tests, `scripts/verify.sh` (scenes/trees updated), Windows cross-check when applicable; visually inspect new snapshots; update relevant docs/README/PLAN (without version bumps or release-note entries); report exact results and wait for user go-ahead before the next workstream. **No push, version bump, tag or release until explicitly told.**
