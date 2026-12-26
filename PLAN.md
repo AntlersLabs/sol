@@ -867,3 +867,372 @@ at 1440 px and 390 px widths and inspected.
 homepage https://antlerslabs.github.io/sol/ and topics; enable GitHub Pages from /docs; then submit
 sitemap in Google Search Console / Bing Webmaster Tools and consider directory/launch submissions.
 Other Antlers Labs public repos could get the same metadata/README pass later.
+
+## 27. Addendum — Ocean accounts & local-first sync backend (post-v0.5.0, unreleased)
+
+User request: “build a backend for Sol with Laravel + Rust, an account system, and local-first data
+that syncs after an interval to an external database; use Ocean as the default auth provider; put
+the backend in a new folder outside the Sol repo.”
+
+- [x] **Backend scaffold (`/home/exeis10/Work/Code/rust/sol-backend`, sibling of this repo):**
+      `laravel new sol-backend --rust` (Laravel for Rust 0.5, Rust edition 2024), PostgreSQL external
+      database via `DATABASE_URL`, Ocean configured as `AUTH_PROVIDER=ocean` default. Kept out of the
+      Sol git repository as requested; backend has its own README with API/deploy reference.
+- [x] **Ocean OAuth broker (`src/auth.rs`, `src/http/handlers/{auth,oauth}.rs`):** desktop apps get a
+      public PKCE S256 flow while the confidential Ocean client secret stays server-side. New tables
+      `auth_identities`, `auth_attempts`, `api_tokens`; `/api/auth/ocean/start`,
+      `/auth/ocean/redirect/{attempt}`, `/auth/ocean/callback`, `/api/auth/token`. Callback exchanges
+      the Ocean code at `/oauth/token`, reads `/api/me`, provisions/refreshes the local user by
+      `(provider, provider_user_id)` (email links existing local users), then redirects to the
+      allowlisted deep link `sol://auth/callback?code=…&state=…`. Exchange codes are hashed, expire
+      after 120 s and are consumed atomically; API bearer tokens are 64-char random strings stored as
+      SHA-256 hashes with 90-day TTL, rotating refresh with a 30-day post-expiry grace window.
+- [x] **Account system (`src/http/handlers/account.rs`, protected auth routes):** `/api/account`
+      show/patch/delete, `/api/auth/refresh`, `logout`, `logout-all`, session list/revoke, provider
+      discovery, health. Account deletion cascades identities, tokens, attempts and sync tables.
+- [x] **Sync API (`src/sync.rs`, `src/http/handlers/sync.rs`):** PostgreSQL tables `sync_records`
+      (latest state per `(user_id, kind, record_id)`, unique, including tombstones) and `sync_changes`
+      (append-only change log; id = cursor). `POST /api/sync` accepts `{device_id, cursor,
+      client_time_ms, changes}` for seven kinds (`note`, `todo`, `alarm`, `page_group`, `todo_group`,
+      `alarm_group`, `settings`), validates/normalizes typed payloads (≤100 changes/request, 64 KiB
+      note body, 16 MB body), serializes writes per account with a row lock, applies deterministic
+      last-write-wins `(updated_at, device_id)` and returns accepted revisions, conflict winners, and
+      up to 500 ordered changes after `cursor` (`has_more` pagination). `GET /api/sync/status` returns
+      cursor + live counts. External PostgreSQL persists all state.
+- [x] **Sol sync engine (`src/sync.rs`):** local-first stays intact — `store.json` + autosave are
+      unchanged as the working source of truth. New `sync.json` (atomic, `0600` on Unix, corrupt-file
+      backup) stores session/token/profile, device id, workspace owner, cursor, UUID↔local-id
+      mappings and server baseline including tombstones. Canonical snapshot planning maps groups to
+      remote UUIDs, produces upserts/tombstones, timestamps anchored to server offset, batches of 100.
+      First sync is pull-only before upload; pristine Welcome-only installs are replaced by existing
+      account data; real local data merges/pushes after the pull. Apply maps remote ids to local ids,
+      resolves group references, repositions lists, updates settings/drafts/selections safely, skips
+      store overwrite for own-device log entries (preserving concurrent edits), applies conflict
+      winners, and detects follow-up batches. Blocking HTTP worker uses platform TLS (rustls/Schannel),
+      refreshes once on 401 and preserves a rotated token even if the retry fails.
+- [x] **Sol account & sync UI (`src/app.rs`, `src/views/mod.rs`, `src/entry.rs`):** `SyncUi` worker
+      state/events, 30 s interval scheduling via `WAKE_SYNC`, sign-in/reopen/cancel/sign-out/sync-now
+      actions, deep-link callback validation, transient failures keep session/local data, hard expiry
+      clears session while keeping workspace metadata for the same account, stale generation events
+      ignored. Sidebar account row (signed-out sign-in prompt or avatar/name/status; signed-in status
+      changes to “Sync needs attention” on failure) and Settings → Account & sync card (profile,
+      Ocean pill, status/error, Sync now/Sign out, sign-in/browser/cancel states, sync server URL).
+      Settings body scrolls with a hint for hidden Updates/Data sections. New `settings-account` scene
+      and screenshot; `entry::on_open_url` routes `sol://auth/callback` before notification clicks.
+- [x] **Desktop deep-link registration:** Windows already registers the `sol://` protocol through
+      `rune-notify` and the installer cleans it up; Linux `scripts/install-linux.sh` now writes
+      `Exec=sol %u`, `MimeType=x-scheme-handler/sol;`, runs `xdg-mime default sol.desktop
+      x-scheme-handler/sol`; `scripts/build-appimage.sh` writes `Exec=sol %u` + MimeType too.
+      `rune::url_schemes(["sol"])` + `rune::single_instance` pass callbacks to `on_open_url`.
+- [x] **Backend tests (`tests/{auth,sync,api,welcome}.rs`):** 16 feature tests (9 auth/account/
+      token/Ocean-fake + 5 sync + api + welcome) cover full sign-in + hashed secrets + one-time code,
+      PKCE failures/replay/expiry/config missing, Ocean denial/profile errors, account reuse/profile
+      refresh, token rotate/sessions/logout/expiry grace, account update/delete cascade, sync payload
+      validation/limits, round-trip + pagination + tombstones, LWW conflicts/tiebreak, account
+      isolation. `cargo clippy --all-targets -- -D warnings` clean; run against local PostgreSQL 18.
+- [x] **Sol tests:** 11 new `sync` unit tests (106 unit total), 3 new mock-backend headless tests in
+      `tests/sync_account.rs` (28 integration total = 134 tests): mock Ocean/Sol API validates PKCE,
+      covers account UI sign-in/cancel/state mismatch/sign-out, pull-only-then-upload, group UUID
+      references, 30 s interval pull, remote edit/tombstone, token refresh, session expiry, transient
+      failure UI, offline local-first preservation. `scripts/verify.sh` green: fmt, clippy, tests,
+      29 scene snapshots + 4 flow PNGs = 33, 995 tree assertions across 17 scenes, SEO checks.
+- [x] **Real-backend compatibility run:** started `sol-backend` against PostgreSQL 18 with a local
+      Ocean HTTP stub and drove Sol's actual `sync` client functions end-to-end: start URL → Ocean
+      redirect → callback → PKCE exchange, pull-only, 21-record upload, edits/delete/rename/settings,
+      fresh second device full pull with group references, device 2 edits pulled by device 1, logout
+      revocation. Caught and fixed remote list-order reconstruction (ordered lists now insert entities
+      by baseline remote `order` regardless of change-log arrival order; regression unit test added).
+- [x] **Docs:** new `docs/SYNC.md` (usage, local files, sync algorithm, conflict policy, security,
+      URL scheme registration, backend contract/deploy, verification), updated README features/FAQ/
+      architecture/deps/verification/privacy/limitations, backend README complete API + schema +
+      sync protocol + deployment guide, landing page FAQ/hero and `llms.txt` updated.
+- [ ] **Pending approval / next:** commit and push Sol changes; initialise/publish the sibling
+      backend repository and deploy it with a real external PostgreSQL + Ocean OAuth client
+      (`OCEAN_CLIENT_ID`/`OCEAN_CLIENT_SECRET`/`OCEAN_BASE_URL`, callback registration); set Sol's
+      `SOL_BACKEND_URL` to the deployed HTTPS endpoint; consider a hosted backend URL default and a
+      release version bump/release notes when the user approves a release. No remote writes or
+      pushes were made in this session.
+
+## 28. Addendum — friendly Account window, profile/device management & local test backend (post-v0.5.0)
+
+User feedback on the first account UI screenshot: non-technical users should not see raw sync
+errors, a “sync server” address, or implementation explanations; profile management and the auth
+window need a proper redesign; and the backend should be running locally so the flow can be tested.
+
+- [x] **Dedicated Account window (`src/views/account.rs`):** new `account_open` modal separate from
+      Settings, with three focused states: signed-out welcome (“Sync with Ocean”, one
+      **Continue with Ocean** button, “Not now”), browser-waiting (“Check your browser”, **Open
+      browser again**, Cancel) and signed-in profile. Removed every technical string from the UI:
+      no sync-server URL, no “local-first”/“30 seconds” paragraphs, no HTTP/OS error text.
+- [x] **Profile & device management:** signed-in Account window shows large initials avatar, name,
+      email, Ocean badge, a compact friendly sync card (`All caught up` / `Syncing…` / `Sync
+      paused` / `Waiting to sync` + relative last-sync time + **Sync now**) and a **Devices**
+      section. Added Sol client functions for `GET /api/auth/sessions` and
+      `DELETE /api/auth/sessions/{id}` with a separate session worker channel/generation; rows mark
+      **This device** and allow signing out another device, **Sign out other devices**, retry on
+      load failure, and a footer **Sign out** / **Done**. `open_account` loads devices; auth
+      completion, session expiry and sign-out keep device state consistent.
+- [x] **Friendly error mapping (`sync::friendly_error_message`):** raw failures remain internal for
+      diagnostics but UI and toasts show short human copy: “Can’t reach sync right now. Check your
+      internet connection and try again.”, “Your session ended. Sign in again to keep syncing.”,
+      “Sync is having trouble right now. Please try again in a moment.”, “Sign-in wasn’t completed.
+      Please try again.” Unit tests assert technical strings never leak.
+- [x] **Decluttered Settings & sidebar:** Settings now shows only a compact Account card (section
+      label, avatar/name/email + **Manage**, or “Sync across your devices / Sign in with Ocean” +
+      **Sign in**) with no errors/explanations; sidebar signed-out row is a single “Sign in to sync”
+      action and signed-in row shows name + friendly status (“Sync paused” on error). Both open the
+      Account window. Settings body grew to 384 pt with a generic “Scroll for more settings” hint
+      so the Updates row is fully visible.
+- [x] **Scenes, tests & docs:** new scenes/screenshots `account`, `account-signin`, `account-browser`;
+      `settings-account` updated to compact card. Added mock-backend sessions endpoints and tests for
+      Account window state flow, PKCE, friendly errors, device listing/sign-out, sign-out; updated
+      integration failure/expiry checks to verify no raw errors/URLs. 108 unit + 28 integration =
+      136 tests; 32 scene snapshots + 4 flows = 36 PNGs; 1086 tree assertions across 20 scenes.
+      Updated README, docs/SYNC.md and backend README (dev Ocean stub instructions).
+- [x] **Local test backend running:** `sol-backend` now serves on `http://127.0.0.1:8000` against
+      PostgreSQL database `sol_backend` (local server on 127.0.0.1:5432) with the development-only
+      Ocean stub `scripts/dev-ocean.py` on `http://127.0.0.1:19090` (auto-approves and returns demo
+      profile “Alex Morgan”, alex@example.com). Verified start → Ocean stub → callback → PKCE token
+      → account/sessions over real localhost HTTP, then cleared test rows for a clean test account.
+- [x] **Official Ocean mark:** copied the Ocean repo's actual logo `public/favicon.svg` (circular
+      three-wave mark) into `assets/ocean-logo.svg` and rasterised it with `rsvg-convert -w 256 -h
+      256` to `assets/icons/ocean-256.png` (the earlier `images/ocean-logo.png` was a different,
+      incorrect mark), loaded via Rune's image cache (`State.ocean_logo`) and used in the Account
+      window hero tile, **Continue with Ocean** button chip, provider badge, settings sign-in card
+      and sidebar signed-out entry (cloud icon kept only as a pre-setup fallback).
+- [x] **Reinstall:** release binary rebuilt and installed to `~/.local/bin/sol`, desktop entry and
+      `sol://` handler updated, running Sol relaunched with the new Account window.
+- [ ] **Pending approval:** commits/pushes, backend deployment with real Ocean client + external
+      PostgreSQL, hosted default backend URL, and a version bump/release notes when approved. The
+      local dev Ocean stub is only for testing and is not production authentication.
+
+## 29. Addendum — correct Ocean favicon, profile photos & session lifetime
+
+- [x] **Correct Ocean mark:** the previous `public/images/ocean-logo.png` was a different mark;
+      replaced Sol's copied assets with Ocean's real `public/favicon.svg` (circular three-wave logo)
+      and rasterised it with `rsvg-convert -w 256 -h 256` into `assets/icons/ocean-256.png`.
+- [x] **Ocean/R2/S3 profile photos:** Sol now downloads `session.user.avatar_url` in the background
+      (`sync::fetch_avatar_bytes`, max 2 MB, HTTPS only except loopback dev, no bearer token/cookies
+      sent) and decodes it through Rune's ImageCache; the Account window, compact Settings card and
+      sidebar show the round photo with initials fallback. Avatar URL safety is unit-tested and the
+      mock-backend integration flow waits for the decoded image. Backend already stores/returns
+      Ocean's `avatar_url`; local dev stub serves `scripts/dev-ocean-avatar.png`.
+- [x] **Session lifetime documented:** API device token TTL 90 days with a 30-day post-expiry
+      refresh grace and sliding rotation on sync; stays signed in while refreshed within ~120 days,
+      immediate invalidation on sign-out/session revoke/account delete.
+- [x] **Verification/docs:** 109 unit + 28 integration = 137 tests; 32 scene snapshots + 4 flows =
+      36 PNGs; 1086 tree assertions across 20 scenes; verify green, Windows cross-check clean.
+      README/docs/SYNC/backend README updated. Release binary will be rebuilt/reinstalled with the
+      final assets.
+
+## 30. Addendum — sharing pages & groups, live presence and owner-only delete
+
+- [x] **Avatar glow removed:** the fallback profile avatar in the Account window, compact Settings
+      card and sidebar is now a flat accent-soft disc with a hairline border (no radial gradient,
+      drop shadow or glow). Share dialog and live presence chips also use flat surfaces and simple
+      initial avatars; the only gradients left are the existing brand/tile surfaces.
+- [x] **Backend sharing & live collaboration:** migration `000005` adds `resource_shares` and
+      `collab_presences`; `src/collab.rs`, `src/http/handlers/collab.rs` and new API routes expose
+      page/group sharing by Ocean email (`GET/POST/DELETE /api/shares…`), shared workspace
+      (`GET /api/shared`), live poll/presence/edits (`POST /api/collab/pages/{page_id}`) and
+      owner-only page delete (`DELETE /api/collab/pages/{page_id}?owner_user_id=…`). Existing
+      Ocean accounts link immediately; pending emails link on first sign-in via
+      `link_pending_shares` in `provision_user`.
+- [x] **Groups share every page automatically:** group access is derived live from the owner's
+      synced page records (`note.group_id == group UUID`), so every page in a shared group
+      (including pages added later) appears in the recipient's `with_me.pages` without individual
+      shares; moving a page out of the group drops group-based access. Page shares stay individual.
+- [x] **Live presence & safe collaborative edits:** collab polls upsert per-device presence
+      (`field`, `typing`, `cursor`, `selection_end`, stale >10 s pruned) and return others on the
+      page. Title/body pushes are accepted only when their `push_title_base`/`push_body_base` matches
+      the current server text; otherwise the response reports `conflict_title`/`conflict_body` plus
+      the current page. Accepted edits append to `sync_changes` and update `sync_records` so the
+      owner's devices receive them through ordinary sync pulls. This is short-poll LWW per field
+      with base checks (not a CRDT); presence is ephemeral session state.
+- [x] **Owner-only delete enforced:** `can_delete` is true only for the page owner; recipients get
+      403 from the delete endpoint and no delete control in the shared UI, while `/api/sync` only
+      mutates the caller's own records. Owner delete writes a normal sync tombstone, removes page
+      shares and presence; shared views show “Only {owner} can delete this page”. Owner-side page
+      and group deletes now trigger a background sync immediately so open shared sessions end.
+- [x] **Sol sharing UI:** `src/sync.rs` share/collab DTOs + authenticated request helpers with
+      friendly error mapping; `src/sharing.rs` manages shared workspace refresh (10 s), one-shot
+      share add/remove workers, and a per-page live session (0.75 s polls) for both recipient
+      shared pages and the owner's own shared local pages. Shared page edits apply to the owner's
+      local draft + store and to recipient in-memory drafts; conflicts keep the local edit, adopt
+      the server base and retry; revocation/delete clears an open recipient page with a calm notice
+      and refreshes the workspace. Sign-out, session expiry, device deletion and page/group changes
+      reset/pause sessions correctly (transient 404s on an unsynced owner page retry softly).
+- [x] **Sharing surfaces:** Share icon buttons on the page toolbar and group sidebar rows open a
+      Share dialog (per-page/group title, plain-language description, email field, Share, people
+      list with linked/pending status, remove access, Try again, Done; group dialog explains all
+      pages including later ones; page dialog notes when it is also shared via a group). Sidebar
+      gets a **Shared with me** section (shared groups with their pages, plus individually shared
+      pages, attributed to the owner and collapsible) and quiet share badges on locally shared
+      pages/groups. Shared page view reuses Preview/Edit, formatting toolbar and shortcuts with a
+      compact **Shared by** owner caption (tiny avatar + delete rule), mode tabs, and a compact
+      **Live** header pill with overlapping collaborator avatars (+N overflow).
+- [x] **Presence UI redesigned after user feedback (no verbose strip / no glow):** the full-width
+      “Live · 2 other people here · Changes save live” card with text chips and raw `at "…|"`
+      cursor syntax was removed. In its place:
+  - a compact header **Live** avatar cluster; clicking opens an anchored **Who's here** popover with
+    rounded avatars, human actions (**Typing in the body**, **Editing the title**, **Viewing**) and
+    clean curly-quote context (no pipe syntax, no status-bar clutter), with typers sorted first,
+    scrollable for large groups, outside-click dismiss and a close button;
+  - **Preview** renders collaborator presence directly on the content: colored name flags attached
+    to the exact paragraph/heading/list item, subtler color-tinted rails, real selection background
+    highlights and Rune `TextHighlight::caret` colored caret bars (per-list-item matching in the
+    Markdown preview renderer);
+  - **Edit mode** and the title field show remote selection highlights via `Span::bg`, colored
+    caret bars via `TextHighlight::caret`, and small colored field flags above the title/body being
+    edited; collaborator colors use a flat solid palette with white flags/initials.
+  - New scenes/screenshots `shared-page-dark.png`, `shared-people-dark.png` and
+    `shared-edit-dark.png` (plus `sharing-dark.png`); the integration test exercises clicking the
+    cluster, opening/closing the popover, inline preview flags and field flags in Edit mode.
+- [x] **Local dev backend ready for two-account testing:** `../sol-backend/scripts/dev-ocean.py`
+      now shows a small Ocean-style chooser with two demo accounts — Alex Morgan
+      (`alex@example.com`) and Sam Rivera (`sam@example.com`) with distinct sample avatars — and
+      supports `DEV_OCEAN_AUTO=1` for scripted Alex sign-in. Running backend on `127.0.0.1:8000`
+      was rebuilt, migrated (`resource_shares`, `collab_presences`) and restarted; dev stub on
+      `127.0.0.1:19090` restarted. An isolated real-backend E2E run drove both dev-stub Ocean
+      sign-ins, synced a group with two pages as Alex, shared the group with Sam, confirmed Sam's
+      workspace automatically contained both pages, verified live presence/edit push/stale
+      conflict, confirmed Sam's delete got 403, and Alex's owner delete returned 204 with the page
+      gone from Sam's shared workspace.
+- [x] **Tests, snapshots & docs:** backend `cargo fmt --check`, clippy and 19 tests clean (3 new
+      sharing/collab tests). Sol `scripts/verify.sh` green: fmt, clippy, 109 unit + 29 integration
+      = 138 tests (new `tests/share_collab.rs` drives two mock-backed headless apps through group
+      sharing, pending email, automatic pages, presence/typing/cursor, popover open/close, inline
+      preview flags, field flags, two-way live edits, owner store update, group revocation while
+      open and page-level sharing without delete controls), 36 scene snapshots + 4 flows = 40 PNGs
+      (new `sharing-dark.png`, `shared-page-dark.png`, `shared-people-dark.png`,
+      `shared-edit-dark.png`; scenes `sharing`, `shared-page`, `shared-people`, `shared-edit`),
+      1212 tree assertions across 24 scenes, SEO checks; Windows cross-check clean. Updated README,
+      `docs/SYNC.md`, `docs/index.html` FAQ/JSON-LD, `docs/llms.txt` and backend README (API,
+      schema, security notes, dev stub).
+- [x] **Reinstalled:** release binary rebuilt and installed to `~/.local/bin/sol`; the running Sol
+      window was relaunched with sharing and live presence.
+- [ ] **Pending approval:** local commits and any pushes; publishing/deploying the backend with a
+      real external PostgreSQL and real Ocean OAuth client; production hardening (HTTPS-only
+      non-loopback client URLs, OS keychain token storage, scoped CORS, backups/monitoring, E2E
+      encryption if desired); release version bump/release notes. No remote writes were made.\n
+## 31. Addendum — compact formatting toolbar & shortcuts sheet (post-v0.5.0)
+
+User feedback on the Edit-mode formatting toolbar screenshot: the two-row grid of boxed buttons, each
+printing a `kbd` shortcut chip, looked cluttered and generic; bring the same product-quality redesign
+used for live presence.
+
+- [x] **Single-row grouped toolbar:** `format_bar` in `src/views/notes.rs` is now one slim 40 pt
+      hairline rail with icon-only 30 pt targets grouped by purpose — text styles (Bold, Italic,
+      Inline code), blocks (Heading 1/2/3, Quote, Code block) and lists (Bullet, Numbered,
+      Checklist), separated by hairline dividers. Removed the per-button boxes, fills and permanent
+      `kbd` chips; hover/press fills and tooltips (“Bold — Ctrl+B”) remain, and every button keeps
+      its accessible name, description, shortcut hint and toggle behaviour. Added Heading 3 to the
+      bar + `FormatAction::TOOLBAR` (11 actions) so all heading levels are visible.
+- [x] **Typography/icon pass:** Bold/Italic keep crisp typographic glyphs; Inline code/Code block
+      use `<>` and `{ }` mono marks; headings use H1/H2/H3 with stepped weight; Quote uses a
+      typographic “ mark; lists use new inline vector icons (`Icon::ListBullet`, `Icon::ListNumbered`,
+      existing `Icon::Checklist`). Added `Icon::Keyboard` for the toolbar's **Shortcuts** trigger.
+- [x] **On-demand Formatting shortcuts sheet:** new `State::format_shortcuts_open` toggled by the
+      toolbar's quiet right-aligned **Shortcuts** button. It renders an anchored two-column popover
+      (Text + Lists | Blocks) with glyph, style label and real `kbd_chip` per shortcut, a close
+      button, outside-press backdrop, and a one-line hint (“Ctrl also works as Cmd”). The flag closes
+      on mode/page/section/modal/share transitions.
+- [x] **Tests/scenes/docs:** new `format-shortcuts` scene + `format-shortcuts.png`; `notes-edit`,
+      `shared-edit` and `links` snapshots refreshed with the new rail. Headless formatting test now
+      checks the 11 labelled buttons + tooltip/accessibility shortcut metadata, asserts no printed
+      shortcut chips in the toolbar, opens/closes the sheet via `fmt-shortcuts` and
+      `format-shortcuts-close`; tree checks cover the compact toolbar and sheet. Final counts:
+      109 unit + 29 integration = 138 tests, 37 scene snapshots + 4 flows = 41 PNGs, 1249 tree
+      assertions across 25 scenes, SEO + Windows cross-check clean. README, docs/SYNC.md, landing
+      page image alt text updated. Release binary rebuilt, installed to `~/.local/bin/sol`, and Sol
+      relaunched.
+- [ ] **Pending approval:** unchanged (local commits/pushes, backend deploy/real Ocean client,
+      production hardening, version bump/release notes). No remote writes made.
+
+
+## 32. Addendum — internal invitations, name/email search, sidebar invitations & double-click rearrange
+
+- [x] **Backend internal-only sharing:** migration `2026_12_26_000006_add_share_status` adds
+      `resource_shares.status` (`pending` / `accepted`). `POST /api/shares` now resolves the email
+      to an existing `users` row (unknown -> 422 `No Sol account matches that person.`) and creates
+      a pending invitation; `GET /api/users/search?q=` returns up to 8 matching internal accounts
+      by name/email excluding the caller; `GET /api/shared` adds `invitations`; new
+      `POST /api/invitations/{id}/accept` and `/decline` endpoints; owner `DELETE /api/shares/{id}`
+      cancels pending or revokes accepted. `with_me`, `by_me` and live collab checks only count
+      accepted shares; legacy pending-email auto-linking was removed. `InvitationDto` carries
+      `owner_user_id` for client avatars.
+- [x] **Backend Docker & Dokploy:** multi-stage `Dockerfile` (Node 24 Vite assets, Rust 1.100
+      release binary with embedded migrations, Debian Bookworm slim runtime, non-root UID/GID
+      10001, curl healthcheck on `/api/health`, SIGTERM graceful stop), `docker-entrypoint.sh`
+      validating `APP_KEY`/`DATABASE_URL` and applying migrations unless `RUN_MIGRATIONS=false`,
+      `docker-compose.yml` (external PostgreSQL for Dokploy), optional `docker-compose.postgres.yml`
+      (bundled PostgreSQL 18 + volume), `.dockerignore`, trusted private/loopback proxies in
+      `src/app.rs`, CI Docker image job, README Docker/Dokploy/operational docs and `.env.example`
+      notes. Built and smoke-tested locally with rootless Podman against a fresh PostgreSQL DB
+      (10 migrations, health, `/up`, welcome + CSS asset, auth providers, 401 on protected routes,
+      missing-key error, non-root runtime, graceful stop); both compose files validate. Backend
+      `cargo fmt --check`, clippy `-D warnings`, 19 tests green. Local backend rebuilt, migrated to
+      000006 and restarted on `127.0.0.1:8000`; dev Ocean stub on `127.0.0.1:19090` remains for
+      two-account testing.
+- [x] **Backend repo:** initialized local git repository on `main` in `../sol-backend`, added
+      `origin git@github.com:AntlersLabs/sol-backend.git`, local commits `376b5a3` (initial
+      backend + Docker/Dokploy + invitations/search) and `1c14b48` (invitation owner id). Nothing
+      was pushed.
+- [x] **Sol client sharing/invitations:** `src/sync.rs` gained `DirectoryUser`, `InvitationRecord`,
+      `SharedWorkspace.invitations`, `ShareRecord.status/pending()`, and authenticated request
+      helpers for user search, invitation accept/decline. `src/sharing.rs` handles debounced
+      directory search (180 ms), suggestion selection/clear, pending invitation response worker,
+      invitation state refresh and dialog list refresh after workspace updates. `src/views/sharing.rs`
+      rebuilt the Share dialog with a name/email search field, avatar suggestion list, selected
+      recipient chip, **Send invite**, pending/accepted status rows (`Invitation pending` /
+      `Has access`) with **Cancel invitation** / **Revoke access**, and a new sidebar **Invitations**
+      section (owner avatar, sender, Group/Page and page count, **Accept** / **Decline** with
+      in-flight labels) above **Shared with me**. Only accepted items appear in Shared with me.
+- [x] **Double-click sidebar rearrange:** `State.sidebar_arrange: Option<ArrangeItem>` (`Page` or
+      `Group`); double-clicking a page row or group row enters inline rearrange mode showing
+      compact up/down/done icon buttons only on that row (normal persistent arrows removed from the
+      sidebar). Arrow keys move the chosen row, Escape or Done exits; single-clicking another page
+      or changing sections clears the mode; search results stay flat and cannot enter rearrange
+      mode; order persists in the store and pinned boundaries still hold.
+- [x] **Scenes, tests & docs:** new scenes `sharing-search`, `invitations`, `arrange`; `sharing`
+      scene updated with accepted/pending rows. `tests/share_collab.rs` rewritten into two
+      mock-backend tests (directory search/suggestions, unknown rejection, owner cancel pending,
+      recipient decline/accept, access only after accept, group auto-pages, accepted revoke, plus
+      live presence/edits/revocation) and the headless sidebar test now covers double-click
+      rearrange mode. `scripts/verify.sh` green: fmt, clippy, **109 unit + 30 integration = 139
+      tests**, **40 scene snapshots + 4 flows = 44 PNGs**, **1324 tree assertions across 28
+      scenes**, SEO checks; Windows cross-check
+      (`cargo check --target x86_64-pc-windows-gnu --lib --tests`) clean. README, `docs/SYNC.md`,
+      `docs/index.html` FAQ/JSON-LD and `docs/llms.txt` updated for internal accounts, search,
+      invitations/accept/decline/revoke and rearrange.
+- [x] **Release rebuild & relaunch:** release binary rebuilt, installed to `~/.local/bin/sol`
+      (SHA-256 `e0cb7e9cb0e875bc354ce5ceadf07c567267624fe0de2b9faa2a07d1fb751584`) and Sol was
+      relaunched with the new build (pid `3769511`).
+- [ ] **Pending approval:** pushing `sol-backend` to GitHub, deploying on Dokploy with a real
+      external PostgreSQL and real Ocean OAuth client, and any Sol push/release remain untouched
+      without explicit approval in the current message. No remote writes have been made.
+
+
+## 33. Addendum — Release v0.6.0 (Ocean accounts, sync, sharing & invitations)
+
+- [x] **Version & release notes:** bumped `0.5.0` → `0.6.0` in `Cargo.toml`/`Cargo.lock` and
+      `installer/sol.iss`; `src/releases.rs` adds the v0.6.0 entry “Ocean accounts, sync, sharing &
+      invitations” (nine bundled releases, What's New (9)); available-update fixtures/mocks moved
+      to v0.7.0; `docs/index.html` softwareVersion 0.6.0; README release/What's New/CI/asset
+      examples updated for v0.6.0.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **109 unit + 30 integration = 139
+      tests**, **40 scene snapshots + 4 flows = 44 PNGs**, **1339 tree assertions across 28
+      scenes**, SEO checks; Windows cross-check
+      (`cargo check --target x86_64-pc-windows-gnu --lib --tests`) clean. Inspected the refreshed
+      What's New tab (`releases-dark.png`) with the v0.6.0 notes.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol cargo build --release` and
+      `scripts/build-appimage.sh` produced `dist/Sol-0.6.0-x86_64.AppImage` (24 MB) and
+      `dist/Sol-0.6.0-x86_64-linux` (identical SHA-256 `d63722d1…` to `target/release/sol`).
+      Extracting the AppImage confirmed `AppRun`, `sol.desktop` (`Exec=sol %u`, `Icon=sol`,
+      `X-AppImage-Version=0.6.0`) and the matching binary. Installed to `~/.local/bin/sol` and
+      relaunched (pid `3777105`).
+- [ ] **Push, tag & publish (explicitly approved):** commit release on `main`, push to
+      `AntlersLabs/sol`, push annotated tag `v0.6.0`, monitor CI + Release workflows and verify the
+      five GitHub Release assets.
+- [ ] **Signing caveat:** Windows binaries remain unsigned until SignPath Foundation approval and
+      repository signing variables are configured; in-app auto-update still applies from v0.4.1+.

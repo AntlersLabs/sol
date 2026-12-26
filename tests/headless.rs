@@ -13,7 +13,7 @@ use chrono::{Local, TimeZone};
 use rune::rune_json::Value;
 use rune::{CloseResponse, Env, Key, KeyEvent, Mods, Runtime, TrayItem};
 use rune_notify::Click;
-use sol::app::{GroupPick, Section, State, UpdatePhase};
+use sol::app::{ArrangeItem, GroupPick, Section, State, UpdatePhase};
 use sol::entry;
 use sol::model::{GroupKind, Priority, ThemePref, TodoFilter, TodoSort};
 use sol::storage::Storage;
@@ -1555,20 +1555,20 @@ fn wait_for_update(rt: &mut Runtime<State>, done: impl Fn(UpdatePhase) -> bool) 
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.6.0-Windows-x64.exe",
+            "Sol-0.7.0-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.6.0-x86_64-linux",
+            "Sol-0.7.0-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.6.0",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.6.0",
+            "tag_name": "v0.7.0",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.7.0",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1616,8 +1616,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error
     );
     let info = rt.state.update.info.clone().expect("update info");
-    assert_eq!(info.tag, "v0.6.0");
-    assert_eq!(info.version, "0.6.0");
+    assert_eq!(info.tag, "v0.7.0");
+    assert_eq!(info.version, "0.7.0");
     assert_eq!(info.asset_name, asset_name);
     assert_eq!(info.asset_size, payload.len() as u64);
 
@@ -1627,8 +1627,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     let button = by_key(&tree, "update-install").expect("Update button in a11y tree");
     assert_eq!(button.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(button), "Update to v0.6.0");
-    assert!(contains_text(&tree, "Update v0.6.0 available"));
+    assert_eq!(name_of(button), "Update to v0.7.0");
+    assert!(contains_text(&tree, "Update v0.7.0 available"));
 
     // Settings shows the update section with the same status and its own action button.
     rt.click("open-settings");
@@ -1636,7 +1636,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     assert_eq!(
         name_of(by_key(&tree, "update-status").expect("update status")),
-        "Sol v0.6.0 is available."
+        "Sol v0.7.0 is available."
     );
     let settings_button = by_key(&tree, "update-install-settings").expect("settings update button");
     assert_eq!(
@@ -1788,19 +1788,26 @@ fn notes_formatting_toolbar_kbd_hints_and_shortcuts() {
     assert!(rt.find("note-body").is_some());
     assert!(rt.find("note-format-bar").is_some());
 
-    // The formatting bar exposes a labelled button and a visible kbd chip for every style.
+    // The compact toolbar exposes one labelled icon button per style. Shortcuts live in
+    // accessible descriptions/tooltips and the on-demand Formatting shortcuts sheet, not as a
+    // wall of permanent kbd chips.
     let tree = rt.accessibility_json();
+    assert!(
+        !contains_text(&tree, "Ctrl+B") && !contains_text(&tree, "Ctrl+Shift+8"),
+        "shortcut chips should not be printed on the toolbar buttons"
+    );
     for (key, label, shortcut) in [
         ("fmt-bold", "Bold", "Ctrl+B"),
         ("fmt-italic", "Italic", "Ctrl+I"),
         ("fmt-code", "Inline code", "Ctrl+E"),
-        ("fmt-codeblock", "Code block", "Ctrl+Shift+E"),
         ("fmt-h1", "Heading 1", "Ctrl+Shift+1"),
         ("fmt-h2", "Heading 2", "Ctrl+Shift+2"),
+        ("fmt-h3", "Heading 3", "Ctrl+Shift+3"),
+        ("fmt-quote", "Quote", "Ctrl+Shift+Q"),
+        ("fmt-codeblock", "Code block", "Ctrl+Shift+E"),
         ("fmt-bullet", "Bullet list", "Ctrl+Shift+8"),
         ("fmt-numbered", "Numbered list", "Ctrl+Shift+7"),
         ("fmt-checklist", "Checklist", "Ctrl+Shift+9"),
-        ("fmt-quote", "Quote", "Ctrl+Shift+Q"),
     ] {
         let node = by_key(&tree, key).unwrap_or_else(|| panic!("missing {key}"));
         assert_eq!(node.get("role").and_then(Value::as_str), Some("button"));
@@ -1816,6 +1823,20 @@ fn notes_formatting_toolbar_kbd_hints_and_shortcuts() {
             "{key} describes its shortcut"
         );
     }
+
+    // The Shortcuts button opens an anchored cheat sheet with every style and shortcut.
+    assert!(by_key(&tree, "fmt-shortcuts").is_some());
+    rt.click("fmt-shortcuts");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "format-shortcuts-panel").is_some());
+    assert!(contains_text(&tree, "Formatting shortcuts"));
+    assert!(contains_text(&tree, "Ctrl+B"));
+    assert!(contains_text(&tree, "Ctrl+Shift+8"));
+    assert!(contains_text(&tree, "Heading 3"));
+    rt.click("format-shortcuts-close");
+    rt.frame(DT);
+    assert!(by_key(&rt.accessibility_json(), "format-shortcuts-panel").is_none());
 
     // Ctrl+B / Ctrl+I on a selected word wrap it; the preview then renders bold italic.
     let body = rt.state.note_draft(1).unwrap().body.text.clone();
@@ -2173,7 +2194,7 @@ fn notes_preview_links_copy_selection_and_scrollable_editor() {
 }
 
 #[test]
-fn sidebar_pages_and_groups_can_be_reordered_with_arrow_buttons() {
+fn sidebar_pages_and_groups_rearrange_after_double_click() {
     let mut rt = demo();
     rt.frame(0.0);
     rt.update(|s, tx| {
@@ -2197,108 +2218,152 @@ fn sidebar_pages_and_groups_can_be_reordered_with_arrow_buttons() {
             .store
             .groups
             .iter()
-            .map(|g| g.name.clone())
+            .map(|group| group.name.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(group_names(&rt), vec!["Work", "Personal", "Archive"]);
-
-    // Group arrows: down swaps with the next group; at the end it is a no-op; up moves back.
-    rt.click(&format!("group-down-{work}"));
-    rt.frame(DT);
-    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
-    rt.click(&format!("group-down-{work}"));
-    rt.frame(DT);
-    assert_eq!(group_names(&rt), vec!["Personal", "Archive", "Work"]);
-    rt.click(&format!("group-down-{work}")); // already last: no change
-    rt.frame(DT);
-    assert_eq!(group_names(&rt), vec!["Personal", "Archive", "Work"]);
-    rt.click(&format!("group-up-{work}"));
-    rt.frame(DT);
-    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
-    rt.click(&format!("group-up-{personal}")); // already first: no change
-    rt.frame(DT);
-    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
-    assert_eq!(archive, rt.state.store.groups[2].id);
-
-    // Work's pages initially follow updated time (Product sync, Reading list, Kyoto trip).
     let group_ids = |rt: &Runtime<State>, gid: u64| {
         rt.state
             .store
             .notes_in_group(Some(gid))
             .iter()
-            .map(|n| n.id)
+            .map(|note| note.id)
             .collect::<Vec<_>>()
     };
-    assert_eq!(group_ids(&rt, work), vec![2, 3, 4]);
-    let updated_before = rt.state.store.note(2).unwrap().updated_ms;
+    let double_click = |rt: &mut Runtime<State>, key: &str| {
+        rt.click(key);
+        rt.click(key);
+        rt.frame(DT);
+    };
 
-    // Page arrows reorder inside the group and leave updated_ms untouched.
+    // No reorder arrows are permanently printed in the sidebar.
+    assert_eq!(group_names(&rt), vec!["Work", "Personal", "Archive"]);
+    assert!(rt.find(&format!("group-up-{work}")).is_none());
+    assert!(rt.find(&format!("group-share-{work}")).is_some());
+    assert!(rt.find("page-up-2").is_none());
+    assert!(rt.find("page-arrange-done-2").is_none());
+
+    // Double-clicking a page turns on its inline up/down/done controls.
+    let updated_before = rt.state.store.note(2).unwrap().updated_ms;
+    double_click(&mut rt, "page-2");
+    assert_eq!(rt.state.sidebar_arrange, Some(ArrangeItem::Page(2)));
+    assert_eq!(group_ids(&rt, work), vec![2, 3, 4]);
+    let tree = rt.accessibility_json();
+    for key in ["page-up-2", "page-down-2", "page-arrange-done-2"] {
+        assert!(
+            by_key(&tree, key).is_some(),
+            "missing arrange control {key}"
+        );
+    }
+    assert!(
+        by_key(&tree, "page-up-3").is_none(),
+        "only the chosen page shows reorder controls"
+    );
+
+    // The inline arrows reorder inside the group without touching updated_ms.
     rt.click("page-down-2");
     rt.frame(DT);
     assert_eq!(group_ids(&rt, work), vec![3, 2, 4]);
-    rt.click("page-up-4");
-    rt.frame(DT);
-    assert_eq!(group_ids(&rt, work), vec![3, 4, 2]);
-    rt.click("page-up-3"); // already at the top: no change
-    rt.frame(DT);
-    assert_eq!(group_ids(&rt, work), vec![3, 4, 2]);
+    assert!(rt.find("page-up-2").is_some());
     assert_eq!(rt.state.store.note(2).unwrap().updated_ms, updated_before);
+
+    // Arrow keys move the arranged page while the mode stays open.
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![3, 4, 2]);
+    assert_eq!(rt.state.sidebar_arrange, Some(ArrangeItem::Page(2)));
+    rt.key(KeyEvent::from(Key::Up));
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![3, 2, 4]);
+    rt.click("page-up-2"); // click back to the top boundary
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![2, 3, 4]);
+    rt.click("page-up-2"); // already first: stays put
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![2, 3, 4]);
+
+    // Done exits rearrange mode and hides the inline controls.
+    rt.click("page-arrange-done-2");
+    rt.frame(DT);
+    assert_eq!(rt.state.sidebar_arrange, None);
+    assert!(rt.find("page-up-2").is_none());
+    assert!(rt.find("page-arrange-done-2").is_none());
+
+    // Escape also exits after double-clicking another page.
+    double_click(&mut rt, "page-3");
+    assert_eq!(rt.state.sidebar_arrange, Some(ArrangeItem::Page(3)));
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
+    assert_eq!(rt.state.sidebar_arrange, None);
+    assert!(rt.find("page-up-3").is_none());
+
+    // Double-clicking a group swaps its row actions for up/down/done controls.
+    rt.click("page-5");
+    rt.frame(DT);
+    double_click(&mut rt, &format!("group-row-{work}"));
+    assert_eq!(rt.state.sidebar_arrange, Some(ArrangeItem::Group(work)));
     let tree = rt.accessibility_json();
     for key in [
-        "page-up-3",
-        "page-down-3",
-        "page-up-4",
-        "page-down-4",
-        "page-up-2",
-        "page-down-2",
+        format!("group-up-{work}"),
+        format!("group-down-{work}"),
+        format!("group-arrange-done-{work}"),
     ] {
-        assert!(by_key(&tree, key).is_some(), "missing reorder button {key}");
+        assert!(
+            by_key(&tree, &key).is_some(),
+            "missing arrange control {key}"
+        );
     }
+    assert!(
+        by_key(&tree, &format!("group-share-{work}")).is_none(),
+        "group row actions are replaced while rearranging"
+    );
+    rt.click(&format!("group-down-{work}"));
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Archive", "Work"]);
+    rt.key(KeyEvent::from(Key::Up));
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Personal", "Work", "Archive"]);
+    rt.click(&format!("group-up-{work}"));
+    rt.frame(DT);
+    assert_eq!(group_names(&rt), vec!["Work", "Personal", "Archive"]);
+    assert_eq!(archive, rt.state.store.groups[2].id);
 
-    // Reorder persists in the store JSON.
+    // Done completes group rearrangement too.
+    rt.click(&format!("group-arrange-done-{work}"));
+    rt.frame(DT);
+    assert_eq!(rt.state.sidebar_arrange, None);
+    assert!(rt.find(&format!("group-up-{work}")).is_none());
+    assert!(rt.find(&format!("group-share-{work}")).is_some());
+    assert_eq!(personal, rt.state.store.groups[1].id);
+
+    // Reordering persists in the store JSON.
+    double_click(&mut rt, "page-2");
+    rt.click("page-down-2");
+    rt.frame(DT);
+    assert_eq!(group_ids(&rt, work), vec![3, 2, 4]);
     let json = serde_json::to_string(&rt.state.store).unwrap();
     let loaded: sol::model::Store = serde_json::from_str(&json).unwrap();
     assert_eq!(
         loaded
             .notes_in_group(Some(work))
             .iter()
-            .map(|n| n.id)
+            .map(|note| note.id)
             .collect::<Vec<_>>(),
-        vec![3, 4, 2]
+        vec![3, 2, 4]
     );
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(DT);
 
-    // Pinned pages stay above unpinned ones: Scratchpad (ungrouped, unpinned) cannot move above
-    // pinned Welcome. Pinning Scratchpad lets the two pinned pages swap with the arrows.
-    rt.click("page-5");
-    rt.frame(DT);
-    rt.click("page-up-5");
-    rt.frame(DT);
-    let ungrouped_ids = |rt: &Runtime<State>| {
-        rt.state
-            .store
-            .notes_in_group(None)
-            .iter()
-            .map(|n| n.id)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(ungrouped_ids(&rt), vec![1, 5]);
-    rt.click("note-pin");
-    rt.frame(DT);
-    assert!(rt.state.store.note(5).unwrap().pinned);
-    assert_eq!(ungrouped_ids(&rt), vec![1, 5]);
-    rt.click("page-down-1");
-    rt.frame(DT);
-    assert_eq!(ungrouped_ids(&rt), vec![5, 1]);
-    rt.click("page-up-1");
-    rt.frame(DT);
-    assert_eq!(ungrouped_ids(&rt), vec![1, 5]);
-
-    // While searching, results stay flat and the reorder arrows are hidden.
+    // While searching, results stay flat and cannot enter rearrange mode.
     rt.click("note-search");
     rt.frame(DT);
     type_text(&mut rt, "Kyoto");
     rt.frame(DT);
     assert!(rt.find("page-4").is_some());
+    double_click(&mut rt, "page-4");
+    assert_eq!(rt.state.sidebar_arrange, None);
     assert!(rt.find("page-up-4").is_none());
 }
 
@@ -2403,11 +2468,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (eight bundled releases: 0.5.0 … 0.1.0).
+    // Ctrl+4 opens the What's New release-notes tab (nine bundled releases: 0.6.0 … 0.1.0).
     command(&mut rt, '4');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.6.0").is_some());
     assert!(rt.find("release-0.5.0").is_some());
     assert!(rt.find("release-0.4.2").is_some());
     assert!(rt.find("release-0.4.1").is_some());
@@ -2419,7 +2485,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (8)");
+    assert_eq!(name_of(nav), "What's New (9)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -2428,6 +2494,32 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "releases-title").expect("releases title")),
         "What's New"
     );
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.6.0").expect("v0.6.0 version pill"),
+        "v0.6.0"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.6.0").expect("v0.6.0 release title")),
+        "Ocean accounts, sync, sharing & invitations"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.6.0").expect("v0.6.0 release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.6.0"));
+    assert!(contains_text(&tree, "You're running Sol v0.6.0"));
+    assert!(contains_text(
+        &tree,
+        "Sol now signs in with Ocean to sync across devices"
+    ));
+    assert!(contains_text(
+        &tree,
+        "Invitations appear in the recipient's sidebar with Accept and Decline"
+    ));
+    assert!(contains_text(
+        &tree,
+        "Double-click any page or group row in the sidebar"
+    ));
     assert!(contains_text(
         by_key(&tree, "release-tag-0.5.0").expect("v0.5.0 version pill"),
         "v0.5.0"
@@ -2440,8 +2532,6 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "release-author-line-0.5.0").expect("v0.5.0 release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.5.0"));
-    assert!(contains_text(&tree, "You're running Sol v0.5.0"));
     assert!(contains_text(
         &tree,
         "To-dos and alarms can now live in collapsible groups"
@@ -2591,10 +2681,10 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     // When a newer release is known, the tab points to it above the bundled notes.
     rt.update(|s, tx| {
         s.update.info = Some(sol::updater::UpdateInfo {
-            tag: "v0.6.0".into(),
-            version: "0.6.0".into(),
-            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.6.0".into(),
-            asset_name: "Sol-0.6.0-x86_64-linux".into(),
+            tag: "v0.7.0".into(),
+            version: "0.7.0".into(),
+            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.0".into(),
+            asset_name: "Sol-0.7.0-x86_64-linux".into(),
             asset_url: "https://example.invalid/Sol".into(),
             asset_size: 10,
             asset_digest: None,
@@ -2607,7 +2697,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     rt.frame(DT);
     let tree = rt.accessibility_json();
     let notice = by_key(&tree, "release-update-notice").expect("update notice");
-    assert!(contains_text(notice, "v0.6.0 is available"));
+    assert!(contains_text(notice, "v0.7.0 is available"));
     assert!(contains_text(notice, "A newer release is ready to install"));
     rt.update(|s, tx| {
         s.update.info = None;

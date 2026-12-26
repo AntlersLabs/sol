@@ -1,9 +1,11 @@
 //! Window shell: sidebar, active page, global overlays and the toast.
 
+pub mod account;
 pub mod alarms;
 pub mod groups;
 pub mod notes;
 pub mod releases;
+pub mod sharing;
 pub mod todos;
 
 use rune::tok::motion;
@@ -12,9 +14,9 @@ use rune::{
     text_input,
 };
 
-use crate::app::{Section, State, UpdatePhase};
+use crate::app::{Section, State, SyncPhase, UpdatePhase};
 use crate::icons::{Icon, icon};
-use crate::model::ThemePref;
+use crate::model::{ThemePref, format_updated};
 use crate::theme::*;
 use crate::widgets::*;
 
@@ -112,8 +114,27 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         );
     }
 
+    if s.shared.people_open && s.active_collab_session().is_some() {
+        root = root.child(sharing::people_backdrop(&p));
+        root = root.child(sharing::people_overlay(s, &p));
+    }
+    if s.format_shortcuts_open
+        && s.section == Section::Notes
+        && !s.note_preview
+        && (s.selected_note.is_some() || s.selected_shared.is_some())
+    {
+        root = root.child(notes::format_shortcuts_backdrop(&p));
+        root = root.child(notes::format_shortcuts_overlay(s, &p));
+    }
+
     if s.settings_open {
         root = root.child(settings_overlay(s, &p));
+    }
+    if s.account_open {
+        root = root.child(account::overlay(s, &p));
+    }
+    if s.shared.dialog.is_some() {
+        root = root.child(sharing::dialog_overlay(s, &p));
     }
     if s.alarm_editor.is_some() {
         root = root.child(alarms::editor_overlay(s, &p));
@@ -526,6 +547,7 @@ fn page_row(
 ) -> El {
     let id = note.id;
     let selected = s.section == Section::Notes && s.selected_note == Some(id);
+    let arranging = reorderable && s.arrange_is_page(id);
     let title = if note.title.trim().is_empty() {
         "Untitled".to_string()
     } else {
@@ -535,6 +557,7 @@ fn page_row(
         .key(format!("page-{id}"))
         .role("button")
         .label(title.clone())
+        .help("Double-click to rearrange")
         .focus_selected(selected)
         .a11y_selected(selected)
         .focusable(true)
@@ -544,31 +567,54 @@ fn page_row(
         .w_full()
         .h(30.0)
         .pl(if grouped { 24.0 } else { 9.0 })
-        .pr(9.0)
+        .pr(if arranging { 4.0 } else { 9.0 })
         .gap(8.0)
         .center_y()
         .radius(6.0)
-        .fill(if selected {
+        .fill(if arranging {
+            p.accent_soft
+        } else if selected {
             p.selected
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(if selected { p.selected } else { p.subtle })
+        .hover_fill(if arranging {
+            p.accent_soft
+        } else if selected {
+            p.selected
+        } else {
+            p.subtle
+        })
         .press_fill(p.panel_press)
         .on_press(move |s: &mut State, tx: &mut Tx| s.select_note(id, tx))
         .child(icon(
             Icon::Note,
             14.5,
-            if selected { p.text } else { p.text_tertiary },
+            if selected || arranging {
+                p.text
+            } else {
+                p.text_tertiary
+            },
         ))
         .child(
-            text(title)
-                .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
-                .color(if selected { p.text } else { p.text_secondary })
+            text(title.clone())
+                .font(if selected || arranging {
+                    SIDEBAR_SELECTED
+                } else {
+                    SIDEBAR
+                })
+                .color(if selected || arranging {
+                    p.text
+                } else {
+                    p.text_secondary
+                })
                 .grow(1.0)
                 .truncate(),
         );
     if reorderable {
+        item = item.on_double_press(move |s: &mut State| s.begin_page_arrange(id));
+    }
+    if arranging {
         let can_up = s.store.can_move_note(id, -1);
         let can_down = s.store.can_move_note(id, 1);
         let mut up = icon_button(
@@ -577,7 +623,7 @@ fn page_row(
             Icon::ChevronUp,
             22.0,
             12.0,
-            p.text_tertiary,
+            p.text_secondary,
             p,
         )
         .on_press(move |s: &mut State| s.move_note(id, -1));
@@ -590,17 +636,31 @@ fn page_row(
             Icon::ChevronDown,
             22.0,
             12.0,
-            p.text_tertiary,
+            p.text_secondary,
             p,
         )
         .on_press(move |s: &mut State| s.move_note(id, 1));
         if !can_down {
             down = down.opacity(0.32);
         }
-        item = item.child(up).child(down);
-    }
-    if note.pinned {
-        item = item.child(icon(Icon::Pin, 12.0, p.text_tertiary));
+        let done = icon_button(
+            format!("page-arrange-done-{id}"),
+            format!("Done rearranging {title}"),
+            Icon::Check,
+            22.0,
+            12.5,
+            p.accent,
+            p,
+        )
+        .on_press(|s: &mut State| s.end_arrange());
+        item = item.child(up).child(down).child(done);
+    } else {
+        if s.note_is_shared(id) {
+            item = item.child(icon(Icon::Share, 11.5, p.accent));
+        }
+        if note.pinned {
+            item = item.child(icon(Icon::Pin, 12.0, p.text_tertiary));
+        }
     }
     item
 }
@@ -610,44 +670,28 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
     let name = group.name.clone();
     let collapsed = group.collapsed;
     let notes = s.store.notes_in_group(Some(id));
+    let arranging = s.arrange_is_group(id);
     let group_index = s.store.groups.iter().position(|g| g.id == id).unwrap_or(0);
     let group_count = s.store.groups.len();
-    let mut group_up = icon_button(
-        format!("group-up-{id}"),
-        format!("Move group {name} up"),
-        Icon::ChevronUp,
-        22.0,
-        12.0,
-        p.text_tertiary,
-        p,
-    )
-    .on_press(move |s: &mut State| s.move_group(id, -1));
-    if group_index == 0 {
-        group_up = group_up.opacity(0.32);
-    }
-    let mut group_down = icon_button(
-        format!("group-down-{id}"),
-        format!("Move group {name} down"),
-        Icon::ChevronDown,
-        22.0,
-        12.0,
-        p.text_tertiary,
-        p,
-    )
-    .on_press(move |s: &mut State| s.move_group(id, 1));
-    if group_index + 1 >= group_count {
-        group_down = group_down.opacity(0.32);
-    }
-    let header = row()
+
+    let mut header = row()
         .key(format!("group-row-{id}"))
         .role("group")
         .label(format!("Group {name}"))
+        .help("Double-click to rearrange")
+        .on_double_press(move |s: &mut State| s.begin_group_arrange(id))
         .w_full()
         .h(30.0)
         .pl(3.0)
-        .pr(3.0)
-        .gap(2.0)
+        .pr(if arranging { 4.0 } else { 3.0 })
+        .gap(1.0)
         .center_y()
+        .radius(6.0)
+        .fill(if arranging {
+            p.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
         .child(
             icon_button(
                 format!("group-toggle-{id}"),
@@ -661,7 +705,7 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
                 } else {
                     Icon::ChevronDown
                 },
-                24.0,
+                22.0,
                 13.0,
                 p.text_secondary,
                 p,
@@ -682,33 +726,89 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
                 .key(format!("group-count-{id}"))
                 .font(CAPTION)
                 .color(p.text_tertiary),
-        )
-        .child(group_up)
-        .child(group_down)
-        .child(
-            icon_button(
-                format!("group-rename-{id}"),
-                format!("Rename group {name}"),
-                Icon::Edit,
-                22.0,
-                12.0,
-                p.text_tertiary,
-                p,
-            )
-            .on_press(move |s: &mut State, tx: &mut Tx| s.open_rename_group(id, tx)),
-        )
-        .child(
-            icon_button(
-                format!("group-delete-{id}"),
-                format!("Delete group {name}"),
-                Icon::Trash,
-                22.0,
-                12.0,
-                p.text_tertiary,
-                p,
-            )
-            .on_press(move |s: &mut State| s.delete_group(id)),
         );
+
+    if arranging {
+        let mut group_up = icon_button(
+            format!("group-up-{id}"),
+            format!("Move group {name} up"),
+            Icon::ChevronUp,
+            22.0,
+            12.0,
+            p.text_secondary,
+            p,
+        )
+        .on_press(move |s: &mut State| s.move_group(id, -1));
+        if group_index == 0 {
+            group_up = group_up.opacity(0.32);
+        }
+        let mut group_down = icon_button(
+            format!("group-down-{id}"),
+            format!("Move group {name} down"),
+            Icon::ChevronDown,
+            22.0,
+            12.0,
+            p.text_secondary,
+            p,
+        )
+        .on_press(move |s: &mut State| s.move_group(id, 1));
+        if group_index + 1 >= group_count {
+            group_down = group_down.opacity(0.32);
+        }
+        let done = icon_button(
+            format!("group-arrange-done-{id}"),
+            format!("Done rearranging {name}"),
+            Icon::Check,
+            22.0,
+            12.5,
+            p.accent,
+            p,
+        )
+        .on_press(|s: &mut State| s.end_arrange());
+        header = header.child(group_up).child(group_down).child(done);
+    } else {
+        header = header
+            .child(
+                icon_button(
+                    format!("group-share-{id}"),
+                    format!("Share group {name}"),
+                    Icon::Share,
+                    20.0,
+                    11.0,
+                    if s.group_is_shared(id) {
+                        p.accent
+                    } else {
+                        p.text_tertiary
+                    },
+                    p,
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_share_for_group(id, tx)),
+            )
+            .child(
+                icon_button(
+                    format!("group-rename-{id}"),
+                    format!("Rename group {name}"),
+                    Icon::Edit,
+                    20.0,
+                    11.0,
+                    p.text_tertiary,
+                    p,
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_rename_group(id, tx)),
+            )
+            .child(
+                icon_button(
+                    format!("group-delete-{id}"),
+                    format!("Delete group {name}"),
+                    Icon::Trash,
+                    20.0,
+                    11.0,
+                    p.text_tertiary,
+                    p,
+                )
+                .on_press(move |s: &mut State| s.delete_group(id)),
+            );
+    }
 
     let mut block = col()
         .key(format!("group-{id}"))
@@ -800,6 +900,9 @@ fn pages_list(s: &State, p: &Palette) -> El {
         for group in &s.store.groups {
             list = list.child(group_block(s, group, p));
         }
+        if s.sync.data.signed_in() && sharing::has_shared_items(s) {
+            list = list.child(sharing::shared_sidebar(s, p));
+        }
     }
     col()
         .key("pages-list")
@@ -867,6 +970,7 @@ fn sidebar_footer(s: &State, p: &Palette, _system_dark: bool) -> El {
         .px(8.0)
         .pb(10.0)
         .gap(6.0)
+        .child(account_row(s, p))
         .child(row().w_full().px(6.0).child(divider(p)))
         .child(
             row()
@@ -923,6 +1027,183 @@ fn setting_choice(key: &'static str, label: &'static str, selected: bool, p: &Pa
                 .font(BUTTON)
                 .color(if selected { p.accent } else { p.text_secondary }),
         )
+}
+
+fn sync_status(s: &State, p: &Palette) -> (String, Color) {
+    if let Some(phase) = s.sync.phase {
+        let text = match phase {
+            SyncPhase::StartingAuth => "Connecting…",
+            SyncPhase::AwaitingBrowser => "Waiting for browser…",
+            SyncPhase::Exchanging => "Signing in…",
+            SyncPhase::Syncing => "Syncing…",
+        };
+        return (text.to_string(), p.accent);
+    }
+    if s.sync.error.is_some() {
+        return ("Sync paused".to_string(), p.danger);
+    }
+    if let Some(ms) = s.sync.data.last_sync_ms {
+        return (
+            format!("Synced {}", format_updated(ms, s.now_ms())),
+            p.success,
+        );
+    }
+    ("Waiting to sync".to_string(), p.text_secondary)
+}
+
+fn account_row(s: &State, p: &Palette) -> El {
+    let row_base = row()
+        .key("account-row")
+        .role("button")
+        .w_full()
+        .min_h(42.0)
+        .px(8.0)
+        .py(5.0)
+        .gap(9.0)
+        .center_y()
+        .radius(8.0)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .hover_fill(p.subtle)
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .on_press(|s: &mut State| s.open_account());
+
+    if let Some(session) = &s.sync.data.session {
+        let user = &session.user;
+        let (status, color) = sync_status(s, p);
+        row_base
+            .label(format!("Account: {} — {}. Open account", user.name, status))
+            .child(account::avatar(s, &user.name, &user.email, 28.0, p))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(text(user.name.clone()).font(LABEL).color(p.text).truncate())
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(5.0)
+                            .center_y()
+                            .child(el().size(5.0, 5.0).radius(2.5).fill(color))
+                            .child(text(status).font(CAPTION).color(color).truncate()),
+                    ),
+            )
+            .child(icon(Icon::ChevronRight, 14.0, p.text_tertiary))
+    } else {
+        let label = match s.sync.phase {
+            Some(SyncPhase::StartingAuth | SyncPhase::Exchanging) => "Signing in…",
+            Some(SyncPhase::AwaitingBrowser) => "Finish signing in",
+            _ => "Sign in to sync",
+        };
+        row_base
+            .label(format!("Account: {label}"))
+            .child(
+                el().size(28.0, 28.0)
+                    .center()
+                    .radius(10.0)
+                    .fill(p.accent_soft)
+                    .child(account::ocean_mark(s, 21.0, p)),
+            )
+            .child(text(label).font(LABEL).color(p.text).grow(1.0).truncate())
+            .child(icon(Icon::ChevronRight, 14.0, p.text_tertiary))
+    }
+}
+
+/// Compact Account entry inside Settings; the full profile/auth experience lives in its own window.
+fn account_block(s: &State, p: &Palette) -> El {
+    let card = if let Some(session) = &s.sync.data.session {
+        let user = &session.user;
+        row()
+            .key("account-summary")
+            .w_full()
+            .min_h(54.0)
+            .px(12.0)
+            .py(8.0)
+            .gap(10.0)
+            .center_y()
+            .radius(12.0)
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .child(account::avatar(s, &user.name, &user.email, 32.0, p))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(
+                        text(user.name.clone())
+                            .key("account-name")
+                            .font(BODY_STRONG)
+                            .color(p.text)
+                            .truncate(),
+                    )
+                    .child(
+                        text(user.email.clone())
+                            .key("account-email")
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                button("account-open", "Manage", None, false, p)
+                    .on_press(|s: &mut State| s.open_account()),
+            )
+    } else {
+        row()
+            .key("account-summary")
+            .w_full()
+            .min_h(54.0)
+            .px(12.0)
+            .py(8.0)
+            .gap(10.0)
+            .center_y()
+            .radius(12.0)
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .child(
+                el().size(32.0, 32.0)
+                    .center()
+                    .radius(10.0)
+                    .fill(p.accent_soft)
+                    .child(account::ocean_mark(s, 23.0, p)),
+            )
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(
+                        text("Sync across your devices")
+                            .font(BODY_STRONG)
+                            .color(p.text)
+                            .truncate(),
+                    )
+                    .child(
+                        text("Sign in with Ocean")
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                button("account-open", "Sign in", None, true, p)
+                    .on_press(|s: &mut State| s.open_account()),
+            )
+    };
+    col()
+        .key("account-block")
+        .w_full()
+        .gap(6.0)
+        .child(section_label("Account", p))
+        .child(card)
 }
 
 fn settings_overlay(s: &State, p: &Palette) -> El {
@@ -1166,15 +1447,39 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
             .font(CAPTION)
             .color(p.text_tertiary)
             .wrap(),
+        )
+        .child(
+            text("Account session and sync cursor live in sync.json next to the data file.")
+                .font(CAPTION)
+                .color(p.text_tertiary)
+                .wrap(),
         );
+
+    let settings_body = col()
+        .key("settings-body")
+        .w_full()
+        .max_h(384.0)
+        .gap(14.0)
+        .pr(4.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(theme_row)
+        .child(divider(p))
+        .child(volume_row)
+        .child(mute_row)
+        .child(startup_block)
+        .child(updates_block(s, p))
+        .child(divider(p))
+        .child(data_row);
 
     let dialog = col()
         .key("settings-dialog")
         .role("dialog")
         .label("Settings")
         .w(480.0)
-        .padding(24.0)
-        .gap(16.0)
+        .padding(20.0)
+        .gap(10.0)
         .radius(16.0)
         .fill(p.canvas)
         .border(1.0, p.border_strong)
@@ -1217,22 +1522,26 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
                     }),
                 ),
         )
-        .child(theme_row)
+        .child(account_block(s, p))
         .child(divider(p))
-        .child(volume_row)
-        .child(mute_row)
-        .child(startup_block)
-        .child(updates_block(s, p))
-        .child(divider(p))
-        .child(data_row)
-        .child(row().w_full().justify_end().child(
-            button("settings-done", "Done", None, true, p).on_press(
-                |s: &mut State, tx: &mut Tx| {
-                    s.close_settings();
-                    tx.instant();
-                },
-            ),
-        ));
+        .child(settings_body)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text("Scroll for more settings")
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                )
+                .child(button("settings-done", "Done", None, true, p).on_press(
+                    |s: &mut State, tx: &mut Tx| {
+                        s.close_settings();
+                        tx.instant();
+                    },
+                )),
+        );
 
     modal_backdrop("settings-backdrop", p).child(modal_card(dialog))
 }

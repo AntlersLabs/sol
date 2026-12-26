@@ -36,7 +36,7 @@
         "applicationCategory": "ProductivityApplication",
         "applicationSubCategory": "Notes and task management",
         "operatingSystem": "Windows 10, Windows 11, Linux",
-        "softwareVersion": "0.5.0",
+        "softwareVersion": "0.6.0",
         "datePublished": "2026-12-25",
         "license": "https://opensource.org/licenses/MIT",
         "isAccessibleForFree": true,
@@ -85,7 +85,7 @@
             "name": "Is Sol free and open source?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Sol is free and open source under the MIT license. There is no account, subscription, advertising or telemetry."
+              "text": "Yes. Sol is free and open source under the MIT license. There is no subscription, advertising or telemetry; an Ocean account is optional and only needed for sync."
             }
           },
           {
@@ -93,7 +93,7 @@
             "name": "Is Sol a Notion alternative?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Sol is a lightweight, local-first Notion-style alternative for Windows and Linux. It focuses on clean Markdown pages, to-do lists, groups and alarms rather than team databases or cloud workspaces."
+              "text": "Sol is a lightweight, local-first Notion-style alternative for Windows and Linux. It focuses on clean Markdown pages, to-do lists, groups, alarms and optional Ocean sync and sharing rather than heavy team databases."
             }
           },
           {
@@ -101,7 +101,15 @@
             "name": "Does Sol work offline?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Everything is stored locally in a JSON store on your computer. The only network access is the optional update check and download from GitHub Releases."
+              "text": "Yes. Everything is stored locally in a JSON store on your computer. Sol works fully offline; the only network access is the optional GitHub update check and optional Ocean account sync and sharing."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I share pages or work on them together?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Sign in with Ocean to invite other Sol accounts to pages and page groups by searching their name or email. Invitees accept or decline in Sol, the sender can revoke access at any time, and only accepted members see live presence and edit together. Sharing a group automatically shares every page in it, and only the person who shared a page can delete it."
             }
           },
           {
@@ -162,7 +170,7 @@
           <a class="btn" href="https://github.com/AntlersLabs/sol">View on GitHub</a>
         </div>
         <ul class="checks">
-          <li>No account, no cloud, no telemetry</li>
+          <li>Offline-first, no telemetry, optional Ocean sync &amp; sharing</li>
           <li>Local JSON store — works offline</li>
           <li>MIT licensed; source on GitHub</li>
         </ul>
@@ -213,7 +221,7 @@
           <figcaption>Notes — formatted Preview</figcaption>
         </figure>
         <figure>
-          <img src="screenshots/notes-edit.png" loading="lazy" width="1600" height="1328" alt="Sol notes in Edit mode with formatting bar and keyboard shortcut chips">
+          <img src="screenshots/notes-edit.png" loading="lazy" width="1600" height="1328" alt="Sol notes in Edit mode with a compact single-row formatting toolbar and an on-demand shortcuts sheet">
           <figcaption>Notes — Edit toolbar &amp; shortcut hints</figcaption>
         </figure>
         <figure>
@@ -266,15 +274,19 @@
       <div class="faq">
         <details open>
           <summary>Is Sol free and open source?</summary>
-          <p>Yes. Sol is free under the MIT license. There is no account, subscription, advertising or telemetry — the complete source is on <a href="https://github.com/AntlersLabs/sol">GitHub</a>.</p>
+          <p>Yes. Sol is free under the MIT license. There is no subscription, advertising or telemetry; an Ocean account is optional and only needed for sync — the complete source is on <a href="https://github.com/AntlersLabs/sol">GitHub</a>.</p>
         </details>
         <details>
           <summary>Is Sol a Notion alternative?</summary>
-          <p>Sol is a lightweight, local-first Notion-style alternative for Windows and Linux. It focuses on clean Markdown pages, to-do lists, groups and alarms rather than team databases or cloud workspaces.</p>
+          <p>Sol is a lightweight, local-first Notion-style alternative for Windows and Linux. It focuses on clean Markdown pages, to-do lists, groups, alarms and optional Ocean sync and sharing rather than heavy team databases.</p>
         </details>
         <details>
           <summary>Does Sol work offline?</summary>
-          <p>Yes. Notes, to-dos and alarms live in a local JSON store on your computer. The only network access is the optional update check and download from GitHub Releases.</p>
+          <p>Yes. Notes, to-dos and alarms live in a local JSON store on your computer. Sol works fully offline; the only network access is the optional GitHub update check and optional Ocean account sync and sharing.</p>
+        </details>
+        <details>
+          <summary>Can I share pages or work on them together?</summary>
+          <p>Yes. Sign in with Ocean to invite other Sol accounts to pages and page groups by searching their name or email. Invitees accept or decline in Sol, the sender can revoke access at any time, and only accepted members see live presence and edit together. Sharing a group automatically shares every page in it, and only the person who shared a page can delete it.</p>
         </details>
         <details>
           <summary>Which platforms does Sol support?</summary>

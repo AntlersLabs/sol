@@ -89,7 +89,8 @@ t = load("notes")
 require_keys(t, "notes", ["root", "shell", "sidebar", "notes-view", "notes-toolbar", "note-title", "note-preview",
                           "preview-edit-hint", "mode-write", "mode-preview", "note-pin", "note-delete",
                           "note-search", "new-note", "page-1", "page-2", "page-3", "page-4", "page-5",
-                          "notes-scroll", "note-page", "theme-toggle", "open-settings", "save-status"])
+                          "notes-scroll", "note-page", "theme-toggle", "open-settings", "save-status",
+                          "account-row"])
 ok("note-body" not in el_keys(t), "notes: raw editor is hidden while Preview is selected")
 ok("note-format-bar" not in el_keys(t), "notes: formatting bar is Edit-only")
 check_node(t, "notes", "nav-notes", role="button", label="Notes (5)", state="selected")
@@ -107,6 +108,7 @@ check_node(t, "notes", "page-1", role="button", label="Welcome to Sol", state="s
 check_node(t, "notes", "page-4", role="button", label="Kyoto trip")
 check_node(t, "notes", "theme-toggle", role="button", contains="Theme: Dark")
 check_node(t, "notes", "open-settings", role="button", label="Settings")
+check_node(t, "notes", "account-row", role="button", contains="Sign in to sync")
 ok(any_a11y_contains(t, "Demo data · nothing is written to disk"), "notes: save status should say demo data")
 ok(any_a11y_contains(t, "Welcome to Sol"), "notes: a11y tree should expose the page title")
 ok(any_a11y_contains(t, "Why Sol"), "notes: Preview should render the heading text")
@@ -114,16 +116,19 @@ ok(any_a11y_contains(t, "A tiny checklist"), "notes: Preview should render the s
 ok(not any_a11y_contains(t, "## Why Sol"), "notes: raw Markdown markers must not show in Preview")
 ok(any_a11y_contains(t, "Ctrl+Shift+P"), "notes: Preview should show the Edit kbd hint")
 
-# ----- notes edit mode (formatting bar with kbd hints) -------------------------------------
+# ----- notes edit mode (compact single-row formatting toolbar) ------------------------------
 t = load("notes-edit")
 fmt_buttons = [("fmt-bold", "Bold", "Ctrl+B"), ("fmt-italic", "Italic", "Ctrl+I"),
-               ("fmt-code", "Inline code", "Ctrl+E"), ("fmt-codeblock", "Code block", "Ctrl+Shift+E"),
-               ("fmt-h1", "Heading 1", "Ctrl+Shift+1"), ("fmt-h2", "Heading 2", "Ctrl+Shift+2"),
+               ("fmt-code", "Inline code", "Ctrl+E"), ("fmt-h1", "Heading 1", "Ctrl+Shift+1"),
+               ("fmt-h2", "Heading 2", "Ctrl+Shift+2"), ("fmt-h3", "Heading 3", "Ctrl+Shift+3"),
+               ("fmt-quote", "Quote", "Ctrl+Shift+Q"), ("fmt-codeblock", "Code block", "Ctrl+Shift+E"),
                ("fmt-bullet", "Bullet list", "Ctrl+Shift+8"), ("fmt-numbered", "Numbered list", "Ctrl+Shift+7"),
-               ("fmt-checklist", "Checklist", "Ctrl+Shift+9"), ("fmt-quote", "Quote", "Ctrl+Shift+Q")]
-require_keys(t, "notes-edit", ["note-format-bar", "note-body", "mode-write", "mode-preview"] + [b[0] for b in fmt_buttons])
+               ("fmt-checklist", "Checklist", "Ctrl+Shift+9")]
+require_keys(t, "notes-edit", ["note-format-bar", "fmt-shortcuts", "note-body", "mode-write",
+                               "mode-preview"] + [b[0] for b in fmt_buttons])
 check_node(t, "notes-edit", "note-body", role="multiline-text-input", label="Page body", value_contains="## Why Sol")
 check_node(t, "notes-edit", "note-format-bar", role="group")
+check_node(t, "notes-edit", "fmt-shortcuts", role="button", label="Formatting shortcuts")
 check_node(t, "notes-edit", "mode-write", role="button", label="Edit", state="selected")
 check_node(t, "notes-edit", "mode-preview", role="button", label="Preview", not_state="selected")
 ok("note-preview" not in el_keys(t), "notes-edit: formatted preview is hidden in Edit mode")
@@ -133,6 +138,25 @@ for key, label, shortcut in fmt_buttons:
     node = by_key(t, key)
     ok(node is not None and node.get("shortcut") == shortcut, f"notes-edit: {key} should expose kbd shortcut {shortcut}")
     ok(node is not None and shortcut in (node.get("description") or ""), f"notes-edit: {key} description should name {shortcut}")
+ok(not any_a11y_contains(t, "Ctrl+B"), "notes-edit: shortcut chips are not printed on every toolbar button")
+ok(not any_a11y_contains(t, "Ctrl+Shift+8"), "notes-edit: list shortcut chips stay out of the toolbar")
+
+# ----- on-demand Formatting shortcuts sheet --------------------------------------------------
+t = load("format-shortcuts")
+require_keys(t, "format-shortcuts", ["note-format-bar", "fmt-shortcuts", "format-shortcuts-backdrop",
+                                     "format-shortcuts-panel", "format-shortcuts-close"] +
+             [f"fmt-shortcut-{suffix}" for suffix in ["bold", "italic", "code", "h1", "h2", "h3",
+                                                       "quote", "codeblock", "bullet", "numbered",
+                                                       "checklist"]])
+check_node(t, "format-shortcuts", "format-shortcuts-panel", role="dialog",
+           label="Formatting shortcuts")
+check_node(t, "format-shortcuts", "format-shortcuts-close", role="button",
+           label="Close formatting shortcuts")
+ok(any_a11y_contains(t, "Ctrl+B") and any_a11y_contains(t, "Ctrl+Shift+8") and
+   any_a11y_contains(t, "Ctrl+Shift+3"), "format-shortcuts: shortcut keys should be listed")
+ok(any_a11y_contains(t, "Heading 3") and any_a11y_contains(t, "Numbered list"),
+   "format-shortcuts: style names should be readable")
+ok(any_a11y_contains(t, "Formatting shortcuts"), "format-shortcuts: sheet title should be present")
 
 # ----- links & selectable preview -----------------------------------------------------------
 t = load("links")
@@ -161,12 +185,15 @@ ok(not any_a11y_contains(t, "](https://"), "links: markdown link syntax must not
 t = load("groups")
 require_keys(t, "groups", ["pages-list", "new-group", "new-note", "note-group",
                            "group-18", "group-row-18", "group-toggle-18", "group-name-18",
-                           "group-count-18", "group-rename-18", "group-delete-18",
+                           "group-count-18", "group-share-18", "group-rename-18", "group-delete-18",
                            "group-new-page-18", "group-19", "group-row-19", "group-toggle-19",
-                           "group-up-18", "group-down-18", "group-up-19", "group-down-19",
-                           "page-up-2", "page-down-2",
-                           "group-name-19", "group-count-19", "page-1", "page-2", "page-3",
-                           "page-5"])
+                           "group-share-19", "group-name-19", "group-count-19", "page-1",
+                           "page-2", "page-3", "page-5"])
+ok("page-up-2" not in el_keys(t) and "page-down-2" not in el_keys(t),
+   "groups: reorder arrows stay hidden until a page is double-clicked")
+ok("group-up-18" not in el_keys(t) and "group-down-18" not in el_keys(t)
+   and "group-up-19" not in el_keys(t) and "group-down-19" not in el_keys(t),
+   "groups: group reorder arrows stay hidden until a group is double-clicked")
 ok("page-4" not in el_keys(t), "groups: pages inside a collapsed group are hidden")
 ok("group-new-page-19" not in el_keys(t), "groups: collapsed groups hide the New page action")
 ok("group-empty-18" not in el_keys(t), "groups: non-empty groups show no empty hint")
@@ -178,12 +205,8 @@ check_node(t, "groups", "group-name-18", label="Work")
 check_node(t, "groups", "group-count-18", label="2")
 check_node(t, "groups", "group-rename-18", role="button", label="Rename group Work")
 check_node(t, "groups", "group-delete-18", role="button", label="Delete group Work")
-check_node(t, "groups", "group-up-18", role="button", label="Move group Work up")
-check_node(t, "groups", "group-down-18", role="button", label="Move group Work down")
-check_node(t, "groups", "group-up-19", role="button", label="Move group Personal up")
-check_node(t, "groups", "group-down-19", role="button", label="Move group Personal down")
-check_node(t, "groups", "page-up-2", role="button", label="Move page 2 up")
-check_node(t, "groups", "page-down-2", role="button", label="Move page 2 down")
+check_node(t, "groups", "group-share-18", role="button", label="Share group Work")
+check_node(t, "groups", "group-share-19", role="button", label="Share group Personal")
 check_node(t, "groups", "group-new-page-18", role="button", label="New page in Work")
 check_node(t, "groups", "group-row-19", role="group", label="Group Personal")
 check_node(t, "groups", "group-toggle-19", role="button", label="Expand group Personal")
@@ -195,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.5.0",
+                             "releases-title", "releases-meta", "release-author", "release-0.6.0",
+                             "release-tag-0.6.0", "release-title-0.6.0", "release-author-line-0.6.0",
+                             "release-0.5.0",
                              "release-tag-0.5.0", "release-title-0.5.0", "release-author-line-0.5.0",
                              "release-0.4.2",
                              "release-tag-0.4.2", "release-title-0.4.2", "release-author-line-0.4.2",
@@ -206,9 +231,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (8)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (9)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.6.0", label="v0.6.0")
+check_node(t, "releases", "release-title-0.6.0", label="Ocean accounts, sync, sharing & invitations")
+check_node(t, "releases", "release-author-line-0.6.0", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.5.0", label="v0.5.0")
 check_node(t, "releases", "release-title-0.5.0", label="Groups for to-dos & alarms, and motion polish")
 check_node(t, "releases", "release-author-line-0.5.0", label="By Fahad Bhuiyan")
@@ -227,8 +255,13 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.5.0"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.5.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.6.0"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.6.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Sign in with Ocean from the Account window"), "releases: v0.6.0 sync highlight should be listed")
+ok(any_a11y_contains(t, "Only internal Sol accounts can be invited"), "releases: v0.6.0 internal invitations highlight should be listed")
+ok(any_a11y_contains(t, "Invitations appear in the recipient's sidebar with Accept and Decline"), "releases: v0.6.0 accept/decline highlight should be listed")
+ok(any_a11y_contains(t, "Edit mode now has a compact single-row formatting toolbar"), "releases: v0.6.0 formatting toolbar highlight should be listed")
+ok(any_a11y_contains(t, "Double-click any page or group row in the sidebar"), "releases: v0.6.0 rearrange highlight should be listed")
 ok(any_a11y_contains(t, "Fahad Bhuiyan"), "releases: author card should name the author")
 ok(any_a11y_contains(t, "@eXeis-ixt"), "releases: author card should show the handle")
 ok(any_a11y_contains(t, "Author & maintainer"), "releases: author card should show the role")
@@ -251,7 +284,7 @@ ok(any_a11y_contains(t, "Alarm rings now pop up a system notification with butto
 ok(any_a11y_contains(t, "Download Sol-0.3.0-Windows-x64-Setup.exe"), "releases: v0.3.0 installer highlight should be listed")
 ok(any_a11y_contains(t, "Closing the window hides Sol in the system tray instead of quitting"), "releases: v0.2.0 highlight should be listed")
 ok(any_a11y_contains(t, "Formatted Preview opens by default"), "releases: v0.1.0 history should be listed")
-ok(not any_a11y_contains(t, "v0.6.0 is available"), "releases: no update notice when no update is pending")
+ok(not any_a11y_contains(t, "v0.7.0 is available"), "releases: no update notice when no update is pending")
 
 # ----- to-dos ------------------------------------------------------------------------------
 t = load("todos")
@@ -420,6 +453,7 @@ ok(any_a11y_contains(t, "December 2026"), "alarm-calendar: month heading should 
 # ----- settings ----------------------------------------------------------------------------
 t = load("settings")
 require_keys(t, "settings", ["settings-dialog", "settings-backdrop", "settings-done", "settings-close",
+                               "account-block", "account-summary", "account-open", "settings-body",
                              "theme-system", "theme-dark", "theme-light", "volume-down", "volume-value", "volume-up",
                              "mute-switch", "autostart-switch", "tray-switch", "tray-hint", "data-path"])
 check_node(t, "settings", "settings-dialog", role="dialog", label="Settings", state="modal")
@@ -435,22 +469,218 @@ ok(any_a11y_contains(t, "Closing the window hides Sol in the tray so alarms keep
 check_node(t, "settings", "update-status", label="Not checked yet.")
 check_node(t, "settings", "update-check", role="button", label="Check for updates")
 check_node(t, "settings", "data-path", contains="Demo workspace")
+check_node(t, "settings", "account-open", role="button", label="Sign in")
 check_node(t, "settings", "settings-done", role="button", label="Done")
 check_node(t, "settings", "note-title", present=False)
+ok("sign-in-ocean" not in el_keys(t), "settings: auth flow lives in its own Account window")
+for banned in ["Sync server", "local-first", "30 seconds", "127.0.0.1"]:
+    ok(not any_a11y_contains(t, banned), f"settings: technical copy should not appear: {banned}")
 
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.6.0 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.0 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.6.0")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.0")
 
 # ----- settings showing an available update ---------------------------------------------------
 t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.6.0 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.7.0 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
+
+# ----- settings with a signed-in Ocean account (compact account card) ----------------------
+t = load("settings-account")
+require_keys(t, "settings-account", ["account-block", "account-summary", "account-name", "account-email",
+                                     "account-open", "settings-done"])
+check_node(t, "settings-account", "settings-dialog", role="dialog", label="Settings", state="modal")
+check_node(t, "settings-account", "account-name", label="Jane Doe")
+check_node(t, "settings-account", "account-email", label="jane@example.com")
+check_node(t, "settings-account", "account-open", role="button", label="Manage")
+for key in ["sign-in-ocean", "sync-now", "sign-out", "sync-backend", "sync-status-text"]:
+    ok(key not in el_keys(t), f"settings-account: {key} should not live in Settings")
+ok(not any_a11y_contains(t, "Sync server"), "settings-account: no server URL in Settings")
+
+# ----- dedicated Account window: profile, sync status and devices ----------------------------
+t = load("account")
+require_keys(t, "account", ["account-dialog", "account-backdrop", "account-signed-in", "account-profile",
+                            "account-name", "account-email", "account-provider", "sync-card",
+                            "sync-status-text", "sync-status-detail", "sync-now", "devices-section",
+                            "session-row-1", "session-row-2", "sign-out-others", "sign-out", "account-done"])
+check_node(t, "account", "account-dialog", role="dialog", label="Account", state="modal")
+check_node(t, "account", "account-name", label="Jane Doe")
+check_node(t, "account", "account-email", label="jane@example.com")
+check_node(t, "account", "account-provider", label="Ocean")
+check_node(t, "account", "sync-status-text", label="All caught up")
+check_node(t, "account", "sync-status-detail", label="Synced 4 min ago")
+check_node(t, "account", "sync-now", role="button", label="Sync now")
+check_node(t, "account", "sign-out-others", role="button", label="Sign out other devices")
+check_node(t, "account", "sign-out", role="button", label="Sign out")
+check_node(t, "account", "account-done", role="button", label="Done")
+ok(any_a11y_contains(t, "This device"), "account: current device should be labelled")
+ok(any_a11y_contains(t, "Sol on Work Laptop"), "account: other signed-in device should be listed")
+for banned in ["Sync server", "local-first", "30 seconds", "127.0.0.1"]:
+    ok(not any_a11y_contains(t, banned), f"account: technical copy should not appear: {banned}")
+
+# ----- Account window: friendly Ocean sign-in ------------------------------------------------
+t = load("account-signin")
+require_keys(t, "account-signin", ["account-dialog", "account-backdrop", "account-welcome", "account-welcome-title",
+                                  "account-welcome-copy", "sign-in-ocean", "account-cancel"])
+check_node(t, "account-signin", "account-dialog", role="dialog", label="Account", state="modal")
+check_node(t, "account-signin", "account-welcome-title", label="Sync with Ocean")
+check_node(t, "account-signin", "sign-in-ocean", role="button", label="Continue with Ocean")
+check_node(t, "account-signin", "account-cancel", role="button", label="Not now")
+for banned in ["Sync server", "local-first", "30 seconds", "127.0.0.1"]:
+    ok(not any_a11y_contains(t, banned), f"account-signin: technical copy should not appear: {banned}")
+
+# ----- Account window: waiting for the browser -----------------------------------------------
+t = load("account-browser")
+require_keys(t, "account-browser", ["account-dialog", "account-browser", "account-status-text",
+                                    "open-auth-browser", "cancel-sign-in"])
+check_node(t, "account-browser", "account-status-text", label="Check your browser")
+check_node(t, "account-browser", "open-auth-browser", role="button", label="Open browser again")
+check_node(t, "account-browser", "cancel-sign-in", role="button", label="Cancel")
+ok(any_a11y_contains(t, "Finish signing in with Ocean, then come back to Sol."), "account-browser: short guidance should be visible")
+ok(not any_a11y_contains(t, "Sync server"), "account-browser: no server URL")
+
+# ----- sharing dialog: internal invitations, suggestions, pending vs accepted status --------
+t = load("sharing")
+require_keys(t, "sharing", ["pages-list", "group-share-18", "note-share", "share-backdrop",
+                            "share-dialog", "share-heading", "share-description", "share-form",
+                            "share-email", "share-submit", "share-done", "share-close",
+                            "share-people", "share-count", "share-row-1", "share-row-2",
+                            "share-row-3", "share-remove-1", "share-remove-2", "share-remove-3"])
+check_node(t, "sharing", "share-dialog", role="dialog", label="Share group", state="modal")
+check_node(t, "sharing", "share-heading", role="heading", label="Share group")
+check_node(t, "sharing", "share-submit", role="button", label="Send invite")
+check_node(t, "sharing", "share-done", role="button", label="Done")
+check_node(t, "sharing", "share-close", role="button", label="Close sharing")
+check_node(t, "sharing", "share-count", label="3")
+check_node(t, "sharing", "share-email", role="text-input", label="Search people")
+check_node(t, "sharing", "share-remove-1", role="button", label="Revoke access for sam@example.com")
+check_node(t, "sharing", "share-remove-2", role="button", label="Cancel invitation for jordan@example.com")
+ok(any_a11y_contains(t, "including pages added later"),
+   "sharing: group dialog should explain every page is included automatically")
+ok(any_a11y_contains(t, "Only you can delete its pages"),
+   "sharing: group dialog should state the delete rule")
+ok(any_a11y_contains(t, "Only people with Sol accounts can be invited"),
+   "sharing: dialog should explain that only Sol accounts can be invited")
+ok(any_a11y_contains(t, "Sam Rivera") and any_a11y_contains(t, "Jordan Lee")
+   and any_a11y_contains(t, "Riley Chen"), "sharing: recipient names should be listed")
+ok(any_a11y_contains(t, "Invitation pending"), "sharing: pending invitations should be labelled")
+ok(any_a11y_contains(t, "Has access"), "sharing: accepted people should be labelled as having access")
+ok(not any_a11y_contains(t, "Waiting for first sign-in"),
+   "sharing: old pending-email copy should be gone")
+for banned in ["Sync server", "127.0.0.1", "localhost", "HTTP"]:
+    ok(not any_a11y_contains(t, banned), f"sharing: technical copy should not appear: {banned}")
+
+# ----- share dialog with name/email search suggestions ---------------------------------------
+t = load("sharing-search")
+require_keys(t, "sharing-search", ["share-dialog", "share-email", "share-submit", "share-suggestions",
+                                   "share-suggestion-9", "share-suggestion-12", "share-count",
+                                   "share-done", "share-row-1", "share-row-2", "share-row-3"])
+check_node(t, "sharing-search", "share-dialog", role="dialog", label="Share group", state="modal")
+check_node(t, "sharing-search", "share-email", role="text-input", label="Search people", value="sam")
+check_node(t, "sharing-search", "share-suggestion-9", role="button",
+           label="Invite Sam Patel (sam.patel@example.com)")
+check_node(t, "sharing-search", "share-suggestion-12", role="button",
+           label="Invite Samantha Ortiz (samantha@example.com)")
+ok(any_a11y_contains(t, "Sam Patel") and any_a11y_contains(t, "Samantha Ortiz"),
+   "sharing-search: suggestions should list matching people")
+ok("share-error" not in el_keys(t), "sharing-search: suggestions should show without an error")
+
+# ----- pending invitations in the sidebar ---------------------------------------------------
+t = load("invitations")
+require_keys(t, "invitations", ["invitations", "invitation-count", "invitation-21", "invitation-22",
+                                 "invitation-accept-21", "invitation-decline-21",
+                                 "invitation-accept-22", "invitation-decline-22"])
+check_node(t, "invitations", "invitations", role="group")
+check_node(t, "invitations", "invitation-count", label="2")
+check_node(t, "invitations", "invitation-21", role="group",
+           label="Launch — invitation from Alex Morgan")
+check_node(t, "invitations", "invitation-accept-21", role="button", label="Accept")
+check_node(t, "invitations", "invitation-decline-21", role="button", label="Decline")
+check_node(t, "invitations", "invitation-22", role="group",
+           label="Roadmap notes — invitation from Sam Rivera")
+check_node(t, "invitations", "invitation-accept-22", role="button", label="Accept")
+check_node(t, "invitations", "invitation-decline-22", role="button", label="Decline")
+ok(any_a11y_contains(t, "INVITATIONS"), "invitations: sidebar should show an Invitations section")
+ok(any_a11y_contains(t, "Alex Morgan · Group · 3 pages"),
+   "invitations: group invitation should say it covers the whole group")
+ok(any_a11y_contains(t, "Sam Rivera · Page"),
+   "invitations: page invitation should name the sender")
+ok("shared-pages" not in el_keys(t),
+   "invitations: pending invitations do not appear under Shared with me yet")
+
+# ----- double-click rearranging in the sidebar -----------------------------------------------
+t = load("arrange")
+require_keys(t, "arrange", ["page-2", "page-up-2", "page-down-2", "page-arrange-done-2",
+                             "group-row-18", "group-share-18"])
+check_node(t, "arrange", "page-up-2", role="button", label="Move page 2 up")
+check_node(t, "arrange", "page-down-2", role="button", label="Move page 2 down")
+check_node(t, "arrange", "page-arrange-done-2", role="button",
+           contains="Done rearranging")
+ok("page-up-3" not in el_keys(t), "arrange: other pages keep their normal rows without arrows")
+ok("page-up-1" not in el_keys(t) and "group-up-18" not in el_keys(t),
+   "arrange: reorder controls only appear on the double-clicked row")
+
+# ----- shared page opened by a recipient: compact live cluster + inline collaborator flags ---
+t = load("shared-page")
+require_keys(t, "shared-page", ["notes-toolbar", "presence-cluster", "shared-owner", "shared-page",
+                                "shared-delete-rule", "preview-cursor-7-alex-laptop",
+                                "field-flags-title", "field-flag-title-9-sam-desktop",
+                                "preview-block-1-item-2", "note-title", "note-preview",
+                                "shared-with-me",
+                                "shared-group-row-7-44444444-4444-4444-8444-444444444444",
+                                "shared-group-toggle-7-44444444-4444-4444-8444-444444444444",
+                                "shared-page-7-55555555-5555-4555-8555-555555555555",
+                                "shared-page-7-66666666-6666-4666-8666-666666666666"])
+check_node(t, "shared-page", "shared-page", role="group")
+check_node(t, "shared-page", "presence-cluster", role="button",
+           contains="Live — 2 other people")
+check_node(t, "shared-page", "shared-page-7-55555555-5555-4555-8555-555555555555", role="button",
+           label="Launch checklist — shared by Alex Morgan", state="selected")
+check_node(t, "shared-page", "note-title", role="text-input", label="Page title", value="Launch checklist")
+check_node(t, "shared-page", "shared-delete-rule", label="Only Alex Morgan can delete this page")
+check_node(t, "shared-page", "shared-owner", role="group", contains="Shared by Alex Morgan")
+check_node(t, "shared-page", "note-delete", present=False)
+check_node(t, "shared-page", "note-pin", present=False)
+check_node(t, "shared-page", "note-share", present=False)
+ok("collab-strip" not in el_keys(t), "shared-page: the old verbose presence strip is gone")
+ok(any_a11y_contains(t, "Alex Morgan"), "shared-page: inline cursor flag should name Alex")
+ok(any_a11y_contains(t, "Sam Rivera"), "shared-page: title flag should name Sam")
+ok(any_a11y_contains(t, "SHARED WITH ME"), "shared-page: sidebar should list shared pages")
+for banned in ["Sync server", "127.0.0.1", "localhost", "Changes save live", "other people here"]:
+    ok(not any_a11y_contains(t, banned), f"shared-page: noisy/technical copy should not appear: {banned}")
+
+# ----- Who's here popover anchored under the avatar cluster ---------------------------------
+t = load("shared-people")
+require_keys(t, "shared-people", ["people-backdrop", "people-popover", "people-close",
+                                  "people-list", "people-row-7-alex-laptop",
+                                  "people-row-9-sam-desktop", "presence-cluster"])
+check_node(t, "shared-people", "people-popover", role="dialog", label="Who's here")
+check_node(t, "shared-people", "people-close", role="button", label="Close who's here")
+ok(any_a11y_contains(t, "Typing in the body — “Review notes”"),
+   "shared-people: Alex row should explain typing and quoted selection")
+ok(any_a11y_contains(t, "Editing the title — “Launch checklist”"),
+   "shared-people: Sam row should explain title editing without pipe syntax")
+ok(not any_a11y_contains(t, "|"), "shared-people: raw cursor pipe syntax should not appear")
+ok(not any_a11y_contains(t, "Changes save live"), "shared-people: no redundant save-live caption")
+
+# ----- shared page in Edit mode: inline field flags and highlighted selections --------------
+t = load("shared-edit")
+require_keys(t, "shared-edit", ["presence-cluster", "field-flags-title",
+                                 "field-flag-title-9-sam-desktop", "field-flags-body",
+                                 "field-flag-body-7-alex-laptop", "note-title", "note-body",
+                                 "note-format-bar"])
+check_node(t, "shared-edit", "note-body", role="multiline-text-input", label="Page body",
+           value_contains="Review notes together")
+ok("note-preview" not in el_keys(t), "shared-edit: preview pane is hidden while editing")
+ok(any_a11y_contains(t, "Alex Morgan"), "shared-edit: body field flag should name Alex")
+ok(any_a11y_contains(t, "Sam Rivera"), "shared-edit: title field flag should name Sam")
+ok("preview-cursor-7-alex-laptop" not in el_keys(t),
+   "shared-edit: preview block flags are replaced by inline field markers while editing")
 
 # ----- ringing overlay (critical) ----------------------------------------------------------
 t = load("ring-critical")
@@ -481,4 +711,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 16 scenes")
+print(f"OK: {checks} headless tree assertions passed across 28 scenes")

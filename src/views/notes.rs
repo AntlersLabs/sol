@@ -3,7 +3,7 @@
 
 use rune::tok::{TextStyle, motion};
 use rune::{
-    Align, Color, Cursor, Curve, Easing, El, KeyEvent, Link, LinkPaint, ScrollSpec, Span,
+    Align, Color, Cursor, Curve, Easing, El, KeyEvent, Link, LinkPaint, ScrollSpec, Side, Span,
     Transition, Tx, col, el, rich, row, text, text_input,
 };
 
@@ -13,9 +13,13 @@ use crate::icons::{Icon, icon};
 use crate::markdown::{self, Block, Inline, InlineSpan};
 use crate::model::{format_time_hm, format_updated};
 use crate::theme::*;
+use crate::views::sharing;
 use crate::widgets::*;
 
 pub fn view(s: &State, p: &Palette) -> El {
+    if s.selected_shared.is_some() {
+        return shared_view(s, p);
+    }
     let Some(id) = s.selected_note else {
         return empty_view(p);
     };
@@ -37,6 +41,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         .group_id
         .and_then(|gid| s.store.page_group(gid))
         .map(|g| g.name.clone());
+    let session = s.shared_collab_for_note(id);
 
     let pin_tint = if pinned { p.accent } else { p.text_secondary };
     let pin_button = icon_button(
@@ -87,6 +92,27 @@ pub fn view(s: &State, p: &Palette) -> El {
     })
     .on_press(|s: &mut State, tx: &mut Tx| s.open_group_picker(tx));
 
+    let shared = s.note_is_shared(id);
+    let share_button = icon_button(
+        "note-share",
+        if shared {
+            "Manage sharing"
+        } else {
+            "Share page"
+        },
+        Icon::Share,
+        32.0,
+        16.0,
+        if shared { p.accent } else { p.text_secondary },
+        p,
+    )
+    .fill(if shared {
+        p.accent_soft
+    } else {
+        Color::TRANSPARENT
+    })
+    .on_press(move |s: &mut State, tx: &mut Tx| s.open_share_for_note(id, tx));
+
     let mut breadcrumb = row()
         .gap(7.0)
         .center_y()
@@ -122,15 +148,18 @@ pub fn view(s: &State, p: &Palette) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
         .child(breadcrumb)
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
+        .child({
+            let mut actions = row().gap(6.0).center_y();
+            if let Some(session) = session {
+                actions = actions.child(sharing::presence_cluster(s, p, Some(session)));
+            }
+            actions
                 .child(mode_tabs(s.note_preview, p))
                 .child(group_button)
+                .child(share_button)
                 .child(pin_button)
-                .child(delete_button),
-        );
+                .child(delete_button)
+        });
 
     let title_field = text_input(&draft.title, PAGE_TITLE)
         .key("note-title")
@@ -146,6 +175,18 @@ pub fn view(s: &State, p: &Palette) -> El {
         .h(46.0)
         .px(0.0)
         .py(0.0)
+        .spans(sharing::input_presence_spans(
+            session,
+            "title",
+            &draft.title.text,
+            p,
+        ))
+        .text_highlights(sharing::input_presence_carets(
+            session,
+            "title",
+            &draft.title.text,
+            p,
+        ))
         .on_edit_opt(move |s: &mut State| s.note_drafts.get_mut(&id).map(|d| &mut d.title));
 
     let meta = row()
@@ -186,10 +227,11 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .border(1.0, p.border)
                 .center()
                 .child(icon(Icon::Note, 22.0, p.text_secondary)),
-        )
-        .child(title_field)
-        .child(meta)
-        .child(divider(p));
+        );
+    if let Some(flags) = sharing::field_cursor_flags(session, "title", p) {
+        page = page.child(flags);
+    }
+    page = page.child(title_field).child(meta).child(divider(p));
 
     if s.note_preview {
         page = page.child(
@@ -205,49 +247,64 @@ pub fn view(s: &State, p: &Palette) -> El {
                     Curve::tween(0.18, Easing::EASE_OUT),
                     Curve::tween(0.1, Easing::EASE_IN),
                 )
-                .child(preview(&draft.body.text, p))
+                .child(preview(&draft.body.text, p, session))
                 .child(preview_hint(p)),
         );
     } else {
+        let mut edit = col()
+            .key("note-edit-pane")
+            .w_full()
+            .gap(12.0)
+            .transition(Transition::asymmetric(
+                Transition::opacity().combined(Transition::offset(0.0, 6.0)),
+                Transition::none(),
+            ))
+            .transition_motion(
+                Curve::tween(0.18, Easing::EASE_OUT),
+                Curve::tween(0.1, Easing::EASE_IN),
+            )
+            .child(format_bar(p));
+        if let Some(flags) = sharing::field_cursor_flags(session, "body", p) {
+            edit = edit.child(flags);
+        }
         page = page.child(
-            col()
-                .key("note-edit-pane")
-                .w_full()
-                .gap(12.0)
-                .transition(Transition::asymmetric(
-                    Transition::opacity().combined(Transition::offset(0.0, 6.0)),
-                    Transition::none(),
-                ))
-                .transition_motion(
-                    Curve::tween(0.18, Easing::EASE_OUT),
-                    Curve::tween(0.1, Easing::EASE_IN),
-                )
-                .child(format_bar(p))
-                .child(
-                    text_input(&draft.body, BODY_EDIT)
-                        .key("note-body")
-                        .label("Page body")
-                        .placeholder(
-                            "Write here — the formatting bar above keeps Markdown out of your way.",
-                            p.text_tertiary,
-                        )
-                        .color(p.text)
-                        .fill(p.canvas)
-                        .border(0.0, Color::TRANSPARENT)
-                        .caret(p.accent, p.accent_soft)
-                        .spellcheck(false)
-                        .return_inserts_newline(true)
-                        .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-                            s.handle_editor_key(ev, tx)
-                        })
-                        .w_full()
-                        .min_h(420.0)
-                        .px(0.0)
-                        .py(0.0)
-                        .on_edit_opt(move |s: &mut State| {
-                            s.note_drafts.get_mut(&id).map(|d| &mut d.body)
-                        }),
-                ),
+            edit.child(
+                text_input(&draft.body, BODY_EDIT)
+                    .key("note-body")
+                    .label("Page body")
+                    .placeholder(
+                        "Write here — the formatting bar above keeps Markdown out of your way.",
+                        p.text_tertiary,
+                    )
+                    .color(p.text)
+                    .fill(p.canvas)
+                    .border(0.0, Color::TRANSPARENT)
+                    .caret(p.accent, p.accent_soft)
+                    .spellcheck(false)
+                    .return_inserts_newline(true)
+                    .spans(sharing::input_presence_spans(
+                        session,
+                        "body",
+                        &draft.body.text,
+                        p,
+                    ))
+                    .text_highlights(sharing::input_presence_carets(
+                        session,
+                        "body",
+                        &draft.body.text,
+                        p,
+                    ))
+                    .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+                        s.handle_editor_key(ev, tx)
+                    })
+                    .w_full()
+                    .min_h(420.0)
+                    .px(0.0)
+                    .py(0.0)
+                    .on_edit_opt(move |s: &mut State| {
+                        s.note_drafts.get_mut(&id).map(|d| &mut d.body)
+                    }),
+            ),
         );
     }
 
@@ -274,6 +331,284 @@ pub fn view(s: &State, p: &Palette) -> El {
                         .pt(34.0)
                         .pb(72.0)
                         .child(page),
+                ),
+        )
+}
+
+fn shared_view(s: &State, p: &Palette) -> El {
+    let Some(key) = s.selected_shared.as_ref() else {
+        return empty_view(p);
+    };
+    let Some(page) = s.shared_page() else {
+        return empty_view(p);
+    };
+    let Some(draft) = s.shared.draft.as_ref() else {
+        return empty_view(p);
+    };
+    let session = s.shared_collab_for_selected();
+    let now = s.now_ms();
+    let display_title = if draft.title.text.trim().is_empty() {
+        "Untitled".to_string()
+    } else {
+        draft.title.text.trim().to_string()
+    };
+    let words = markdown::word_count(&draft.body.text);
+    let owner_name = if page.owner_name.trim().is_empty() {
+        page.owner_email.clone()
+    } else {
+        page.owner_name.clone()
+    };
+    let group_name = if page.shared_via_group {
+        page.group_id.as_deref().and_then(|group_id| {
+            s.shared
+                .workspace
+                .with_me
+                .groups
+                .iter()
+                .find(|group| {
+                    group.owner_user_id == key.owner_user_id && group.group_id == group_id
+                })
+                .map(|group| group.name.clone())
+        })
+    } else {
+        None
+    };
+    let owner_initial = owner_name
+        .chars()
+        .next()
+        .or_else(|| page.owner_email.chars().next())
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    let owner_color = sharing::user_color(page.owner_user_id, p);
+
+    let mut breadcrumb = row()
+        .gap(7.0)
+        .center_y()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(icon(Icon::Share, 14.0, p.accent))
+        .child(text("Shared with you").font(LABEL).color(p.text_secondary))
+        .child(text("/").font(LABEL).color(p.text_tertiary));
+    if let Some(group) = &group_name {
+        breadcrumb = breadcrumb
+            .child(
+                text(group.clone())
+                    .font(LABEL)
+                    .color(p.text_secondary)
+                    .truncate(),
+            )
+            .child(text("/").font(LABEL).color(p.text_tertiary));
+    }
+    breadcrumb = breadcrumb.child(
+        text(display_title.clone())
+            .font(LABEL)
+            .color(p.text)
+            .truncate(),
+    );
+
+    let header = row()
+        .key("notes-toolbar")
+        .w_full()
+        .h(54.0)
+        .px(44.0)
+        .gap(12.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .child(breadcrumb)
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(sharing::presence_cluster(s, p, session))
+                .child(mode_tabs(s.note_preview, p)),
+        );
+
+    let title_field = text_input(&draft.title, PAGE_TITLE)
+        .key("note-title")
+        .label("Page title")
+        .placeholder("Untitled", p.text_tertiary)
+        .color(p.text)
+        .fill(p.canvas)
+        .border(0.0, Color::TRANSPARENT)
+        .caret(p.accent, p.accent_soft)
+        .single_line()
+        .align_y(rune::Align::Center)
+        .w_full()
+        .h(46.0)
+        .px(0.0)
+        .py(0.0)
+        .spans(sharing::input_presence_spans(
+            session,
+            "title",
+            &draft.title.text,
+            p,
+        ))
+        .text_highlights(sharing::input_presence_carets(
+            session,
+            "title",
+            &draft.title.text,
+            p,
+        ))
+        .on_edit_opt(|s: &mut State| s.shared.draft.as_mut().map(|d| &mut d.title));
+
+    let meta = row()
+        .key("note-meta")
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            text(format!("Updated {}", format_updated(page.updated_ms, now)))
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+        .child(el().size(3.0, 3.0).radius(1.5).fill(p.text_tertiary))
+        .child(
+            text(format!(
+                "{words} {}",
+                if words == 1 { "word" } else { "words" }
+            ))
+            .font(CAPTION)
+            .color(p.text_tertiary),
+        )
+        .child(el().size(3.0, 3.0).radius(1.5).fill(p.text_tertiary))
+        .child(
+            text(if s.note_preview { "Preview" } else { "Editing" })
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+        .child(el().size(3.0, 3.0).radius(1.5).fill(p.text_tertiary))
+        .child(
+            row()
+                .key("shared-owner")
+                .role("group")
+                .label(format!("Shared by {owner_name}"))
+                .gap(5.0)
+                .center_y()
+                .child(
+                    el().size(16.0, 16.0)
+                        .center()
+                        .radius(8.0)
+                        .fill(owner_color)
+                        .child(
+                            text(owner_initial.clone())
+                                .font(TextStyle::new(9.0, 600.0))
+                                .color(Color::WHITE),
+                        ),
+                )
+                .child(
+                    text(format!("Shared by {owner_name}"))
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                ),
+        )
+        .child(el().size(3.0, 3.0).radius(1.5).fill(p.text_tertiary))
+        .child(
+            text(format!("Only {owner_name} can delete this page"))
+                .key("shared-delete-rule")
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        );
+
+    let mut page_col = col()
+        .key("shared-page")
+        .w_full()
+        .max_w(CONTENT_MAX_W)
+        .gap(12.0)
+        .child(
+            el().size(46.0, 46.0)
+                .radius(12.0)
+                .fill(p.panel)
+                .border(1.0, p.border)
+                .center()
+                .child(icon(Icon::Note, 22.0, p.text_secondary)),
+        );
+    if let Some(flags) = sharing::field_cursor_flags(session, "title", p) {
+        page_col = page_col.child(flags);
+    }
+    page_col = page_col.child(title_field).child(meta).child(divider(p));
+
+    if s.note_preview {
+        page_col = page_col.child(
+            col()
+                .key("note-preview-pane")
+                .w_full()
+                .gap(12.0)
+                .child(preview(&draft.body.text, p, session))
+                .child(preview_hint(p)),
+        );
+    } else {
+        let mut edit = col()
+            .key("note-edit-pane")
+            .w_full()
+            .gap(12.0)
+            .child(format_bar(p));
+        if let Some(flags) = sharing::field_cursor_flags(session, "body", p) {
+            edit = edit.child(flags);
+        }
+        page_col = page_col.child(
+            edit.child(
+                text_input(&draft.body, BODY_EDIT)
+                    .key("note-body")
+                    .label("Page body")
+                    .placeholder(
+                        "Write here — the formatting bar above keeps Markdown out of your way.",
+                        p.text_tertiary,
+                    )
+                    .color(p.text)
+                    .fill(p.canvas)
+                    .border(0.0, Color::TRANSPARENT)
+                    .caret(p.accent, p.accent_soft)
+                    .spellcheck(false)
+                    .return_inserts_newline(true)
+                    .spans(sharing::input_presence_spans(
+                        session,
+                        "body",
+                        &draft.body.text,
+                        p,
+                    ))
+                    .text_highlights(sharing::input_presence_carets(
+                        session,
+                        "body",
+                        &draft.body.text,
+                        p,
+                    ))
+                    .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+                        s.handle_editor_key(ev, tx)
+                    })
+                    .w_full()
+                    .min_h(420.0)
+                    .px(0.0)
+                    .py(0.0)
+                    .on_edit_opt(|s: &mut State| s.shared.draft.as_mut().map(|d| &mut d.body)),
+            ),
+        );
+    }
+
+    col()
+        .key("notes-view")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(header)
+        .child(
+            col()
+                .key("notes-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .w_full()
+                        .items_center()
+                        .px(48.0)
+                        .pt(34.0)
+                        .pb(72.0)
+                        .child(page_col),
                 ),
         )
 }
@@ -356,8 +691,28 @@ fn empty_view(p: &Palette) -> El {
         )
 }
 
+fn block_plain_text(block: &Block) -> String {
+    match block {
+        Block::Heading { text: inline, .. } | Block::Paragraph(inline) | Block::Quote(inline) => {
+            inline.text.clone()
+        }
+        Block::Bullet(items) | Block::Numbered(items) => items
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        Block::Checklist(items) => items
+            .iter()
+            .map(|item| item.text.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        Block::Code(code) => code.clone(),
+        Block::Rule => String::new(),
+    }
+}
+
 /// Renders Markdown blocks for Preview mode.
-fn preview(body: &str, p: &Palette) -> El {
+fn preview(body: &str, p: &Palette, session: Option<&crate::sharing::CollabSession>) -> El {
     let blocks = markdown::parse(body);
     if blocks.is_empty() {
         return col()
@@ -395,12 +750,212 @@ fn preview(body: &str, p: &Palette) -> El {
         .gap(10.0)
         .selection_group(true);
     for (index, block) in blocks.iter().enumerate() {
-        out = out.child(render_block(block, p).key(format!("preview-block-{index}")));
+        let key = format!("preview-block-{index}");
+        match block {
+            Block::Bullet(items) => {
+                let texts: Vec<String> = items.iter().map(|item| item.text.clone()).collect();
+                let item_markers = sharing::body_block_markers(session, &texts, body, p);
+                if item_markers.iter().all(Vec::is_empty) {
+                    out = out.child(render_block(block, p).key(key));
+                } else {
+                    let mut list = col().key(key).w_full().gap(5.0);
+                    for (item_index, item) in items.iter().enumerate() {
+                        let markers = &item_markers[item_index];
+                        let mut item_col = col()
+                            .key(format!("preview-block-{index}-item-{item_index}"))
+                            .w_full()
+                            .gap(0.0);
+                        if !markers.is_empty() {
+                            item_col = item_col.child(marker_flags(markers, p, Some(18.0)));
+                        }
+                        let highlights =
+                            sharing::inline_body_highlights(session, body, &item.text, p);
+                        let mut content = inline_el(item, BODY_EDIT, p.text, p);
+                        if !highlights.is_empty() {
+                            content = content.text_highlights(highlights);
+                        }
+                        let mut content = content.grow(1.0).shrink().min_w(0.0).copy_prefix("- ");
+                        if !markers.is_empty() {
+                            content = marker_tint(content, markers, p);
+                        }
+                        item_col = item_col.child(
+                            row()
+                                .w_full()
+                                .gap(10.0)
+                                .child(
+                                    el().size(5.0, 5.0)
+                                        .radius(2.5)
+                                        .fill(p.text_tertiary)
+                                        .mt(9.0)
+                                        .ml(3.0),
+                                )
+                                .child(content),
+                        );
+                        list = list.child(item_col);
+                    }
+                    out = out.child(list);
+                }
+            }
+            Block::Numbered(items) => {
+                let texts: Vec<String> = items.iter().map(|item| item.text.clone()).collect();
+                let item_markers = sharing::body_block_markers(session, &texts, body, p);
+                if item_markers.iter().all(Vec::is_empty) {
+                    out = out.child(render_block(block, p).key(key));
+                } else {
+                    let mut list = col().key(key).w_full().gap(5.0);
+                    for (item_index, item) in items.iter().enumerate() {
+                        let markers = &item_markers[item_index];
+                        let mut item_col = col()
+                            .key(format!("preview-block-{index}-item-{item_index}"))
+                            .w_full()
+                            .gap(0.0);
+                        if !markers.is_empty() {
+                            item_col = item_col.child(marker_flags(markers, p, Some(30.0)));
+                        }
+                        let highlights =
+                            sharing::inline_body_highlights(session, body, &item.text, p);
+                        let mut content = inline_el(item, BODY_EDIT, p.text, p);
+                        if !highlights.is_empty() {
+                            content = content.text_highlights(highlights);
+                        }
+                        let mut content = content
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .copy_prefix(format!("{}. ", item_index + 1));
+                        if !markers.is_empty() {
+                            content = marker_tint(content, markers, p);
+                        }
+                        item_col = item_col.child(
+                            row()
+                                .w_full()
+                                .gap(8.0)
+                                .child(
+                                    text(format!("{}.", item_index + 1))
+                                        .font(BODY_EDIT)
+                                        .color(p.text_tertiary)
+                                        .w(22.0),
+                                )
+                                .child(content),
+                        );
+                        list = list.child(item_col);
+                    }
+                    out = out.child(list);
+                }
+            }
+            Block::Checklist(items) => {
+                let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
+                let item_markers = sharing::body_block_markers(session, &texts, body, p);
+                if item_markers.iter().all(Vec::is_empty) {
+                    out = out.child(render_block(block, p).key(key));
+                } else {
+                    let mut list = col().key(key).w_full().gap(6.0);
+                    for (item_index, item) in items.iter().enumerate() {
+                        let markers = &item_markers[item_index];
+                        let mut item_col = col()
+                            .key(format!("preview-block-{index}-item-{item_index}"))
+                            .w_full()
+                            .gap(0.0);
+                        if !markers.is_empty() {
+                            item_col = item_col.child(marker_flags(markers, p, Some(24.0)));
+                        }
+                        let highlights =
+                            sharing::inline_body_highlights(session, body, &item.text.text, p);
+                        let mut content = inline_el(
+                            &item.text,
+                            BODY_EDIT,
+                            if item.done { p.text_secondary } else { p.text },
+                            p,
+                        );
+                        if !highlights.is_empty() {
+                            content = content.text_highlights(highlights);
+                        }
+                        let mut content = content
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .copy_prefix(if item.done { "- [x] " } else { "- [ ] " });
+                        if !markers.is_empty() {
+                            content = marker_tint(content, markers, p);
+                        }
+                        item_col = item_col.child(
+                            row()
+                                .w_full()
+                                .gap(10.0)
+                                .child(check_visual(item.done, p).mt(3.5))
+                                .child(content),
+                        );
+                        list = list.child(item_col);
+                    }
+                    out = out.child(list);
+                }
+            }
+            _ => {
+                let text = block_plain_text(block);
+                let markers =
+                    sharing::body_block_markers(session, std::slice::from_ref(&text), body, p);
+                let rendered = render_block(block, p);
+                if markers.first().is_none_or(Vec::is_empty) {
+                    out = out.child(rendered.key(key));
+                } else {
+                    let highlights = sharing::inline_body_highlights(session, body, &text, p);
+                    let rendered = if highlights.is_empty() {
+                        rendered
+                    } else {
+                        rendered.text_highlights(highlights)
+                    };
+                    let active = &markers[0];
+                    out = out.child(
+                        col()
+                            .key(key)
+                            .w_full()
+                            .child(marker_flags(active, p, None))
+                            .child(marker_tint(rendered, active, p).w_full()),
+                    );
+                }
+            }
+        }
     }
     out
 }
 
-/// Quiet keyboard hint under the formatted page: the shortcut toggles Preview and Edit.
+fn marker_flags(markers: &[sharing::BlockMarker], p: &Palette, indent: Option<f32>) -> El {
+    let _ = p;
+    let mut flags = row().w_full().gap(5.0).flex_wrap().pb(3.0);
+    if let Some(indent) = indent {
+        flags = flags.pl(indent);
+    }
+    for marker in markers {
+        flags = flags.child(
+            row()
+                .key(marker.key.clone())
+                .h(19.0)
+                .px(7.0)
+                .center_y()
+                .radius(6.0)
+                .fill(marker.color)
+                .child(
+                    text(marker.name.clone())
+                        .font(TextStyle::new(11.0, 600.0))
+                        .color(Color::WHITE),
+                ),
+        );
+    }
+    flags
+}
+
+fn marker_tint(content: El, markers: &[sharing::BlockMarker], p: &Palette) -> El {
+    let rail = markers[0].color;
+    col()
+        .border_sides([0.0, 0.0, 0.0, 2.5], rail)
+        .pl(10.0)
+        .pr(6.0)
+        .py(2.0)
+        .radius(6.0)
+        .fill(rail.alpha(if p.dark { 0.07 } else { 0.055 }))
+        .child(content)
+}
+
 fn preview_hint(p: &Palette) -> El {
     row()
         .key("preview-edit-hint")
@@ -422,19 +977,38 @@ fn preview_hint(p: &Palette) -> El {
 fn format_bar(p: &Palette) -> El {
     row()
         .key("note-format-bar")
+        .role("group")
         .w_full()
-        .flex_wrap()
-        .gap(6.0)
-        .px(12.0)
-        .py(10.0)
-        .radius(12.0)
+        .h(40.0)
+        .px(6.0)
+        .center_y()
+        .radius(11.0)
         .fill(p.panel)
         .border(1.0, p.border)
-        .children(
-            FormatAction::TOOLBAR
-                .into_iter()
-                .map(|a| format_button(a, p)),
+        .child(
+            row()
+                .gap(1.0)
+                .center_y()
+                .child(format_button(FormatAction::Bold, p))
+                .child(format_button(FormatAction::Italic, p))
+                .child(format_button(FormatAction::Code, p))
+                .child(format_separator(p))
+                .child(format_button(FormatAction::Heading1, p))
+                .child(format_button(FormatAction::Heading2, p))
+                .child(format_button(FormatAction::Heading3, p))
+                .child(format_button(FormatAction::Quote, p))
+                .child(format_button(FormatAction::CodeBlock, p))
+                .child(format_separator(p))
+                .child(format_button(FormatAction::Bullet, p))
+                .child(format_button(FormatAction::Numbered, p))
+                .child(format_button(FormatAction::Checklist, p)),
         )
+        .child(el().grow(1.0))
+        .child(format_shortcuts_button(p))
+}
+
+fn format_separator(p: &Palette) -> El {
+    el().w(1.0).h(18.0).fill(p.border).ml(4.0).mr(4.0)
 }
 
 fn format_button(action: FormatAction, p: &Palette) -> El {
@@ -445,7 +1019,29 @@ fn format_button(action: FormatAction, p: &Palette) -> El {
         .label(label)
         .description(format!("{label} ({hint})"))
         .shortcut_hint(hint)
-        .help(format!("{label} ({hint})"))
+        .help(format!("{label} — {hint}"))
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .size(30.0, 30.0)
+        .center()
+        .radius(7.0)
+        .hover_fill(p.panel_hover)
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .press_scale(0.94)
+        .child(format_glyph(action, p))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.apply_format(action, tx))
+}
+
+fn format_shortcuts_button(p: &Palette) -> El {
+    row()
+        .key("fmt-shortcuts")
+        .role("button")
+        .label("Formatting shortcuts")
+        .description("Formatting shortcuts")
+        .help("See all formatting shortcuts")
         .focusable(true)
         .focus_on_press()
         .press_on_return()
@@ -455,33 +1051,153 @@ fn format_button(action: FormatAction, p: &Palette) -> El {
         .gap(6.0)
         .center_y()
         .radius(7.0)
-        .fill(p.canvas)
-        .border(1.0, p.border)
         .hover_fill(p.panel_hover)
-        .hover_border(p.border_strong)
         .press_fill(p.panel_press)
         .motion(motion::SNAPPY)
-        .child(format_glyph(action, p))
-        .child(kbd_chip(hint, p))
-        .on_press(move |s: &mut State, tx: &mut Tx| s.apply_format(action, tx))
+        .child(icon(Icon::Keyboard, 15.0, p.text_secondary))
+        .child(text("Shortcuts").font(LABEL).color(p.text_secondary))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.format_shortcuts_open = !s.format_shortcuts_open;
+            tx.instant();
+        })
 }
 
 fn format_glyph(action: FormatAction, p: &Palette) -> El {
     match action {
-        FormatAction::Bold => text("B").font(TextStyle::new(13.0, 700.0)).color(p.text),
+        FormatAction::Bold => text("B").font(TextStyle::new(14.0, 700.0)).color(p.text),
         FormatAction::Italic => text("I")
-            .font(TextStyle::new(13.0, 500.0).italic())
+            .font(TextStyle::new(14.0, 600.0).italic())
             .color(p.text),
-        FormatAction::Code => text("</>").font(MONO_SMALL).color(p.text),
-        FormatAction::CodeBlock => text("```").font(MONO_SMALL).color(p.text),
-        FormatAction::Heading1 => text("H1").font(LABEL).color(p.text),
-        FormatAction::Heading2 => text("H2").font(LABEL).color(p.text),
-        FormatAction::Heading3 => text("H3").font(LABEL).color(p.text),
-        FormatAction::Bullet => text("•").font(TextStyle::new(14.0, 500.0)).color(p.text),
-        FormatAction::Numbered => text("1.").font(MONO_SMALL).color(p.text),
-        FormatAction::Checklist => icon(Icon::Checklist, 14.0, p.text),
-        FormatAction::Quote => text(">").font(MONO_SMALL).color(p.text),
+        FormatAction::Code => text("<>").font(MONO_SMALL).color(p.text),
+        FormatAction::CodeBlock => text("{ }").font(MONO_SMALL).color(p.text),
+        FormatAction::Heading1 => text("H1").font(TextStyle::new(12.5, 700.0)).color(p.text),
+        FormatAction::Heading2 => text("H2").font(TextStyle::new(12.5, 600.0)).color(p.text),
+        FormatAction::Heading3 => text("H3").font(TextStyle::new(12.5, 500.0)).color(p.text),
+        FormatAction::Bullet => icon(Icon::ListBullet, 15.0, p.text),
+        FormatAction::Numbered => icon(Icon::ListNumbered, 15.0, p.text),
+        FormatAction::Checklist => icon(Icon::Checklist, 15.0, p.text),
+        FormatAction::Quote => text("“").font(TextStyle::new(19.0, 700.0)).color(p.text),
     }
+}
+
+fn shortcut_row(action: FormatAction, p: &Palette) -> El {
+    row()
+        .key(format!(
+            "fmt-shortcut-{}",
+            action.key().trim_start_matches("fmt-")
+        ))
+        .w_full()
+        .h(26.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            el().size(18.0, 18.0)
+                .center()
+                .child(format_glyph(action, p)),
+        )
+        .child(
+            text(action.label())
+                .font(LABEL)
+                .color(p.text)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(kbd_chip(action.shortcut(), p))
+}
+
+fn shortcut_group(title: &str, actions: &[FormatAction], p: &Palette) -> El {
+    let mut group = col().w_full().gap(3.0).child(section_label(title, p));
+    for action in actions {
+        group = group.child(shortcut_row(*action, p));
+    }
+    group
+}
+
+/// Invisible press catcher behind the formatting shortcuts sheet.
+pub(crate) fn format_shortcuts_backdrop(p: &Palette) -> El {
+    let _ = p;
+    el().key("format-shortcuts-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(Color::BLACK.alpha(0.001))
+        .on_press(|s: &mut State| s.format_shortcuts_open = false)
+}
+
+/// Anchored cheat sheet for every formatting style and its shortcut.
+pub(crate) fn format_shortcuts_overlay(_s: &State, p: &Palette) -> El {
+    let left = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(12.0)
+        .child(shortcut_group(
+            "Text",
+            &[FormatAction::Bold, FormatAction::Italic, FormatAction::Code],
+            p,
+        ))
+        .child(shortcut_group(
+            "Lists",
+            &[
+                FormatAction::Bullet,
+                FormatAction::Numbered,
+                FormatAction::Checklist,
+            ],
+            p,
+        ));
+    let right = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(12.0)
+        .child(shortcut_group(
+            "Blocks",
+            &[
+                FormatAction::Heading1,
+                FormatAction::Heading2,
+                FormatAction::Heading3,
+                FormatAction::Quote,
+                FormatAction::CodeBlock,
+            ],
+            p,
+        ));
+    col()
+        .key("format-shortcuts-panel")
+        .role("dialog")
+        .label("Formatting shortcuts")
+        .w(500.0)
+        .padding(16.0)
+        .gap(12.0)
+        .radius(14.0)
+        .fill(p.canvas)
+        .border(1.0, p.border_strong)
+        .shadow(16.0, 40.0, p.shadow)
+        .anchored_fit("fmt-shortcuts", Side::Bottom, Align::End, 8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(text("Formatting shortcuts").font(H3).color(p.text))
+                .child(
+                    icon_button(
+                        "format-shortcuts-close",
+                        "Close formatting shortcuts",
+                        Icon::Close,
+                        26.0,
+                        13.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.format_shortcuts_open = false),
+                ),
+        )
+        .child(divider(p))
+        .child(row().w_full().gap(20.0).child(left).child(right))
+        .child(
+            text("Select text, then pick a style or press its shortcut. Ctrl also works as Cmd.")
+                .font(CAPTION)
+                .color(p.text_tertiary)
+                .wrap(),
+        )
 }
 
 fn render_block(block: &Block, p: &Palette) -> El {

@@ -1,0 +1,304 @@
+# Accounts & local-first sync
+
+Sol stays a **local-first** desktop app: every edit is written to
+`<data dir>/store.json` first, typing never waits for the network, and Sol works fully offline
+without signing in. An optional **Ocean** account turns on cloud sync between Sol devices through a
+separate **Laravel for Rust** backend and an external PostgreSQL database.
+
+The backend lives **outside this repository**, in the sibling directory
+`../sol-backend` (`/home/exeis10/Work/Code/rust/sol-backend` on the development machine). Its
+`README.md` contains the complete API reference, schema notes and deployment checklist.
+
+## Using it in Sol
+
+1. Click **Sign in to sync** at the bottom of the sidebar (or open **Settings → Account** and press
+   **Sign in**). Settings keeps only a compact account card; the full experience lives in the
+   dedicated **Account** window.
+2. The Account window offers one clear action: **Continue with Ocean**. Sol creates a PKCE verifier
+   + state locally, asks the backend for an Ocean sign-in URL and opens it in your default browser.
+3. Sign in / approve in Ocean. Ocean returns to the backend, which provisions or refreshes your
+   local account and redirects the browser to `sol://auth/callback?code=…&state=…`.
+4. While you finish in the browser, the window shows **Check your browser** with **Open browser
+   again** / **Cancel**. Sol validates `state`, exchanges the one-time code + PKCE verifier at
+   `/api/auth/token`, stores the device token and starts syncing.
+5. The Account window then shows your profile (Ocean photo when available, name, email, Ocean
+   badge), a friendly sync card (**All caught up**, **Syncing…**, **Sync paused** or **Waiting to
+   sync**) with **Sync now**, and a **Devices** list. You can sign out another device, **Sign out
+   other devices**, or **Sign out** this device. Profile photos are fetched in the background from
+   the Ocean `avatar_url` (R2/S3-compatible HTTPS image links, max 2 MB) with no credentials sent;
+   initials appear while loading or when there is no photo. The photo refreshes on the next Ocean
+   sign-in.
+6. Sol syncs automatically **every 30 seconds** and after sign-in. The sidebar account row shows the
+   live state (`Synced 4 min ago`, `Syncing…`, `Sync paused`, or `Sign in to sync`). Transient
+   failures keep you signed in and preserve local edits; an expired session signs the device out
+   locally and asks you to sign in again.
+
+Everything in the UI is written for non-technical users: no sync-server addresses, HTTP codes, raw
+connection errors or implementation explanations are shown. Technical failures are mapped to short
+messages such as “Can’t reach sync right now. Check your internet connection and try again.” or
+“Your session ended. Sign in again to keep syncing.”
+
+**Sync server URL:** defaults to `http://127.0.0.1:8000`. Override with the `SOL_BACKEND_URL`
+environment variable (or `sync.backend_override` in tests). For a production-like local backend:
+
+```sh
+cd ../sol-backend
+cp .env.example .env    # set DATABASE_URL, Ocean client id/secret/base URL, APP_URL
+cargo run -- key:generate
+cargo run -- migrate --force
+cargo run -- serve --host 127.0.0.1 --port 8000
+```
+
+Then register `sol://auth/callback` in `AUTH_ALLOWED_REDIRECT_URIS` (default) and register the web
+client in Ocean with redirect URI `http://localhost:8000/auth/ocean/callback`
+(`OCEAN_REDIRECT_URI`).
+
+### Local development without real Ocean credentials
+
+To try the full sign-in/sync/sharing flow locally without registering a real Ocean OAuth client,
+the backend includes a **development-only Ocean stub** at
+`../sol-backend/scripts/dev-ocean.py`. Its browser page offers two demo profiles — **Alex Morgan**
+(`alex@example.com`) and **Sam Rivera** (`sam@example.com`), each with a sample avatar — so two
+Sol profiles or devices on one computer can share pages and edit live. Set `DEV_OCEAN_AUTO=1` to
+auto-approve Alex for scripted runs. Configure the backend `.env` for local testing:
+
+```ini
+APP_URL=http://127.0.0.1:8000
+OCEAN_BASE_URL=http://127.0.0.1:19090
+OCEAN_CLIENT_ID=sol-local-client
+OCEAN_CLIENT_SECRET=sol-local-secret
+OCEAN_REDIRECT_URI=http://127.0.0.1:8000/auth/ocean/callback
+```
+
+Then run `python3 scripts/dev-ocean.py` alongside the backend server. This stub implements only the
+OAuth endpoints Sol needs and must never be used in production. To test with two accounts on one
+Linux desktop, launch a second Sol profile with a separate data directory (for example
+`XDG_DATA_HOME=/tmp/sol-sam ~/.local/bin/sol`).
+
+## Sharing pages, page groups & live collaboration
+
+Signed-in accounts can invite other internal Sol accounts to pages and page groups and edit
+accepted shared pages together in real time. Only existing Sol accounts can be invited:
+
+1. Open any of your own pages and press the **Share** icon in its toolbar, or press the **Share**
+   icon on a page group in the sidebar. Type a name or email and pick one of the matching Sol
+   accounts from the suggestions, then press **Send invite**. Unknown email addresses are rejected
+   with *No Sol account matches that person.* and nothing is stored.
+2. Sending an invite creates a **pending** invitation. The owner's dialog lists the person as
+   *Invitation pending* with a **Cancel invitation** action; the recipient sees an **Invitations**
+   section in the sidebar with **Accept** and **Decline** buttons and the sender's name (plus the
+   page count for a group). Nothing appears under **Shared with me** and no collaborative endpoint
+   grants access until the recipient presses **Accept**. Declining removes the invitation.
+3. **Pages** dialog: once accepted, the person can open and edit that one page. **Group** dialog:
+   once accepted, the person can open and edit **every page in the group**, including pages added
+   later — no need to share each page manually. Moving a page out of the group removes group-based
+   access automatically. A page dialog also notes when a page belongs to a shared group. The owner
+   sees the row refresh to *Has access* and can revoke it at any time with **Revoke access**.
+4. Recipients see **Shared with me** in the sidebar with accepted shared groups (and their pages)
+   plus any individually shared pages, attributed to the owner. Revoked or deleted access
+   disappears and an open shared page closes with a calm notice on the next poll.
+5. Opening a shared page (or opening your own shared page) starts a live session. A compact
+   **Live** avatar cluster in the page header opens a **Who's here** popover listing each person
+   and what they are doing (typing/editing the title or body, or viewing) with a clean quoted
+   snippet. On the page itself, colored name flags sit on the paragraph/list item being edited with
+   subtle tinted rails, true inline selection highlights and colored caret bars; in Edit mode the
+   title/body fields show remote selection highlights, caret bars and field flags. Edits appear on
+   other open copies within about a second via short polling; there is no WebSocket server to
+   configure.
+6. **Only the owner can delete a page.** Shared views omit pin/share/delete controls and show
+   *Only {owner} can delete this page*; the backend also returns 403 if a recipient tries to delete
+   through the collaboration endpoint, and ordinary sync can only modify the caller's own records.
+   The owner's Delete button writes a normal sync tombstone and pushes it right away, ending active
+   shared sessions.
+
+Sharing metadata is stored in the backend (`resource_shares`) and live presence in
+`collab_presences`. Shared pages are not copied into the recipient's `store.json`; their drafts stay
+in memory for the open window while the owner's page remains the canonical synced record. Live
+edits use a base-checked push per field: if the server text changed since the last poll, the server
+returns `conflict_body`/`conflict_title` with the current text and Sol retries its local edit on the
+next poll. Presence expires after about 10 seconds without a poll.
+
+## Local data
+
+| File | Contents |
+| --- | --- |
+| `store.json` | Notes, to-dos, alarms, groups and settings — the local-first source of truth. |
+| `store.json.bak` | Backup created when `store.json` is corrupt or from a newer schema. |
+| `sync.json` | Account session (device token, profile, token expiry), device id, workspace owner, pull cursor, UUID↔local-id mappings, and last known server baseline including tombstones. Written atomically; `0600` permissions on Unix. `sync.json.bak` keeps a corrupt copy. |
+
+`sync.json` is separate from `store.json` so the workspace stays fully usable if the account file is
+missing or corrupt. Signing out clears the session/token but keeps the workspace mappings and owner
+key so signing back into the same backend account resumes syncing without re-uploading everything
+with new ids. Signing into a different account resets the sync metadata; local data stays on disk
+and is uploaded to the new account. Backend `DELETE /api/account` removes the server account,
+tokens and synced records.
+
+## What syncs
+
+Every entity is addressed by a client-generated UUID (kept in `sync.json`; Sol's local numeric ids
+never leave the device) and a kind: `note`, `todo`, `alarm`, `page_group`, `todo_group`,
+`alarm_group`, and a singleton `settings` record.
+
+- Notes: title, body, pinned, created/updated times, group id, manual order.
+- To-dos: title, done, priority, created/completed times, group id, list position.
+- Alarms: label, hour/minute, priority, weekly repeat mask, once/start date, enabled, snooze
+  instant, created time, group id, list position.
+- Groups: name, collapsed, created time, list position.
+- Settings: theme, alarm volume, muted, open-at-startup, keep-alarms-running-when-closed, to-do
+  sort mode.
+
+Relationships use remote group UUIDs. Deletions become tombstones (`deleted: true`, `data: null`).
+
+## How an incremental sync works
+
+1. **Plan (local):** Sol builds a canonical snapshot of the local store, reusing each entity's UUID
+   mapping. Compared with the last known `base` records, new/changed entities become upserts and
+   entities missing locally become deletes. Each change carries `base_rev` and an `updated_at`
+   timestamp anchored to the server clock offset from the previous response. Up to 100 changes go
+   in one request; remaining batches follow immediately while automatic sync is on.
+2. **First sync for an account:** Sol sends a **pull-only** request (no changes) before uploading.
+   If the account already has data and this device is a pristine fresh install (only the Welcome
+   page), the local welcome page is replaced by the account's data. If the device has real local
+   data, it is merged after the pull and then uploaded. This prevents duplicate Welcome pages on a
+   new device while preserving offline work.
+3. **Worker (off-blocking):** a background thread calls `POST /api/sync` (and up to 100 follow-up
+   pull pages while `has_more` is true) using the same TLS setup as the updater (rustls on
+   Linux, Schannel on Windows). UI edits continue on the main thread in the meantime.
+4. **Apply (UI thread):** accepted revisions update the baseline; pulled changes from other
+   devices are applied to `store.json` (creating local numeric ids through mappings), tombstones
+   remove local entities/groups and ungroup orphaned items, conflicts overwrite the local loser
+   with the server winner, and note drafts/selection/editors are refreshed safely. Own-device
+   entries in the pull log only advance the baseline, so an edit made while the request was in
+   flight is never rolled back — it is queued for the next request. Local edits always autosave.
+5. **Cursor + state:** `sync.json` stores the new cursor, mappings, baseline and server clock
+   offset; `last_sync_ms` drives “Synced 4 min ago”. Next automatic sync is scheduled 30 seconds
+   later with a Rune logical-clock wake (`WAKE_SYNC`). Failures retry after 15 seconds while signed
+   in; manual **Sync now** reports the result immediately.
+
+### Conflict policy
+
+The backend serializes sync writes per account with a row lock. For each incoming record:
+
+- It wins when `(updated_at, device_id)` is lexicographically greater than or equal to the stored
+  record's tuple. Equal timestamps are broken deterministically by the larger device id.
+- Otherwise it is rejected and the current stored record is returned in `conflicts`; Sol replaces
+  its local copy with the server winner.
+- Deletions compete in the same ordering, so a stale update cannot resurrect a deleted record and
+  a newer update can restore one. A stale write cannot overwrite a newer edit.
+
+This is intentionally simple, deterministic last-write-wins per entity — not a CRDT or merge of
+concurrent note bodies. Edits to different entities sync independently. Shared pages use the live
+collaboration endpoint described above with per-field base checks so remote edits update open
+copies in under a second; accepted live edits are written to the same sync records/change log.
+
+### Auth, tokens and security
+
+- Sol is a public OAuth client for the backend: PKCE S256 verifier/challenge stays on the device;
+  the backend holds the Ocean client secret and performs the Ocean code exchange server-side.
+- Ocean is the default identity provider (`AUTH_PROVIDER=ocean`); accounts are provisioned by
+  Ocean identity (`provider`, `provider_user_id`) and profile fields refresh on every sign-in.
+- One-time exchange codes are stored hashed with a short expiry and are consumed atomically. API
+  bearer tokens are 64-character random strings stored **hashed** (SHA-256) with a 90-day TTL.
+- On a 401 Sol tries one `POST /api/auth/refresh` rotation (backend allows refresh for valid tokens
+  and up to 30 days after expiry), keeps the rotated token even if the retried request fails, and
+  signs out locally if refresh is rejected. In practice a device that syncs at least once every
+  ~120 days stays signed in indefinitely; otherwise it asks you to sign in again. Signing out,
+  revoking the device, or deleting the account ends it immediately.
+- `POST /api/auth/logout` revokes the current token; `logout-all` and session list/revoke endpoints
+  exist on the backend. Sign out in Sol clears the local session immediately and best-effort
+  revokes the server token.
+- The device token is stored in `sync.json` (owner-only on Unix). It is not stored in `store.json`
+  and is never sent anywhere except the configured sync backend.
+- Redirect URIs for desktop deep links are allowlisted (`AUTH_ALLOWED_REDIRECT_URIS`, default
+  `sol://auth/callback`). Only Ocean credentials in backend environment variables are secret.
+- Sharing and collaboration endpoints require the same bearer token. A share grants page access
+  only to its linked Ocean account/email; revoking it takes effect on the next poll. Only the owner
+  can delete a shared page or remove shares. Content is encrypted in transit in production (HTTPS)
+  but not end-to-end encrypted on the backend.
+
+### URL scheme registration (`sol://`)
+
+Browser callbacks return to `sol://auth/callback?code=…&state=…`:
+
+- **Windows:** `rune-notify` / Rune register the `sol://` protocol under
+  `HKCU\Software\Classes\sol` when Sol starts, and the installer removes it on uninstall. Links
+  launch Sol (or hand off via `rune::single_instance` to the running/tray process) and reach
+  `on_open_url`, which routes auth callbacks to the pending sign-in and keeps notification clicks
+  working as before.
+- **Linux:** `scripts/install-linux.sh` and the AppImage desktop entry set `Exec=sol %u` and
+  `MimeType=x-scheme-handler/sol;`; the install script also calls
+  `xdg-mime default sol.desktop x-scheme-handler/sol`. Re-run the installer (or AppImage
+  integration) after upgrading from a build without `%u` to enable callbacks.
+
+## Backend contract (summary)
+
+Full request/response examples, database tables and deployment steps are in
+`../sol-backend/README.md`.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/health`, `/api/auth/providers` | public | Health + provider discovery (`ocean` default). |
+| `POST` | `/api/auth/ocean/start` | public | Create sign-in attempt; returns browser `authorize_url`. |
+| `GET` | `/auth/ocean/redirect/{attempt}` | public | Redirect browser to Ocean. |
+| `GET` | `/auth/ocean/callback` | public | Ocean callback → `sol://auth/callback?code=…&state=…`. |
+| `POST` | `/api/auth/token` | public | Exchange one-time code + PKCE verifier for API token. |
+| `POST` | `/api/auth/refresh` | bearer | Rotate token (valid or within expiry grace). |
+| `GET`/`PATCH`/`DELETE` | `/api/account` | bearer | Profile + sync summary / rename / delete account. |
+| `POST` | `/api/auth/logout`, `/api/auth/logout-all` | bearer | Revoke current / all tokens. |
+| `GET`/`DELETE` | `/api/auth/sessions[/{id}]` | bearer | List / revoke device sessions. |
+| `POST` | `/api/sync` | bearer | Push ≤100 changes, pull up to 500 changes after cursor. |
+| `GET` | `/api/sync/status` | bearer | Cursor + live record counts. |
+| `GET` | `/api/users/search?q=` | bearer | Search internal Sol accounts by name or email (case-insensitive, up to 8, excludes yourself) for invite suggestions. |
+| `GET` | `/api/shares/{kind}/{resource_id}` | bearer | List invitations/access for your `page` or `group`, each with `status` (`pending` or `accepted`). |
+| `POST` | `/api/shares` | bearer | Invite an existing Sol account to a page/group (`{kind, resource_id, email}`); creates a pending invitation; unknown email → 422. |
+| `DELETE` | `/api/shares/{id}` | bearer | Owner-only: cancel a pending invitation or revoke an accepted share. |
+| `GET` | `/api/shared` | bearer | Accepted shared-with-me groups/pages (group pages derived automatically), accepted shared-by-me ids, and the caller's pending `invitations`. |
+| `POST` | `/api/invitations/{id}/accept` | bearer | Recipient-only: accept a pending invitation; access starts now. |
+| `POST` | `/api/invitations/{id}/decline` | bearer | Recipient-only: decline and remove a pending invitation. |
+| `POST` | `/api/collab/pages/{page_id}` | bearer | Presence + base-checked title/body push + current page/presence response. |
+| `DELETE` | `/api/collab/pages/{page_id}?owner_user_id={id}` | bearer | Owner-only page delete (403 for recipients). |
+
+Backend persistence: PostgreSQL tables `users`, `auth_identities`, `auth_attempts`, `api_tokens`,
+`sync_records` (latest state per `(user_id, kind, record_id)`, including tombstones),
+`sync_changes` (append-only change log whose id is the pull cursor), `resource_shares` (page/group
+invitations and accepted shares by owner, resource, recipient email/user and `status`) and
+`collab_presences` (per-device live presence, pruned after ~10 seconds), all cascading from `users`.
+
+## Verification
+
+- Backend (`../sol-backend`): `cargo test` (19 feature tests across auth/api/sync/**collab**/welcome,
+  including 3 tests for internal search, invitations/accept/decline/revoke, group auto-share and
+  live collaboration) and `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
+  was built locally with Podman and smoke-tested against a fresh PostgreSQL database (migrations,
+  `/api/health`, `/up`, welcome page + assets, auth providers, 401 on protected routes, non-root
+  UID 10001 and graceful shutdown); both Compose files validate.
+- Sol unit tests in `src/sync.rs` (PKCE RFC vector, callback parsing, friendly error mapping,
+  session list parsing, planning, apply/group/tombstone mapping, order-independent bulk pulls,
+  own-device concurrent edit preservation, conflicts, pristine replacement, sync state
+  storage/permissions/corruption).
+- Headless integration tests in `tests/sync_account.rs` with a mock Sol backend covering the Account
+  window (welcome/browser/error states with no technical copy), PKCE sign-in/cancel/state-mismatch,
+  profile + device list, signing out other devices, sign-out, first pull then upload, UUID mappings
+  + group references, 30-second interval pull, remote edit/tombstone, token refresh, session expiry,
+  transient sync failure UI with friendly copy, and local-first preservation of data.
+- Mock-backend sharing/invitation/collaboration integration tests in `tests/share_collab.rs`:
+  owner searches by name and email with suggestions, unknown accounts are rejected, pending
+  invitations can be cancelled by the owner, the recipient declines one invitation and accepts
+  another (access starts only after acceptance, and a group brings in every page including pages
+  added later), owner dialog refreshes to *Has access*, accepted group and page access can be
+  revoked, and live sessions cover presence/typing/cursor snippets, two-way edits into drafts and
+  the owner's local store, revoking access while a page is open, and no delete controls for
+  recipients.
+- `scripts/verify.sh` renders the Account window states (`account`, `account-signin`,
+  `account-browser`), the compact Settings account card (`settings-account`), the group Share dialog
+  with pending/accepted rows (`sharing`), name/email suggestions (`sharing-search`), sidebar
+  Invitations (`invitations`), double-click rearrange controls (`arrange`), shared Preview
+  (`shared-page`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
+  plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`); it checks
+  1339 tree assertions across 28 scenes (40 scene snapshots + 4 flows = 44 PNGs).
+- A one-off local compatibility run started the real Laravel for Rust backend (PostgreSQL 18 +
+  local Ocean stub), completed Ocean sign-in/PKCE through Sol's `sync` client functions, uploaded,
+  edited, pulled across two simulated devices (including group mappings, alarm deletion, list order
+  and settings), and verified logout revocation. The backend source now lives in its own local git
+  repository with an `origin` remote pointing at `AntlersLabs/sol-backend` and Docker/Dokploy
+  manifests, but has not been pushed or deployed.

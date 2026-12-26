@@ -34,6 +34,14 @@ pub enum Icon {
     Flag,
     Inbox,
     Sparkles,
+    Cloud,
+    Sync,
+    Share,
+    Device,
+    ListBullet,
+    ListNumbered,
+    Quote,
+    Keyboard,
 }
 
 impl Icon {
@@ -93,6 +101,26 @@ impl Icon {
             Icon::Sparkles => {
                 "M10 2.8 L11.5 7.2 L16 8.8 L11.5 10.4 L10 14.8 L8.5 10.4 L4 8.8 L8.5 7.2 Z M15.5 13.5 L16.2 15.3 L18 16 L16.2 16.7 L15.5 18.5 L14.8 16.7 L13 16 L14.8 15.3 Z"
             }
+            Icon::Cloud => {
+                "M5.4 15.2 H15.1 A3.1 3.1 0 0 0 15.8 9.1 A5.2 5.2 0 0 0 5.9 7.8 A3.8 3.8 0 0 0 5.4 15.2 Z"
+            }
+            Icon::Sync => {
+                "M16 7.2 A6.4 6.4 0 0 0 4.8 6.2 L3.6 7.8 M3.6 4.6 V7.8 H6.8 M4 12.8 A6.4 6.4 0 0 0 15.2 13.8 L16.4 12.2 M16.4 15.4 V12.2 H13.2"
+            }
+            Icon::Share => "M10 12.8 V3.2 M6.4 6.8 L10 3.2 L13.6 6.8 M4.5 11.2 V16.6 H15.5 V11.2",
+            Icon::Device => "M3.5 4.5 H16.5 V13.5 H3.5 Z M8 16.5 H12 M10 13.5 V16.5",
+            Icon::ListBullet => {
+                "M4 5.4 A0.8 0.8 0 1 0 4 7 A0.8 0.8 0 1 0 4 5.4 M8 6.2 H16 M4 9.2 A0.8 0.8 0 1 0 4 10.8 A0.8 0.8 0 1 0 4 9.2 M8 10 H16 M4 13 A0.8 0.8 0 1 0 4 14.6 A0.8 0.8 0 1 0 4 13 M8 13.8 H16"
+            }
+            Icon::ListNumbered => {
+                "M3.2 4.7 H4.1 V7.6 M3.1 7.6 H4.9 M3.2 10.1 C3.2 9.5 3.9 9.2 4.5 9.4 C5.1 9.7 5.1 10.4 4.5 11 L3.2 12.5 H5 M3.1 14.3 C4.2 13.9 5 14.3 5 15 C5 15.8 4.2 16.1 3.1 15.7 M8 6.2 H16 M8 10 H16 M8 15 H16"
+            }
+            Icon::Quote => {
+                "M5.2 7.4 C4 8.1 3.4 9 3.4 10.3 V13 H6.6 V10 H4.9 C4.9 9.2 5.3 8.6 6.1 8.2 Z M12.2 7.4 C11 8.1 10.4 9 10.4 10.3 V13 H13.6 V10 H11.9 C11.9 9.2 12.3 8.6 13.1 8.2 Z"
+            }
+            Icon::Keyboard => {
+                "M2.8 5.8 H17.2 V14.2 H2.8 Z M5.2 8.4 H6.2 M8.2 8.4 H9.2 M11.2 8.4 H12.2 M14.2 8.4 H15.2 M5.6 11.3 H14.4"
+            }
         }
     }
 }
@@ -143,6 +171,14 @@ mod tests {
             Icon::Flag,
             Icon::Inbox,
             Icon::Sparkles,
+            Icon::Cloud,
+            Icon::Sync,
+            Icon::Share,
+            Icon::Device,
+            Icon::ListBullet,
+            Icon::ListNumbered,
+            Icon::Quote,
+            Icon::Keyboard,
         ];
         for kind in all {
             let path = kind.path();

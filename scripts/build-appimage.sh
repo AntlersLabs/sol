@@ -60,13 +60,14 @@ Type=Application
 Name=Sol
 GenericName=Notes, to-dos and alarms
 Comment=A Notion-like workspace for notes, to-dos and priority alarms
-Exec=sol
+Exec=sol %u
 Icon=sol
 Terminal=false
 Categories=Office;
 StartupNotify=true
 StartupWMClass=sol
 Keywords=notes;todos;alarms;workspace;notion;
+MimeType=x-scheme-handler/sol;
 X-AppImage-Version=${VERSION}
 EOF
 install -m 0644 "$APPDIR/sol.desktop" "$APPDIR/usr/share/applications/sol.desktop"

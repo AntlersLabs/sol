@@ -3,13 +3,16 @@
 use chrono::{NaiveDate, Weekday};
 use rune::{App, AppSpec, CloseResponse, KeyEvent, Tx};
 
-use crate::app::{Ring, Section, State, UpdatePhase};
+use crate::app::{PendingAuth, Ring, Section, State, SyncPhase, UpdatePhase};
 use crate::model::{GroupKind, Priority, Store, ThemePref};
 use crate::views;
 
 /// Windows toast protocol activation: a click on an action opens
 /// `sol://notification/<id>?rune.action=...`; turn it back into a notification click.
 fn on_open_url(s: &mut State, url: &str, _tx: &mut Tx) {
+    if s.handle_auth_callback(url) {
+        return;
+    }
     if let Some(click) = rune_notify::click_from_url(url) {
         s.handle_notification_click(&click);
     }
@@ -45,6 +48,7 @@ fn on_reopen(s: &mut State, _visible: bool, _tx: &mut Tx) -> bool {
 fn page(s: &mut State, section: Section) {
     s.set_section(section);
     s.settings_open = false;
+    s.account_open = false;
     s.alarm_editor = None;
     s.todo_edit = None;
     s.toast = None;
@@ -190,6 +194,350 @@ fn scene_settings_light(s: &mut State) {
     s.store.settings.theme = ThemePref::Light;
 }
 
+fn seed_demo_account(s: &mut State) {
+    let now = s.now_ms();
+    s.sync.data.device_id = "demo-device".into();
+    s.sync.data.server_url = crate::sync::DEFAULT_BACKEND_URL.into();
+    s.sync.data.session = Some(crate::sync::Session {
+        token: "demo-token".into(),
+        expires_at: "2027-03-26T00:00:00Z".into(),
+        user: crate::sync::AccountProfile {
+            id: 1,
+            name: "Jane Doe".into(),
+            email: "jane@example.com".into(),
+            avatar_url: None,
+        },
+    });
+    s.sync.data.last_sync_ms = Some(now - 4 * 60 * 1000);
+    s.sync.data.workspace.owner = Some("demo#1".into());
+    s.sync.data.workspace.initialized = true;
+    s.sync.data.workspace.cursor = 42;
+}
+
+fn demo_device(id: i64, name: &str, current: bool) -> crate::sync::AccountSession {
+    crate::sync::AccountSession {
+        id,
+        name: name.into(),
+        device_id: None,
+        current,
+        last_used_at: None,
+        expires_at: None,
+        created_at: None,
+    }
+}
+
+fn scene_settings_account(s: &mut State) {
+    scene_settings(s);
+    seed_demo_account(s);
+    s.toast = None;
+}
+
+fn scene_account(s: &mut State) {
+    page(s, Section::Notes);
+    seed_demo_account(s);
+    s.sync.sessions = vec![
+        demo_device(1, "Sol on this computer", true),
+        demo_device(2, "Sol on Work Laptop", false),
+    ];
+    s.sync.sessions_loaded = true;
+    s.account_open = true;
+    s.settings_open = false;
+    s.toast = None;
+}
+
+fn scene_account_signin(s: &mut State) {
+    page(s, Section::Notes);
+    s.account_open = true;
+    s.settings_open = false;
+    s.toast = None;
+}
+
+fn scene_account_browser(s: &mut State) {
+    page(s, Section::Notes);
+    s.sync.phase = Some(SyncPhase::AwaitingBrowser);
+    s.sync.pending_auth = Some(PendingAuth {
+        state: "demo-state".into(),
+        verifier: "demo-verifier".into(),
+        base_url: crate::sync::DEFAULT_BACKEND_URL.into(),
+    });
+    s.account_open = true;
+    s.settings_open = false;
+    s.toast = None;
+}
+
+fn scene_sharing(s: &mut State) {
+    page(s, Section::Notes);
+    seed_demo_account(s);
+    let now = s.now_ms();
+    let launch = s.store.add_page_group(now, "Launch");
+    s.store.move_note_to_group(2, Some(launch));
+    s.store.move_note_to_group(3, Some(launch));
+    s.store.set_page_group_collapsed(launch, false);
+    const GROUP_ID: &str = "44444444-4444-4444-8444-444444444444";
+    s.sync
+        .data
+        .workspace
+        .mappings
+        .insert(format!("page_group:{GROUP_ID}"), launch);
+    s.shared.workspace.by_me.groups.push(GROUP_ID.into());
+    s.shared.workspace_loaded = true;
+    s.shared.next_workspace_fetch = Some(9999.0);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    s.shared.dialog = Some(crate::sharing::ShareDialog {
+        kind: crate::sharing::ShareKind::Group,
+        local_id: launch,
+        resource_id: GROUP_ID.into(),
+        title: "Launch".into(),
+        query: rune::TextEdit::new(""),
+        selected_user: None,
+        suggestions: Vec::new(),
+        searching: false,
+        search_error: None,
+        shares: vec![
+            crate::sync::ShareRecord {
+                id: 1,
+                kind: "group".into(),
+                resource_id: GROUP_ID.into(),
+                email: "sam@example.com".into(),
+                name: Some("Sam Rivera".into()),
+                linked: true,
+                status: "accepted".into(),
+            },
+            crate::sync::ShareRecord {
+                id: 2,
+                kind: "group".into(),
+                resource_id: GROUP_ID.into(),
+                email: "jordan@example.com".into(),
+                name: Some("Jordan Lee".into()),
+                linked: true,
+                status: "pending".into(),
+            },
+            crate::sync::ShareRecord {
+                id: 3,
+                kind: "group".into(),
+                resource_id: GROUP_ID.into(),
+                email: "riley@example.com".into(),
+                name: Some("Riley Chen".into()),
+                linked: true,
+                status: "accepted".into(),
+            },
+        ],
+        loading: false,
+        loaded: true,
+        submitting: false,
+        removing: None,
+        error: None,
+        notice: None,
+    });
+    s.toast = None;
+}
+
+fn scene_sharing_search(s: &mut State) {
+    scene_sharing(s);
+    if let Some(dialog) = s.shared.dialog.as_mut() {
+        dialog.query.replace_text("sam");
+        dialog.searching = false;
+        dialog.suggestions = vec![
+            crate::sync::DirectoryUser {
+                id: 9,
+                name: "Sam Patel".into(),
+                email: "sam.patel@example.com".into(),
+                avatar_url: None,
+            },
+            crate::sync::DirectoryUser {
+                id: 12,
+                name: "Samantha Ortiz".into(),
+                email: "samantha@example.com".into(),
+                avatar_url: None,
+            },
+        ];
+        dialog.notice = None;
+    }
+}
+
+fn scene_invitations(s: &mut State) {
+    page(s, Section::Notes);
+    seed_demo_account(s);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    s.shared.workspace_loaded = true;
+    s.shared.next_workspace_fetch = Some(9999.0);
+    s.shared.workspace.invitations = vec![
+        crate::sync::InvitationRecord {
+            id: 21,
+            owner_user_id: 7,
+            kind: "group".into(),
+            resource_id: "44444444-4444-4444-8444-444444444444".into(),
+            owner_name: "Alex Morgan".into(),
+            owner_email: "alex@example.com".into(),
+            title: "Launch".into(),
+            page_count: 3,
+        },
+        crate::sync::InvitationRecord {
+            id: 22,
+            owner_user_id: 8,
+            kind: "page".into(),
+            resource_id: "55555555-5555-4555-8555-555555555555".into(),
+            owner_name: "Sam Rivera".into(),
+            owner_email: "sam@example.com".into(),
+            title: "Roadmap notes".into(),
+            page_count: 1,
+        },
+    ];
+    s.toast = None;
+}
+
+fn scene_arrange(s: &mut State) {
+    scene_groups(s);
+    let work = s.store.groups.first().map(|group| group.id);
+    if let Some(work) = work
+        && let Some(first) = s.store.notes_in_group(Some(work)).first()
+    {
+        let page = first.id;
+        s.sidebar_arrange = Some(crate::app::ArrangeItem::Page(page));
+    }
+}
+
+fn scene_shared_page(s: &mut State) {
+    page(s, Section::Notes);
+    seed_demo_account(s);
+    let now = s.now_ms();
+    const OWNER_ID: i64 = 7;
+    const GROUP_ID: &str = "44444444-4444-4444-8444-444444444444";
+    const PAGE_ID: &str = "55555555-5555-4555-8555-555555555555";
+    const SECOND_ID: &str = "66666666-6666-4666-8666-666666666666";
+    let title = "Launch checklist".to_string();
+    let body = "Everything we need to do before launch.
+
+- Confirm **Ocean** sign-in
+- Share the *Launch* group
+- Review notes together
+
+This page updates live while we work."
+        .to_string();
+    let cursor = body.find("Review notes").unwrap_or(0) as i64;
+    let selection_end = cursor + "Review notes".len() as i64;
+    let second_title = "Release notes".to_string();
+    let second_body = "Draft the release announcement together.".to_string();
+    s.selected_note = None;
+    s.selected_shared = Some(crate::sharing::SharedKey {
+        owner_user_id: OWNER_ID,
+        page_id: PAGE_ID.into(),
+    });
+    s.note_preview = true;
+    s.shared.workspace_loaded = true;
+    s.shared.next_workspace_fetch = Some(9999.0);
+    s.shared.workspace.with_me.groups = vec![crate::sync::SharedGroup {
+        owner_user_id: OWNER_ID,
+        owner_name: "Alex Morgan".into(),
+        owner_email: "alex@ocean.dev".into(),
+        group_id: GROUP_ID.into(),
+        name: "Launch".into(),
+        collapsed: false,
+        created_ms: now - 86_400_000,
+    }];
+    s.shared.workspace.with_me.pages = vec![
+        crate::sync::SharedPage {
+            owner_user_id: OWNER_ID,
+            owner_name: "Alex Morgan".into(),
+            owner_email: "alex@ocean.dev".into(),
+            page_id: PAGE_ID.into(),
+            group_id: Some(GROUP_ID.into()),
+            shared_via_group: true,
+            title: title.clone(),
+            body: body.clone(),
+            pinned: false,
+            created_ms: now - 86_400_000,
+            updated_ms: now - 42_000,
+            order: 0,
+        },
+        crate::sync::SharedPage {
+            owner_user_id: OWNER_ID,
+            owner_name: "Alex Morgan".into(),
+            owner_email: "alex@ocean.dev".into(),
+            page_id: SECOND_ID.into(),
+            group_id: Some(GROUP_ID.into()),
+            shared_via_group: true,
+            title: second_title,
+            body: second_body,
+            pinned: false,
+            created_ms: now - 86_400_000,
+            updated_ms: now - 360_000,
+            order: 1,
+        },
+    ];
+    s.shared.draft = Some(crate::sharing::SharedDraft {
+        title: rune::TextEdit::new(title.clone()),
+        body: rune::TextEdit::new(body.clone()),
+    });
+    s.shared.collab = Some(crate::sharing::CollabSession {
+        key: crate::sharing::SharedKey {
+            owner_user_id: OWNER_ID,
+            page_id: PAGE_ID.into(),
+        },
+        owner_name: "Alex Morgan".into(),
+        owner_email: "alex@ocean.dev".into(),
+        local_note: None,
+        shared_via_group: true,
+        can_delete: false,
+        rev: 4,
+        title_base: title.clone(),
+        body_base: body.clone(),
+        opened_title: title.clone(),
+        opened_body: body.clone(),
+        presence: vec![
+            crate::sync::CollabPresence {
+                user_id: OWNER_ID,
+                name: "Alex Morgan".into(),
+                email: "alex@ocean.dev".into(),
+                device_id: "alex-laptop".into(),
+                field: Some("body".into()),
+                typing: true,
+                cursor: Some(cursor),
+                selection_end: Some(selection_end),
+            },
+            crate::sync::CollabPresence {
+                user_id: 9,
+                name: "Sam Rivera".into(),
+                email: "sam@ocean.dev".into(),
+                device_id: "sam-desktop".into(),
+                field: Some("title".into()),
+                typing: false,
+                cursor: Some(title.len() as i64),
+                selection_end: Some(title.len() as i64),
+            },
+        ],
+        status: crate::sharing::CollabStatus::Live,
+        error: None,
+        last_activity_clock: 0.0,
+        last_title_seen: title,
+        last_body_seen: body,
+        last_field: Some("body".into()),
+        needs_base: false,
+        in_flight: false,
+        next_poll_at: 9999.0,
+        generation: 0,
+        rx: None,
+    });
+    s.toast = None;
+}
+
+fn scene_format_shortcuts(s: &mut State) {
+    scene_notes_edit(s);
+    s.format_shortcuts_open = true;
+}
+
+fn scene_shared_people(s: &mut State) {
+    scene_shared_page(s);
+    s.shared.people_open = true;
+}
+
+fn scene_shared_edit(s: &mut State) {
+    scene_shared_page(s);
+    s.note_preview = false;
+}
+
 fn scene_empty(s: &mut State) {
     s.store = Store::empty();
     s.note_drafts.clear();
@@ -199,6 +547,7 @@ fn scene_empty(s: &mut State) {
     s.todo_filter = crate::model::TodoFilter::Active;
     s.alarm_editor = None;
     s.settings_open = false;
+    s.account_open = false;
     s.todo_edit = None;
     s.ring = None;
     s.engine.stop();
@@ -234,6 +583,7 @@ fn enter_ring(s: &mut State, priority: Priority) {
     }
     s.section = Section::Alarms;
     s.settings_open = false;
+    s.account_open = false;
     s.alarm_editor = None;
     s.todo_edit = None;
     s.toast = None;
@@ -273,16 +623,16 @@ fn scene_update_available(s: &mut State) {
     scene_notes(s);
     let platform = crate::updater::Platform::current();
     let asset_name = match platform {
-        crate::updater::Platform::WindowsExe => "Sol-0.6.0-Windows-x64.exe",
-        crate::updater::Platform::LinuxAppImage => "Sol-0.6.0-x86_64.AppImage",
-        crate::updater::Platform::LinuxBinary => "Sol-0.6.0-x86_64-linux",
+        crate::updater::Platform::WindowsExe => "Sol-0.7.0-Windows-x64.exe",
+        crate::updater::Platform::LinuxAppImage => "Sol-0.7.0-x86_64.AppImage",
+        crate::updater::Platform::LinuxBinary => "Sol-0.7.0-x86_64-linux",
     };
     s.update.info = Some(crate::updater::UpdateInfo {
-        tag: "v0.6.0".into(),
-        version: "0.6.0".into(),
-        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.6.0".into(),
+        tag: "v0.7.0".into(),
+        version: "0.7.0".into(),
+        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.0".into(),
         asset_name: asset_name.into(),
-        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.6.0/asset".into(),
+        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.7.0/asset".into(),
         asset_size: 23_000_000,
         asset_digest: None,
         platform,
@@ -343,6 +693,7 @@ pub type SceneFn = fn(&mut State);
 pub const SCENES: &[(&str, SceneFn)] = &[
     ("notes", scene_notes),
     ("notes-edit", scene_notes_edit),
+    ("format-shortcuts", scene_format_shortcuts),
     ("links", scene_links),
     ("preview", scene_preview),
     ("light", scene_light),
@@ -364,6 +715,17 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("ring-critical", scene_ring_critical),
     ("settings", scene_settings),
     ("settings-light", scene_settings_light),
+    ("settings-account", scene_settings_account),
+    ("account", scene_account),
+    ("account-signin", scene_account_signin),
+    ("account-browser", scene_account_browser),
+    ("sharing", scene_sharing),
+    ("sharing-search", scene_sharing_search),
+    ("invitations", scene_invitations),
+    ("arrange", scene_arrange),
+    ("shared-page", scene_shared_page),
+    ("shared-people", scene_shared_people),
+    ("shared-edit", scene_shared_edit),
     ("update-available", scene_update_available),
     ("settings-update", scene_settings_update),
     ("releases", scene_releases),

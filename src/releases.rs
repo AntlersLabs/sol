@@ -51,6 +51,40 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.0",
+        tag: "v0.6.0",
+        date: "December 26, 2026",
+        title: "Ocean accounts, sync, sharing & invitations",
+        summary: "Sol now signs in with Ocean to sync across devices, invite other Sol accounts to pages and groups, and collaborate live — plus a compact formatting toolbar and double-click sidebar rearranging.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Ocean accounts & local-first sync",
+                items: &[
+                    "Sign in with Ocean from the Account window to sync pages, to-dos, alarms, groups and settings across devices every 30 seconds, with Sync now, profile photo, device sessions and sign out.",
+                    "Sol stays local-first: everything saves to store.json immediately and works offline; sign-in uses a browser callback and keeps the Ocean client secret on the backend.",
+                    "First sync merges cloud data safely before uploading, preserves edits made during a request, refreshes sessions transparently and explains failures in plain language.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Sharing pages, groups & live collaboration",
+                items: &[
+                    "Share any page from its toolbar or a whole group from the sidebar; search other Sol accounts by name or email and send an invitation. Only internal Sol accounts can be invited, and unknown emails are rejected.",
+                    "Invitations appear in the recipient's sidebar with Accept and Decline; access starts only after acceptance. Senders can cancel a pending invitation or revoke accepted access, and group access automatically covers every page in the group, including pages added later.",
+                    "Open accepted shared pages for live presence and collaborative editing: a compact Live avatar cluster opens Who's here, inline flags and caret bars show where people are working, and edits flow within about a second with base-checked conflict handling. Only the owner can delete a shared page.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Editor & sidebar polish",
+                items: &[
+                    "Edit mode now has a compact single-row formatting toolbar grouped by text styles, blocks and lists, including Heading 3, plus an on-demand Formatting shortcuts sheet.",
+                    "Double-click any page or group row in the sidebar to reveal inline up/down/done controls; arrow keys also rearrange, and Escape or Done leaves the mode without cluttering normal rows.",
+                    "Calm flat surfaces, quiet Invitations cards and plain-language errors keep sharing and collaboration easy for non-technical people.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.5.0",
         tag: "v0.5.0",
         date: "December 25, 2026",

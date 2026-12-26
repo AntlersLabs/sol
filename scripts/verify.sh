@@ -34,6 +34,7 @@ snap() {
 echo "==> headless snapshots -> $SHOTS"
 snap notes notes-dark.png
 snap notes-edit notes-edit.png
+snap format-shortcuts format-shortcuts.png
 snap links links-dark.png
 snap preview notes-preview.png
 snap light notes-light.png
@@ -56,6 +57,17 @@ snap ring-high ring-high.png
 snap ring-critical ring-critical.png
 snap settings settings-dark.png
 snap settings-light settings-light.png
+snap settings-account settings-account.png
+snap account account.png
+snap account-signin account-signin.png
+snap account-browser account-browser.png
+snap sharing sharing-dark.png
+snap sharing-search sharing-search-dark.png
+snap invitations invitations-dark.png
+snap arrange arrange-dark.png
+snap shared-page shared-page-dark.png
+snap shared-people shared-people-dark.png
+snap shared-edit shared-edit-dark.png
 snap update-available update-available.png
 snap settings-update settings-update.png
 snap releases releases-dark.png
@@ -73,7 +85,7 @@ flow alarms scripts/headless/alarm.json saved flow-alarm.png
 flow ring-high scripts/headless/ring-snooze.json snoozed flow-snoozed.png
 
 echo "==> element trees -> $TREES"
-for scene in notes notes-edit links groups todos todo-groups alarms alarm-groups alarm-editor alarm-calendar settings settings-update update-available releases ring-critical empty; do
+for scene in notes notes-edit format-shortcuts links groups todos todo-groups alarms alarm-groups alarm-editor alarm-calendar settings settings-update settings-account account account-signin account-browser sharing sharing-search invitations arrange shared-page shared-people shared-edit update-available releases ring-critical empty; do
   "$BIN" --scene "$scene" --tree "$TREES/$scene.json" --settle >/dev/null 2>&1
 done
 python3 scripts/check_trees.py "$TREES"

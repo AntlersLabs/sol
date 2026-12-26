@@ -12,7 +12,8 @@
 **Sol is a free, open-source, local-first Notion-style notes, to-do list and alarm app for Windows and Linux — built in Rust on [Rune](https://github.com/anomalyco/rune).**
 
 Sol is a single-window desktop app for **Windows and Linux** that keeps notes, to-dos and alarms in
-one calm, offline workspace — no account, no cloud, no telemetry. It pairs Notion-style Markdown
+one calm workspace — local-first and fully usable offline with no account required and no telemetry,
+plus optional end-to-end sync through an **Ocean** account. It pairs Notion-style Markdown
 pages (formatted **Preview** by default, with a visual **Edit** toolbar and keyboard shortcuts) with
 a checklist page that is a joy to finish, collapsible groups for pages, to-dos and alarms, and real
 alarms whose **priority is something you can hear**: Low, Medium, High and Critical each have their
@@ -22,7 +23,7 @@ own synthesized sound, cadence, loudness and colour.
 
 ![Sol notes app in dark mode — Welcome to Sol page open in formatted Preview](docs/screenshots/notes-dark.png)
 
-| Notes — Preview (default) | Notes — Edit with formatting bar & kbd hints |
+| Notes — Preview (default) | Notes — Edit with compact formatting toolbar |
 | --- | --- |
 | ![Notes preview](docs/screenshots/notes-preview.png) | ![Notes edit mode](docs/screenshots/notes-edit.png) |
 | **To-dos** | **Alarms** |
@@ -33,16 +34,23 @@ own synthesized sound, cadence, loudness and colour.
 | ![Critical alarm ringing](docs/screenshots/ring-critical.png) | ![Update banner](docs/screenshots/update-available.png) |
 | **What's New — release notes & author** | **Settings** |
 | ![What's New tab](docs/screenshots/releases-dark.png) | ![Settings](docs/screenshots/settings-dark.png) |
-| **Page groups** | **Clickable links in Preview** |
-| ![Page groups in the sidebar](docs/screenshots/groups-dark.png) | ![Clickable links in Preview](docs/screenshots/links-dark.png) |
+| **Account window** | **Clickable links in Preview** |
+| ![Account window with Ocean profile, sync status and signed-in devices](docs/screenshots/account.png) | ![Clickable links in Preview](docs/screenshots/links-dark.png) |
+| **Shared page with live presence** | **Share a page or page group** |
+| ![Shared page with inline collaborator flags, colored cursor bars and a compact live cluster](docs/screenshots/shared-page-dark.png) | ![Share group dialog with people who have access](docs/screenshots/sharing-dark.png) |
+| **Page groups** | [Accounts, sharing & local-first sync guide](docs/SYNC.md) |
+| ![Page groups in the sidebar](docs/screenshots/groups-dark.png) | Optional Ocean sign-in, 30-second local-first sync, page sharing, live presence and owner-only delete. |
 
 More renders live in [`docs/screenshots/`](docs/screenshots): light theme, empty states, the alarm
-editor, **the calendar date picker (`alarm-calendar.png`)**, **the Edit toolbar with its `kbd`
-shortcut chips (`notes-edit.png`)**, **page groups in the sidebar (`groups-dark.png`)**, **to-do and
+editor, **the calendar date picker (`alarm-calendar.png`)**, **the compact single-row Edit toolbar
+(`notes-edit.png`) and its on-demand Formatting shortcuts sheet (`format-shortcuts.png`)**, **page
+groups in the sidebar (`groups-dark.png`)**, **to-do and
 alarm groups (`todo-groups-dark.png`, `alarms-groups-dark.png`)**, **clickable links and copyable
 Preview (`links-dark.png`)**, **the What's New release-notes tab (`releases-dark.png`)**, **update
-available banner (`update-available.png`) and update settings (`settings-update.png`)**, snoozed
-state, every ringing priority, settings and scripted flows.
+available banner (`update-available.png`) and update settings (`settings-update.png`)**, **live
+collaboration on a shared page (`shared-page-dark.png`), the “Who’s here” presence popover
+(`shared-people-dark.png`), shared Edit mode (`shared-edit-dark.png`) and the group sharing dialog
+(`sharing-dark.png`)**, snoozed state, every ringing priority, settings and scripted flows.
 
 ## Download
 
@@ -66,23 +74,26 @@ Detailed install steps and building from source are in [Build and run](#build-an
   ungrouped. Search stays flat across every group (even collapsed ones), and the page breadcrumb
   shows the group name. Older store files load with no groups; orphaned group references are
   repaired on load.
-- **Reorder pages and groups:** every sidebar page row (grouped or ungrouped) has up/down arrow
-  buttons to reorder it inside its current group, and every group row has up/down arrow buttons to
-  move the group among the other groups. Pinned pages stay above unpinned ones (reordering never
-  crosses the pinned boundary), the manual order is saved with your data and survives edits, and
-  search results stay flat without reorder controls. Missing order fields in older stores default
-  cleanly.
+- **Reorder pages and groups by double-clicking:** double-click any sidebar page row (grouped or
+  ungrouped) to turn on compact up/down/done controls for that row, or double-click a page group
+  row to reorder the groups. Arrow keys also move the chosen row while rearranging, and Escape,
+  Done or selecting another page leaves the mode. Controls appear only for the chosen row, so the
+  normal sidebar stays uncluttered. Pinned pages stay above unpinned ones (reordering never crosses
+  the pinned boundary), the manual order is saved with your data and survives edits, and search
+  results stay flat without rearrange mode. Missing order fields in older stores default cleanly.
 - **Opens in the formatted Preview by default.** Selecting any existing page shows the rendered page —
   headings, lists, checkboxes, quotes, code blocks and styled inline text — instead of raw Markdown.
   A brand-new empty page opens in **Edit** so you can start typing immediately; the **Edit / Preview**
   tabs (or `Ctrl/Cmd+Shift+P`) switch at any time, and an empty page's Preview offers a **Start writing**
   button.
-- **Edit mode for people who don't know Markdown.** A formatting bar sits above the body in Edit mode
-  with buttons for **Bold**, **Italic**, **Inline code**, **Code block**, **Heading 1**, **Heading 2**,
-  **Bullet list**, **Numbered list**, **Checklist** and **Quote**. Every button shows its glyph and a
-  visible `kbd` keycap chip with its keyboard shortcut, has an accessible name/description/shortcut
-  hint for screen readers, applies to the current selection (or caret line for block styles), returns
-  focus to the body, and toggles the style off when pressed again. No markers need to be memorised.
+- **Edit mode for people who don't know Markdown.** A slim, single-row formatting toolbar sits above
+  the body in Edit mode, grouped quietly by purpose: text styles (**Bold**, **Italic**, **Inline
+  code**), blocks (**Heading 1 / 2 / 3**, **Quote**, **Code block**) and lists (**Bullet list**,
+  **Numbered list**, **Checklist**). The buttons are clean icon-only targets in a single hairline
+  rail — no boxed cards or rows of printed keycaps — with hover tooltips and accessible
+  names/descriptions/shortcut hints for screen readers. Pressing a button (or its shortcut) applies
+  the style to the current selection or caret line, returns focus to the body, and toggles the style
+  off when pressed again.
 - **Formatting keyboard shortcuts** (while the body is focused; `Ctrl` also works as `Cmd` on macOS):
 
   | Shortcut | Style | Shortcut | Block style |
@@ -93,8 +104,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
   | `Ctrl+Shift+E` | Code block | `Ctrl+Shift+9` | Checklist |
   | `Ctrl+Shift+P` | Toggle Preview ↔ Edit (anywhere in Notes) | `Ctrl+Shift+Q` | Quote |
 
-- **Shortcut hints (`kbd`):** each formatting button carries its `kbd` chip, and Preview shows a quiet
-  `Ctrl+Shift+P` keycap hint to switch to Edit.
+- **Shortcuts on demand:** the toolbar's **Shortcuts** button opens a compact two-column
+  **Formatting shortcuts** sheet listing every style with its `kbd` keycap (Text, Lists, Blocks) and
+  closes with Escape-click/outside press or its close button. Hovering any toolbar button shows its
+  shortcut in the tooltip, and Preview still shows a quiet `Ctrl+Shift+P` hint to switch to Edit.
 - **Preview renderer:** a small Markdown subset — `#`, `##`, `###` headings, paragraphs, `---` rules,
   `-`/`*` bullets, `1.` numbered lists, `- [ ]`/`- [x]` checklists, `>` quotes, fenced code blocks, and
   inline `**bold**`, `*italic*`, `` `code` `` including nesting (`***bold italic***`, bold with code).
@@ -219,8 +232,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+4`) shows the bundled release notes for
-  the running build, newest first. Eight releases are bundled: **v0.5.0** (groups for to-dos and
-  alarms, spring transitions, ring glow & rolling digits), **v0.4.2** (clickable links,
+  the running build, newest first. Nine releases are bundled: **v0.6.0** (Ocean accounts and
+  local-first sync, internal invitations, live sharing, compact formatting toolbar and
+  double-click sidebar rearranging), **v0.5.0** (groups for to-dos and alarms, spring transitions,
+  ring glow & rolling digits), **v0.4.2** (clickable links,
   selectable/copyable Preview, scrollable Edit & SignPath signing pipeline), **v0.4.1** (Windows
   update-check TLS fix, reorderable pages & groups), **v0.4.0** (page groups in the sidebar),
   **v0.3.1** (actionable alarm notifications, SOL icon everywhere, clean custom Windows title bar),
@@ -250,6 +265,98 @@ repeats the phrase until you snooze or dismiss.
 | **Critical** | Bright crimson | Alternating rising/falling siren (620 ↔ 1160 Hz, harmonics) | 1.8 s | every 1.5 s | 0.95 |
 
 Priority is never colour-only: every badge, card row and the ring overlay carry a text label.
+
+### Accounts & local-first sync (Ocean)
+- **Optional cloud account, still local-first.** Sol always saves edits to `store.json` on this
+device first; it works completely offline without signing in. Click **Sign in to sync** at the
+bottom of the sidebar (or **Settings → Account → Manage**) to open the dedicated **Account**
+window and sync notes, to-dos, alarms, groups and settings between devices.
+- **Ocean is the default identity provider.** Sol opens Ocean in your system browser using a
+backend-brokered OAuth Authorization Code + PKCE flow. The Ocean client secret stays server-side;
+Sol stores the resulting per-device token in `sync.json` (owner-only permissions on Unix), while
+the backend keeps only its SHA-256 hash. The
+Account window, Ocean sign-in button, provider badge and sidebar/settings sign-in entries use the
+official Ocean mark (`public/favicon.svg` from the Ocean repository, stored as
+`assets/ocean-logo.svg` and rendered to `assets/icons/ocean-256.png`). Sign-in is written for non-technical users: one **Continue with Ocean** button, a clear **Check
+your browser** step, and plain-language errors when something goes wrong — no server addresses or
+raw connection messages. Callbacks return through the registered `sol://auth/callback` deep link.
+- **Profile & device management.** The Account window shows your Ocean profile photo when one is
+set (fetched without credentials from the Ocean `avatar_url`, including R2/S3-compatible HTTPS
+links; initials are the fallback), name, email, Ocean badge, a friendly sync status (All caught up /
+Syncing… / Sync paused) with **Sync now**, and a **Devices** list. You can sign out another device
+individually, **Sign out other devices**, or **Sign out** this device; Settings keeps only a compact
+account summary with a **Manage** / **Sign in** button.
+- **Laravel for Rust backend + external PostgreSQL.** The backend lives beside this repository in
+[`../sol-backend`](../sol-backend) (`/home/exeis10/Work/Code/rust/sol-backend`), not inside the Sol
+repo. It provisions accounts by Ocean identity, manages hashed API tokens, refresh/session
+revocation and account deletion, and stores per-account sync records and a change log in an
+external PostgreSQL database (`DATABASE_URL`).
+- **Interval incremental sync.** While signed in, Sol syncs every **30 seconds** and immediately
+after sign-in, plus manual **Sync now**. Each entity is addressed by a stable client UUID mapped to
+its local Sol id; only changed/new/deleted records are sent (up to 100 per request), and remote
+changes are pulled incrementally after a cursor (500 per page). Deletions are tombstones.
+- **Safe first sync & conflict handling.** The first sync with an account is pull-only so existing
+account data is merged before local data uploads; a pristine Welcome-only install is replaced by
+existing cloud data instead of duplicating the welcome page. Last-write-wins per record uses
+`(updated_at, device_id)` with deterministic tie-breaking, while edits made during an in-flight
+request are preserved for the next batch. Token expiry triggers one transparent refresh and retry;
+transient failures keep local edits and the session, while a hard session expiry asks you to sign
+in again and keeps sync metadata for the same account.
+- **In-app feedback.** The sidebar account row and Account window show `Synced 4 min ago`,
+`All caught up`, `Syncing…`, `Sync paused`, or `Sign in to sync`; failures are translated into
+short human messages (for example “Can’t reach sync right now. Check your internet connection and
+try again.”) and never expose raw URLs, HTTP codes or OS errors. Session expiry preserves all
+local data. See [`docs/SYNC.md`](docs/SYNC.md) for the full design, protocol summary, backend setup
+and deployment notes.
+
+### Sharing pages, page groups & live collaboration
+- **Invite people already on Sol.** Every one of your pages has a **Share** button in its toolbar,
+  and every page group has a **Share** button in the sidebar. Search for a Sol account by name or
+  email, pick a suggestion and press **Send invite**. Only existing Sol accounts can be invited:
+  unknown addresses are rejected with *No Sol account matches that person.* and nothing is stored.
+- **Invitations wait for acceptance.** Sending an invite lists the person as **Invitation
+  pending** in the owner's dialog and appears under **Invitations** in the recipient's sidebar
+  with **Accept** and **Decline** buttons. No access is granted until the recipient accepts;
+  declining removes the invitation. The sender can cancel a pending invitation or revoke accepted
+  access at any time from the same dialog — once accepted, the row changes from *Invitation
+  pending* to *Has access*.
+- **Groups share every page automatically.** When a group invitation is accepted, it gives the
+  person access to every page in that group, including pages added later — you never need to share
+  each page by hand. Moving a page out of the group removes group-based access automatically. A
+  shared page's own Share dialog notes when it also belongs to a shared group; owners see a small
+  share mark beside shared pages/groups.
+- **Invitations and Shared with me.** Recipients get an **Invitations** section in the sidebar for
+  pending page or group invitations (showing the sender and, for groups, how many pages are
+  included). After accepting, shared items appear under **Shared with me** with each shared group
+  and its pages, plus individually shared pages, attributed to the owner. Revoked, declined or
+  deleted pages disappear on the next refresh, and if the page is open the live session closes
+  with a friendly notice.
+- **Live presence — inline cursors, not a status bar.** Opening a shared page (or your own shared
+  page) shows collaboration where the work actually is, like a design canvas:
+  - a compact **Live** pill in the page header with a green dot and overlapping collaborator
+    avatars (overflow shown as `+N`); clicking it opens a quiet **Who's here** popover listing each
+    person with a colored avatar, what they are doing (**Typing in the body**, **Editing the title**,
+    **Viewing**) and a short quoted selection/context in curly quotes — no raw cursor pipes or
+    verbose status copy;
+  - in **Preview**, each collaborator's colored name flag sits directly on the paragraph, heading or
+    list item they are on, with a subtle tinted rail, true inline selection highlights and a colored
+    caret bar at their cursor;
+  - in **Edit**, title and body fields show remote selection highlights, a colored caret bar at the
+    collaborator's focus, and small colored name flags directly above the field being edited.
+  Changes propagate within about a second via short polling, with no WebSocket server to configure.
+  Concurrent edits use a base-checked push per field; the local edit is kept and retried against
+  the new server text instead of being lost.
+- **Only the person who shared the page can delete it.** Shared pages opened by a recipient have no
+  delete (or pin/share) controls and state plainly *Only {owner} can delete this page*. The backend
+  also rejects recipient deletes with 403, and ordinary sync only modifies the caller's own
+  records. When the owner deletes a page, it is tombstoned and synced immediately so open shared
+  sessions end.
+- **Calm, non-technical sharing UI.** The Share dialog searches people by name or email with
+  avatar suggestions, shows a recipient chip before sending, and lists invitations and access with
+  **Invitation pending** / **Has access** status and **Cancel invitation** / **Revoke access**
+  actions. Errors are plain language with **Try again** on failure. The Account window, sharing
+  surfaces, cursor flags and popover use flat surfaces, solid collaborator colors and simple
+  initials with no glow effects; the sidebar and notes tools show shared state quietly.
 
 ### Settings, themes and shortcuts
 - **Theme:** Dark (default), Light or System; follow-OS via `Cx::system_dark`, or cycle with the
@@ -336,29 +443,29 @@ you are on v0.3.1 or v0.4.0 on Windows, install v0.4.1 once manually, then in-ap
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.5.0`), commit, then push a tag
-`v0.5.0` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.5.0-x86_64.AppImage`, `Sol-0.5.0-x86_64-linux`, the Windows installer
-`Sol-0.5.0-Windows-x64-Setup.exe`, the portable `Sol-0.5.0-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.6.0`), commit, then push a tag
+`v0.6.0` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.6.0-x86_64.AppImage`, `Sol-0.6.0-x86_64-linux`, the Windows installer
+`Sol-0.6.0-Windows-x64-Setup.exe`, the portable `Sol-0.6.0-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and show the Update button.
 
 ## Frequently asked questions (FAQ)
 
 ### Is Sol free and open source?
 Yes. Sol is free under the **MIT license**, and the complete source is on
-[GitHub](https://github.com/AntlersLabs/sol). There is no account, subscription, advertising or
-telemetry.
+[GitHub](https://github.com/AntlersLabs/sol). There is no subscription, advertising or telemetry;
+an Ocean account is optional and only needed for sync.
 
 ### Is Sol a good Notion alternative?
 Sol is a lightweight, local-first **Notion-style alternative** for Windows and Linux. It focuses on
 clean Markdown pages that open in a formatted Preview, to-do lists, collapsible groups and real
-alarms, rather than team databases, cloud sync or block-based workspaces. Everything lives on your
-computer in a single local store.
+alarms, rather than team databases or block-based workspaces. Everything lives on your computer in
+a local store, and optional Ocean sync keeps your own devices in step.
 
 ### Does Sol work offline?
 Yes. Notes, to-dos, alarms, settings and groups are stored locally in a JSON file, and the app needs
-no internet connection to run. The only network access is the optional **Check for updates** and
-download from GitHub Releases.
+no internet connection to run. Network access is only the optional **Check for updates** /
+download from GitHub Releases and, if you sign in, sync with the Sol backend you configure.
 
 ### Which platforms does Sol support?
 Sol runs on **Windows 10/11** and **Linux**. Releases include a Windows installer, portable Windows
@@ -377,6 +484,23 @@ back with the ringing overlay and shows an actionable system notification with *
 **Dismiss**. Alarms can be one-shot or repeat weekly, start on a chosen calendar date, and each of
 the four priorities (Low, Medium, High, Critical) has its own synthesized sound.
 
+### Does Sol sync between devices?
+Yes, optionally. Sol is local-first and needs no account offline, but you can sign in with **Ocean**
+from **Settings → Account & sync** to sync notes, to-dos, alarms, groups and settings through the
+Laravel for Rust backend (`../sol-backend`) every 30 seconds. Local edits save immediately, deletions
+sync as tombstones, and conflicts resolve per record with deterministic last-write-wins. See
+[Accounts, sharing & local-first sync](docs/SYNC.md).
+
+### Can I share a page or page group and edit it live with someone else?
+Yes. Sign in with Ocean, press **Share** on a page or page group, and add the other person's Ocean
+account email. Sharing a group automatically includes every page in it (including pages added
+later). When either of you opens the page, a compact **Live** avatar cluster sits in the header,
+colored name flags and caret bars mark where each person is in the title or body, and clicking the
+cluster opens **Who's here** with what everyone is doing and a clean quoted snippet. Edits appear on
+the other side within about a second. Only the person who shared the page can delete it —
+recipients have no delete button and the backend blocks recipient deletes. See
+[Sharing pages, page groups & live collaboration](docs/SYNC.md).
+
 ### Is there a Windows installer, and does Sol update itself?
 Yes. The Windows release includes an Inno Setup installer (`Sol-<version>-Windows-x64-Setup.exe`)
 with a Start Menu shortcut and uninstaller, plus portable builds. On both Windows and Linux, Sol can
@@ -384,14 +508,21 @@ check GitHub Releases from the sidebar or Settings, verify and download the upda
 the new version.
 
 ### Is my data private?
-Yes. Sol keeps everything local and has no telemetry or cloud sync. See
-[Data and privacy](#data-and-privacy) for the exact file locations and update behaviour.
+Yes. Sol has no telemetry and keeps working data local in `store.json`; signing in with Ocean is
+optional and only sends your workspace to the sync backend you configure. Pages and groups you
+share are visible only to the Ocean accounts you add (and only the owner can delete them); shared
+pages are not copied into recipients' `store.json`. See [Data and privacy](#data-and-privacy) for
+exact file locations and update behaviour.
 
 ## Architecture
 
 Everything is plain Rust. The app depends on the `rune` crate pinned to a `dev` revision
 (`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), plus `rune-notify` and `rune-kit` (same pinned Rune revision; RollingText), `serde`, `serde_json`, `chrono`, `ureq` (HTTPS for update checks/downloads; rustls on
-Linux/macOS, native Windows Schannel on Windows), `sha2` (checksum verification) and `winresource` (Windows icon/version resources).
+Linux/macOS, native Windows Schannel on Windows), `sha2` (checksum verification and PKCE),
+`uuid` (sync entity ids/device ids), `url` (OAuth redirect/callback parsing) and `winresource` (Windows icon/version resources).
+
+The cloud account/sync backend lives in the sibling directory `../sol-backend`
+(`/home/exeis10/Work/Code/rust/sol-backend`), intentionally outside this repository:
 
 ```
 sol/
@@ -408,6 +539,8 @@ sol/
 │   ├── alarm.rs                 pure scheduling: next occurrence, snooze, dismiss, due ordering
 │   ├── sound.rs                 pure PCM synthesis per priority + SoundEngine over AudioOutput
 │   ├── storage.rs               atomic JSON persistence + corrupt-store recovery
+│   ├── sync.rs                  Ocean PKCE helpers, sync/share/collab API, mapping, LWW apply/pull, sync.json store
+│   ├── sharing.rs               sharing state, background workspace/share workers, live collab polling & presence
 │   ├── markdown.rs              small block/inline parser for Preview (bold, italic, code, nesting)
 │   ├── releases.rs              bundled release notes, sections and author credits
 │   ├── format.rs                Markdown formatting actions, selection/line transforms, shortcut map
@@ -417,12 +550,15 @@ sol/
 │   ├── widgets.rs               buttons, switches, checkboxes, pills, chips, empty states
 │   └── views/
 │       ├── mod.rs               window shell, sidebar, settings modal, toast
-│       ├── notes.rs             page editor, formatting bar + kbd chips, formatted renderer
+│       ├── notes.rs             page editor, compact formatting toolbar + shortcut sheet, formatted renderer, shared page view
+│       ├── sharing.rs           Share dialog, live cluster & Who's here popover, inline cursor helpers, Shared-with-me sidebar
 │       ├── releases.rs          What's New tab: release notes, author card, update notice
 │       ├── groups.rs            page-group dialogs (new/rename group, Move page to group)
 │       ├── todos.rs             checklist page
 │       └── alarms.rs            alarm list, editor modal, ringing overlay
 ├── tests/headless.rs            end-to-end tests on App::headless_runtime
+├── tests/sync_account.rs        mock-backend Ocean sign-in, interval sync, refresh & failure tests
+├── tests/share_collab.rs        mock-backend group sharing, live presence/edits & delete-permission tests
 ├── installer/
 │   └── sol.iss                  Inno Setup script for Sol-<ver>-Windows-x64-Setup.exe
 ├── signpath/
@@ -437,10 +573,12 @@ sol/
 │   └── headless/*.json          scripted input replays
 ├── docs/
 │   ├── SIGNPATH.md              Smart App Control explanation + SignPath Foundation setup
+│   ├── SYNC.md                  Ocean accounts, local-first sync design, backend setup & protocol
 │   └── screenshots/             committed headless renders
 ├── assets/
 │   ├── SOL logo.svg             original app logo (blue square, white S)
-│   └── icons/                   sol-64…512.png + sol.ico rendered from the logo for Linux/Windows
+│   ├── ocean-logo.svg           Ocean mark copied from ocean/public/favicon.svg
+│   └── icons/                   sol-64…512.png + sol.ico, ocean-256.png (rendered from Ocean favicon)
 └── .github/
     ├── actions/signpath/action.yml  upload temporary artifact -> SignPath sign -> download signed files
     └── workflows/
@@ -484,6 +622,12 @@ sol/
 - **Persistence with a safety net.** `<data dir>/store.json` is written atomically (temp file + rename).
   A corrupt or newer-schema file is copied to `store.json.bak` and replaced with seed content plus a
   visible notice; loading also repairs out-of-range values and the id counter.
+- **Local-first sync beside the store, not inside it.** `store.json` remains the source of truth for
+  local edits and autosave; `sync.json` separately holds the Ocean session token, device id, cursor,
+  UUID↔local-id mappings and server baseline. A background worker talks to the Laravel for Rust
+  backend every 30 s; the UI applies validated changes to local ids, keeps concurrent edits, and
+  resolves conflicts per record with `(updated_at, device_id)` last-write-wins. The backend keeps
+  accounts/Ocean identities, hashed API tokens and PostgreSQL sync tables externally.
 
 ## Build and run
 
@@ -502,6 +646,18 @@ cargo run                 # debug build with the headless CLI available
 cargo run --release       # optimised build
 cargo test                # unit + headless integration tests
 ```
+
+### Cloud account & sync backend
+
+Sol's optional account/sync API is a separate Laravel for Rust + PostgreSQL project in
+`../sol-backend` (outside this git repository). It uses **Ocean** as the default identity provider
+and stores sync data in the external database configured by `DATABASE_URL`. See
+[`docs/SYNC.md`](docs/SYNC.md) for the full setup, API contract and security notes; the backend's
+`README.md` has the complete endpoint and deployment reference. It ships a multi-stage `Dockerfile`
+(non-root runtime, `/api/health` healthcheck, migrations on startup) plus Compose manifests for
+**Dokploy** with an external PostgreSQL service or an optional bundled PostgreSQL. For local
+development, run the backend on `http://127.0.0.1:8000` (Sol's default) or set `SOL_BACKEND_URL`
+to your deployed URL.
 
 ### Install on Linux (current user)
 
@@ -525,8 +681,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.5.0-x86_64.AppImage  (~23 MB, self-contained)
-# → dist/Sol-0.5.0-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.6.0-x86_64.AppImage  (~23 MB, self-contained)
+# → dist/Sol-0.6.0-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -535,8 +691,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.5.0-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.5.0-x86_64.AppImage
+./dist/Sol-0.6.0-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.6.0-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -578,20 +734,20 @@ environment variable), not its temporary mount path.
   `install-setup` when signing is configured), which invokes `ISCC.exe installer\sol.iss
   /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner doesn't already have
   it) and packages the portable
-  `Sol-0.5.0-Windows-x64.exe` + `Sol-0.5.0-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.6.0-Windows-x64.exe` + `Sol-0.6.0-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.5.0-x86_64.AppImage`, `Sol-0.5.0-x86_64-linux`); screenshots artifact |
-| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.5.0-Windows-x64-Setup.exe`, `Sol-0.5.0-Windows-x64.exe`, `Sol-0.5.0-Windows-x64.zip`) |
+| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.6.0-x86_64.AppImage`, `Sol-0.6.0-x86_64-linux`); screenshots artifact |
+| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.6.0-Windows-x64-Setup.exe`, `Sol-0.6.0-Windows-x64.exe`, `Sol-0.6.0-Windows-x64.zip`) |
 | `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in), signs the Windows exe/uninstaller-engine/installer through SignPath when configured (`docs/SIGNPATH.md`), and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
 
 The CI workflow runs on every push and uploads build artifacts to the Actions run page; the Release
 workflow runs on a `v*` tag (or manual **Release** dispatch) and publishes those files as downloadable
-GitHub Release assets. `v0.5.0` is the latest release (after `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+GitHub Release assets. `v0.6.0` is the latest release (after `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -610,30 +766,32 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 120 tests, 28 scene snapshots, 4 scripted flows, 960 tree assertions
+# one-shot full check: fmt, clippy, 139 tests, 40 scene snapshots, 4 scripted flows, 1339 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
+Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
-`ring-high`, `ring-critical`, `settings`, `settings-light`, `empty`, `update-available`, `settings-update`, `releases`.
+`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `shared-page`, `shared-people`, `shared-edit`, `empty`, `update-available`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 95 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 109 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
-  version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**) + 25 headless integration
-  tests on `App::headless_runtime`:
+  version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage**) + 30 headless integration
+  tests on `App::headless_runtime` (25 in `tests/headless.rs` + 3 mock-backend account/sync tests in
+  `tests/sync_account.rs` + 2 mock-backend sharing/invitation/collab tests in `tests/share_collab.rs`):
   **page groups (create via New group dialog + validation/Esc, new page in group, move via picker,
   create group from picker, rename, collapse/expand, search across collapsed groups, move to
-  Ungrouped, delete group keeping pages)**, **reordering sidebar pages within a group and groups
-  among each other via arrow buttons (order persistence, pinned boundaries, no controls while
-  searching)**, **to-do groups (create, New to-do in group with sticky target, target picker,
+  Ungrouped, delete group keeping pages)**, **double-click sidebar rearrange mode for pages within
+  a group and groups among each other (inline controls only on the chosen row, arrow keys and
+  Done/Escape, order persistence, no rearrange mode while searching)**, **to-do groups (create, New to-do in group with sticky target, target picker,
   move existing to-do, create group from picker, group reorder, manual reorder within a group,
   rename, collapse, ungroup, delete keeping to-dos)**, **alarm groups (create, Group chips in the
   alarm editor, move via picker, rename, collapse, group reorder, ungroup, delete keeping alarms)**,
@@ -643,11 +801,12 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   drag-select across paragraphs + Ctrl/Cmd+C to a memory clipboard, Ctrl/Cmd+A whole-preview copy
   with list prefixes, long Edit body wheel scroll and caret-follow typing**,
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
-  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (eight releases, release
+  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (nine releases, release
   highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
   (Snooze 5 min / Dismiss control the ringing alarm, body click opens the hidden window, tray alarm
   commands)**, notes CRUD/search/typing, **notes opening in Preview by default,
-  Ctrl+Shift+P → Edit, formatting bar with accessible labels + kbd shortcut hints, Ctrl+B/Ctrl+I
+  Ctrl+Shift+P → Edit, compact single-row formatting toolbar with accessible labels + tooltips and the
+  Formatting shortcuts sheet, Ctrl+B/Ctrl+I
   nested bold-italic, selection transforms, toolbar toggles, empty-page Start writing**, to-dos
   add-with-priority, priority-sorted and manual reordered lists, complete-vanishes-from-Active and moves
   to Completed, un-tick returns to Active, inline edit/delete/clear, **live countdown ticking every
@@ -660,13 +819,28 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   drained by poll: Open/Mute/Snooze/Dismiss/Quit/HostShown, hidden alarm still rings and reveals the
   window, setting off turns close back into quit), **update check → sidebar Update button + Settings
   status → mock-server download with SHA-256/Digest verification → Restart & update button**, and
-  up-to-date / 404 error paths against a local mock GitHub API. All green.
-- **`scripts/verify.sh`:** renders every scene (28 snapshots + 4 scripted flows = 32 PNGs in
-  `docs/screenshots/`), runs four scripted input replays (typing a page and previewing it; adding
-  prioritised to-dos, completing one and opening Completed; filling and saving an alarm; snoozing
-  a ringing alarm) and asserts **960** a11y/element-tree checks across 16 scenes with
-  `scripts/check_trees.py`. It also validates the SEO landing page and metadata with
-  `scripts/check_seo.py`.
+  up-to-date / 404 error paths against a local mock GitHub API. The account/sync integration tests
+  run against a local mock Sol backend: Ocean PKCE sign-in/cancel/state checks/sign-out, first
+  pull-only then upload with UUID group references, 30-second interval pull, remote edit/tombstone,
+  transparent token refresh, hard session expiry, inline sync failure UI, and local-first data
+  preservation. The two sharing/invitation/collab integration tests run simulated signed-in apps against a mock
+  backend: owner searches people by name and email with suggestions, unknown accounts are rejected,
+  pending invitations can be cancelled by the owner, the recipient declines one invitation and
+  accepts another (access starts only after acceptance and a group brings in every page), accepted
+  and pending states refresh in the owner dialog, accepted group and page access can be revoked, and
+  live sessions cover presence (typing, field and selection snippets), two-way edits into drafts
+  and the owner's store, popover/field flags, revoking access while a page is open, and no delete
+  controls for recipients. All green.
+- **`scripts/verify.sh`:** renders every scene (40 snapshots + 4 scripted flows = 44 PNGs in
+  `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
+  Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
+  accepted statuses, name/email search suggestions, sidebar Invitations with Accept/Decline,
+  double-click rearrange controls, a shared page with inline flags/caret bars, the **Who's here**
+  popover and shared Edit mode with remote highlights), runs four scripted input replays (typing a
+  page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
+  and saving an alarm; snoozing a ringing alarm) and asserts **1339** a11y/element-tree checks
+  across 28 scenes with `scripts/check_trees.py`. It also validates the SEO landing page and
+  metadata with `scripts/check_seo.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
   A short real launch of the installed release binary stayed running and, with the autostart file removed
@@ -703,6 +877,27 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   `motion_effects_modal_toast_theme_ring_and_mode_transitions` exercise the full UI flows and the
   entrance/colour/pulse transitions (asserting Rune keeps animating during loops and settles
   afterwards); screenshots were inspected for group layout, the ringing glow and gradients.
+- **Ocean accounts & local-first sync:** backend `../sol-backend` tests green (19 feature tests +
+  clippy) against local PostgreSQL using faked Ocean HTTP responses; Sol unit + mock-backend
+  headless tests cover PKCE, account UI, interval sync, remote edits/tombstones, token refresh,
+  session expiry and transient failure recovery; the Account window (`account.png`), sign-in
+  welcome (`account-signin.png`), browser-waiting step (`account-browser.png`) and compact
+  Settings account card were inspected. For local checking, `sol-backend` can run against a
+  development Ocean stub (`scripts/dev-ocean.py`) offering two demo accounts (Alex and Sam); the
+  backend includes Docker/Dokploy manifests and is not deployed, and production Ocean sign-in
+  requires a real Ocean OAuth client as described in [`docs/SYNC.md`](docs/SYNC.md).
+- **Sharing, invitations, page groups & live presence:** the Share dialog (`sharing-dark.png`),
+  name/email suggestions (`sharing-search-dark.png`), sidebar Invitations
+  (`invitations-dark.png`), double-click rearrange controls (`arrange-dark.png`), shared page
+  (`shared-page-dark.png`), Who's here popover (`shared-people-dark.png`) and shared Edit mode
+  (`shared-edit-dark.png`) were rendered and inspected. Backend tests cover internal-account
+  directory search by name/email, unknown-email rejection, pending invitations with owner cancel
+  and recipient Accept/Decline, group access derived automatically from group pages (including
+  pages added/moved later), recipient 403 on delete, base-check conflicts, presence fields and
+  owner tombstone removal. Sol tests cover search suggestions, invitation states and refresh,
+  accepting/declining, cancel/revoke, group automatic pages, individually shared pages, live edits
+  both ways, typing presence and revocation while a page is open; the Share/Invitations/Shared
+  with me/presence UI avoids gradients or glow effects and keeps non-technical copy.
 - **Code signing wiring (prepared, awaiting SignPath Foundation approval):** `release.yml`,
   `.github/actions/signpath/action.yml`, `scripts/windows-installer.ps1`, `installer/sol.iss` and
   `signpath/*.xml` contain the two-request signing path for `Sol.exe` + Inno engine + installer,
@@ -710,12 +905,12 @@ Registered scenes: `notes`, `notes-edit`, `links`, `groups`, `preview`, `light`,
   is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
   must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
   App Control acceptance of a signed release remains to be confirmed on a Windows host.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.5.0-x86_64.AppImage` (24 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.6.0-x86_64.AppImage` (24 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at
   the AppImage file itself. The GitHub workflows automate both this packaging and the Windows build;
-  the CI workflow ran green on GitHub and the `v0.5.0` release assets are built by the Release workflow's
+  the CI workflow ran green on GitHub and each release's assets are built by the Release workflow's
   Linux and Windows jobs (with `release.yml` checking out the repo before publishing).
 
 **Windows:** the Windows-specific app code is startup registration in `src/autostart.rs`
@@ -739,14 +934,18 @@ session is available there to click through setup/uninstall).
 
 ## Data and privacy
 
-- Everything stays on your machine in a single readable JSON file:
+- Working data stays on your machine in a readable JSON file:
   - Linux: `~/.local/share/sol/store.json` (honours `XDG_DATA_HOME` and `RUNE_DIRS_ROOT`)
   - Windows: `%APPDATA%\sol\store.json`
-- Corrupt-file backup lives next to it as `store.json.bak`.
+- If you sign in, account/sync state lives next to it in `sync.json` (device token, profile, cursor,
+  UUID mappings and server baseline; `0600` permissions on Unix). Signing out clears the token but
+  keeps local sync metadata so signing back into the same account resumes cleanly.
+- Corrupt-file backups live next to them as `store.json.bak` / `sync.json.bak`.
 - The first real launch starts with just a **Welcome to Sol** page and no to-dos or alarms; the richer
   demo content (5 pages, 7 to-dos, 5 alarms) is used only by the scripted/demo showcase and tests.
-- No accounts or telemetry. The only network access is the in-app update check against GitHub Releases
-  (and the download when you click Update).
+- No telemetry, and no account is needed to use Sol. Network access is limited to the optional GitHub
+  Releases update check/download and, if you enable sync, your configured Sol backend (which uses
+  Ocean for sign-in and your own external PostgreSQL database for storage).
 
 ## Limitations (by design for v1)
 
@@ -759,8 +958,12 @@ session is available there to click through setup/uninstall).
   on Linux the standard XDG autostart file.
 - Markdown Preview is intentionally small (see the list above); it is a read-only preview of the same
   plain-text body, not a block WYSIWYG document model. Edit mode still stores Markdown under the hood,
-  but the formatting bar and shortcuts mean users never have to type or know the syntax.
-- One window, local-only; no cloud sync, collaboration, mobile or web target.
+  but the formatting toolbar and shortcuts mean users never have to type or know the syntax.
+- One desktop window; optional account sync syncs notes, to-dos, alarms, groups and settings per
+  entity (last-write-wins), while shared pages add live presence and base-checked collaborative
+  edits via short polling (about once a second; not a CRDT or character-level merge). There is no
+  mobile or web app target yet. The sync backend (`../sol-backend`) is not hosted by the project
+  here; run it yourself and point Sol at it with `SOL_BACKEND_URL`.
 - The Windows job (and Windows `.exe` self-replace/relaunch and tray/notification paths) exists as
   code + CI configuration and was cross-checked with `cargo check --target x86_64-pc-windows-gnu
   --lib --tests`, but has not been executed on a real Windows host here.

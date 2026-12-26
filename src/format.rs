@@ -23,17 +23,18 @@ pub enum FormatAction {
 
 impl FormatAction {
     /// Buttons shown in the Notes formatting bar, in display order.
-    pub const TOOLBAR: [FormatAction; 10] = [
+    pub const TOOLBAR: [FormatAction; 11] = [
         FormatAction::Bold,
         FormatAction::Italic,
         FormatAction::Code,
-        FormatAction::CodeBlock,
         FormatAction::Heading1,
         FormatAction::Heading2,
+        FormatAction::Heading3,
+        FormatAction::Quote,
+        FormatAction::CodeBlock,
         FormatAction::Bullet,
         FormatAction::Numbered,
         FormatAction::Checklist,
-        FormatAction::Quote,
     ];
 
     /// Element key of the toolbar button.

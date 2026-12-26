@@ -12,8 +12,10 @@ use rune::{AppHandle, CloseResponse, Image, ImageCache, LiveRegion, TextEdit, Tx
 use crate::alarm;
 use crate::format::{self, FormatAction};
 use crate::model::*;
+use crate::sharing::{SharedKey, SharedUi};
 use crate::sound::SoundEngine;
 use crate::storage::Storage;
+use crate::sync::{self, SyncFailure, SyncFetch, SyncPlan, SyncState, SyncStore, WorkspaceSync};
 use crate::theme::resolve_dark;
 use crate::tray::{self, TrayCommand};
 use crate::updater::{self, UpdateInfo};
@@ -23,6 +25,7 @@ const WAKE_CLOCK: WakeKey = WakeKey::new(2);
 const WAKE_RING_PUMP: WakeKey = WakeKey::new(3);
 const WAKE_AUTOSAVE: WakeKey = WakeKey::new(4);
 const WAKE_UPDATE: WakeKey = WakeKey::new(5);
+const WAKE_SYNC: WakeKey = WakeKey::new(6);
 /// Seconds without edits before the store is written to disk.
 const AUTOSAVE_DELAY: f64 = 0.5;
 /// Real sessions re-check GitHub for a newer release every six hours (plus once at startup).
@@ -37,6 +40,13 @@ pub enum Section {
     Alarms,
     /// Bundled release notes and author credits.
     Releases,
+}
+
+/// The sidebar row currently in double-click rearrange mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrangeItem {
+    Page(u64),
+    Group(u64),
 }
 
 impl Section {
@@ -184,15 +194,133 @@ pub struct Ring {
     pub since_ms: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncPhase {
+    StartingAuth,
+    AwaitingBrowser,
+    Exchanging,
+    Syncing,
+}
+
+/// In-memory PKCE verifier for one in-progress browser sign-in.
+pub struct PendingAuth {
+    pub state: String,
+    pub verifier: String,
+    pub base_url: String,
+}
+
+pub struct PlannedSync {
+    pub plan: SyncPlan,
+    pub manual: bool,
+    pub base_url: String,
+    pub token: String,
+}
+
+pub enum SyncEvent {
+    AuthStarted {
+        generation: u64,
+        result: Result<String, String>,
+    },
+    AuthExchanged {
+        generation: u64,
+        result: Result<sync::AuthExchange, String>,
+    },
+    Synced {
+        generation: u64,
+        result: Result<SyncFetch, SyncFailure>,
+    },
+}
+
+pub enum SessionEvent {
+    Updated {
+        generation: u64,
+        result: Result<Vec<sync::AccountSession>, String>,
+        notice: Option<&'static str>,
+    },
+}
+
+pub enum AvatarEvent {
+    Loaded {
+        generation: u64,
+        result: Result<Vec<u8>, String>,
+    },
+}
+
+/// Account/sync UI state plus the blocking worker channel.
+pub struct SyncUi {
+    pub data: SyncState,
+    pub store: Option<SyncStore>,
+    pub phase: Option<SyncPhase>,
+    pub error: Option<String>,
+    pub pending_auth: Option<PendingAuth>,
+    pub pending_sync: Option<PlannedSync>,
+    pub rx: Option<Receiver<SyncEvent>>,
+    pub generation: u64,
+    /// Device sessions for the signed-in account (Account window).
+    pub sessions: Vec<sync::AccountSession>,
+    pub sessions_loaded: bool,
+    pub sessions_loading: bool,
+    pub sessions_error: Option<String>,
+    pub sessions_rx: Option<Receiver<SessionEvent>>,
+    pub sessions_generation: u64,
+    /// Background download of the Ocean profile photo from its R2/S3 URL.
+    pub avatar_rx: Option<Receiver<AvatarEvent>>,
+    pub avatar_requested_url: Option<String>,
+    pub avatar_generation: u64,
+    /// Logical-clock deadline of the next automatic sync.
+    pub next_sync_at: Option<f64>,
+    /// Enables the interval sync loop (real sessions set this; tests may opt in).
+    pub auto_sync: bool,
+    /// Test/dev override for the backend base URL.
+    pub backend_override: Option<String>,
+    /// Last Ocean authorize URL produced by the backend (used to reopen the browser).
+    pub last_auth_url: Option<String>,
+}
+
+impl SyncUi {
+    fn new(mut data: SyncState, store: Option<SyncStore>) -> Self {
+        data.normalize();
+        Self {
+            data,
+            store,
+            phase: None,
+            error: None,
+            pending_auth: None,
+            pending_sync: None,
+            rx: None,
+            generation: 0,
+            sessions: Vec::new(),
+            sessions_loaded: false,
+            sessions_loading: false,
+            sessions_error: None,
+            sessions_rx: None,
+            sessions_generation: 0,
+            avatar_rx: None,
+            avatar_requested_url: None,
+            avatar_generation: 0,
+            next_sync_at: None,
+            auto_sync: false,
+            backend_override: None,
+            last_auth_url: None,
+        }
+    }
+}
+
 pub struct State {
     pub store: Store,
     pub section: Section,
 
     // Notes
     pub selected_note: Option<u64>,
+    /// Shared page currently open from another Ocean account (None when editing local pages).
+    pub selected_shared: Option<SharedKey>,
+    /// Sidebar page or group exposed to inline up/down reorder controls (set by double-click).
+    pub sidebar_arrange: Option<ArrangeItem>,
     pub note_drafts: HashMap<u64, NoteDraft>,
     pub note_search: TextEdit,
     pub note_preview: bool,
+    /// The editor's on-demand "Formatting shortcuts" popover.
+    pub format_shortcuts_open: bool,
     /// Group create/rename dialog (None when closed).
     pub group_editor: Option<GroupEditor>,
     /// What the open group picker dialog is moving/choosing (None when closed).
@@ -217,9 +345,17 @@ pub struct State {
     // Branding & updates
     /// Embedded SOL logo, decoded once in `setup_images` (None before setup / in bare unit tests).
     pub logo: Option<Image>,
+    /// Embedded Ocean logo (copied from the Ocean repo) for the Account window.
+    pub ocean_logo: Option<Image>,
+    /// Downloaded Ocean/R2/S3 profile photo; initials are the fallback until it decodes.
+    pub avatar_image: Option<Image>,
     pub image_cache: Option<ImageCache>,
     /// In-app updater state (checks GitHub Releases, downloads and installs updates).
     pub update: UpdateUi,
+    /// Cloud account + local-first sync state and worker.
+    pub sync: SyncUi,
+    /// Page sharing and live collaboration state.
+    pub shared: SharedUi,
     /// Waker from `AppSpec::setup`, used by update worker threads to trigger a poll.
     pub waker: Option<Waker>,
     /// Logical-clock deadline of the next periodic update check (real sessions).
@@ -253,6 +389,8 @@ pub struct State {
 
     // Settings and overlays
     pub settings_open: bool,
+    /// Dedicated Account / Ocean sign-in window.
+    pub account_open: bool,
     pub notice: Option<String>,
     /// Last failure applying the "open at startup" preference to the OS (real sessions only).
     pub autostart_error: Option<String>,
@@ -314,6 +452,7 @@ impl State {
         let now = current_unix_ms();
         let loaded = storage.load(now);
         let mut state = Self::assemble(loaded.store, Some(storage), None, false, loaded.notice);
+        state.sync.auto_sync = true;
         state.reconcile_autostart();
         state
     }
@@ -364,6 +503,14 @@ impl State {
             .map(|n| (n.id, NoteDraft::from_note(n)))
             .collect();
         let selected_note = store.notes_in_sidebar_order().first().map(|n| n.id);
+        let sync_ui = match &storage {
+            Some(storage) => {
+                let sync_store = SyncStore::in_dir(storage.data_dir());
+                let data = sync_store.load();
+                SyncUi::new(data, Some(sync_store))
+            }
+            None => SyncUi::new(SyncState::default(), None),
+        };
         let section = match std::env::var("SOL_SECTION").ok().as_deref() {
             Some("todos") => Section::Todos,
             Some("alarms") => Section::Alarms,
@@ -374,9 +521,12 @@ impl State {
             store,
             section,
             selected_note,
+            selected_shared: None,
+            sidebar_arrange: None,
             note_drafts: drafts,
             note_search: TextEdit::default(),
             note_preview: true,
+            format_shortcuts_open: false,
             group_editor: None,
             group_picker: None,
             todo_new: TextEdit::default(),
@@ -390,8 +540,12 @@ impl State {
             handled: HashMap::new(),
             session_start_ms: now,
             logo: None,
+            ocean_logo: None,
+            avatar_image: None,
             image_cache: None,
             update: UpdateUi::default(),
+            sync: sync_ui,
+            shared: SharedUi::new(),
             waker: None,
             next_update_check: None,
             tray: None,
@@ -407,6 +561,7 @@ impl State {
             hidden_to_tray: false,
             quit_requested: false,
             settings_open: false,
+            account_open: false,
             notice,
             autostart_error: None,
             storage,
@@ -433,6 +588,12 @@ impl State {
         let logo = cache.load(bytes);
         let _ = logo.wait();
         self.logo = Some(logo);
+        let ocean_bytes: std::sync::Arc<[u8]> = include_bytes!("../assets/icons/ocean-256.png")
+            .as_slice()
+            .into();
+        let ocean_logo = cache.load(ocean_bytes);
+        let _ = ocean_logo.wait();
+        self.ocean_logo = Some(ocean_logo);
         self.image_cache = Some(cache);
         self.waker = Some(waker.clone());
         // Real sessions check GitHub Releases in the background right after startup. Headless
@@ -756,6 +917,746 @@ impl State {
         }
     }
 
+    // ----- account & local-first sync ---------------------------------------
+
+    pub fn sync_base_url(&self) -> String {
+        sync::backend_url(
+            self.sync.backend_override.as_deref(),
+            &self.sync.data.server_url,
+        )
+    }
+
+    fn persist_sync_state(&mut self) {
+        if let Some(store) = self.sync.store.clone() {
+            let _ = store.save(&self.sync.data);
+        }
+    }
+
+    fn load_sessions(&mut self) {
+        if !self.sync.data.signed_in() {
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        self.sync.sessions_generation += 1;
+        let generation = self.sync.sessions_generation;
+        self.sync.sessions_loading = true;
+        self.sync.sessions_error = None;
+        let (sender, receiver) = mpsc::channel();
+        self.sync.sessions_rx = Some(receiver);
+        let waker = self.waker.clone();
+        let token = session.token;
+        std::thread::spawn(move || {
+            let result = sync::fetch_sessions_request(&base_url, &token);
+            let _ = sender.send(SessionEvent::Updated {
+                generation,
+                result,
+                notice: None,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    fn update_sessions(&mut self, session_ids: Vec<i64>, notice: &'static str) {
+        if session_ids.is_empty() {
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        self.sync.sessions_generation += 1;
+        let generation = self.sync.sessions_generation;
+        self.sync.sessions_loading = true;
+        self.sync.sessions_error = None;
+        let (sender, receiver) = mpsc::channel();
+        self.sync.sessions_rx = Some(receiver);
+        let waker = self.waker.clone();
+        let token = session.token;
+        std::thread::spawn(move || {
+            let result = sync::revoke_sessions_request(&base_url, &token, &session_ids);
+            let _ = sender.send(SessionEvent::Updated {
+                generation,
+                result,
+                notice: Some(notice),
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    /// Signs one other device out of the signed-in account.
+    pub fn revoke_account_session(&mut self, id: i64) {
+        if self.sync.sessions_loading {
+            return;
+        }
+        self.update_sessions(vec![id], "Device signed out");
+    }
+
+    /// Signs every other device out, keeping this device signed in.
+    pub fn sign_out_other_sessions(&mut self) {
+        if self.sync.sessions_loading {
+            return;
+        }
+        let ids: Vec<i64> = self
+            .sync
+            .sessions
+            .iter()
+            .filter(|session| !session.current)
+            .map(|session| session.id)
+            .collect();
+        self.update_sessions(ids, "Other devices signed out");
+    }
+
+    /// Retries loading the device list in the Account window.
+    pub fn retry_sessions(&mut self) {
+        if !self.sync.sessions_loading {
+            self.load_sessions();
+        }
+    }
+
+    /// Starts Ocean sign-in: PKCE verifier stays in memory; backend returns a browser URL.
+    pub fn start_ocean_sign_in(&mut self) {
+        if self.sync.data.signed_in()
+            || matches!(
+                self.sync.phase,
+                Some(SyncPhase::StartingAuth | SyncPhase::Exchanging)
+            )
+        {
+            return;
+        }
+        let base_url = self.sync_base_url();
+        self.sync.data.server_url = base_url.clone();
+        let (verifier, challenge) = sync::generate_pkce();
+        let state = sync::generate_state();
+        self.sync.generation += 1;
+        let generation = self.sync.generation;
+        self.sync.pending_auth = Some(PendingAuth {
+            state: state.clone(),
+            verifier,
+            base_url: base_url.clone(),
+        });
+        self.sync.pending_sync = None;
+        self.sync.last_auth_url = None;
+        self.sync.error = None;
+        self.sync.phase = Some(SyncPhase::StartingAuth);
+        let (sender, receiver) = mpsc::channel();
+        self.sync.rx = Some(receiver);
+        let waker = self.waker.clone();
+        let device = sync::device_label();
+        std::thread::spawn(move || {
+            let result = sync::start_auth_request(&base_url, &state, &challenge, &device);
+            let _ = sender.send(SyncEvent::AuthStarted { generation, result });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    pub fn cancel_sign_in(&mut self) {
+        if !matches!(
+            self.sync.phase,
+            Some(SyncPhase::StartingAuth | SyncPhase::AwaitingBrowser | SyncPhase::Exchanging)
+        ) {
+            return;
+        }
+        self.sync.generation += 1;
+        self.sync.rx = None;
+        self.sync.pending_auth = None;
+        self.sync.phase = None;
+        self.sync.error = None;
+        self.sync.last_auth_url = None;
+        self.toast("Sign-in cancelled");
+    }
+
+    /// Reopens the Ocean sign-in page in the system browser.
+    pub fn reopen_auth_url(&mut self, tx: &mut Tx) {
+        if let Some(url) = self.sync.last_auth_url.clone() {
+            let _ = tx.open_url(&url);
+            self.toast("Opened Ocean sign-in in your browser");
+        }
+    }
+
+    /// Handles a `sol://auth/callback?...` deep link from the browser sign-in flow.
+    /// Returns true when the link was an auth callback (even if it was rejected).
+    pub fn handle_auth_callback(&mut self, url: &str) -> bool {
+        let Some(callback) = sync::parse_auth_callback(url) else {
+            return false;
+        };
+        self.account_open = true;
+        self.settings_open = false;
+        self.open_window(None);
+        let Some(pending) = self.sync.pending_auth.take() else {
+            self.sync.error =
+                Some("That sign-in link expired. Start sign-in again from Settings.".into());
+            self.toast(sync::friendly_error_message("That sign-in link expired."));
+            return true;
+        };
+        if callback.state.as_deref() != Some(pending.state.as_str()) {
+            self.sync.pending_auth = Some(pending);
+            self.sync.error = Some("That sign-in link was for a different sign-in attempt.".into());
+            self.toast(sync::friendly_error_message(
+                "That sign-in link was for a different sign-in attempt.",
+            ));
+            return true;
+        }
+        if let Some(error) = callback.error.clone() {
+            let detail = callback
+                .error_description
+                .clone()
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or_else(|| error.clone());
+            self.sync.generation += 1;
+            self.sync.rx = None;
+            self.sync.phase = None;
+            self.sync.last_auth_url = None;
+            self.sync.error = Some(detail.clone());
+            self.toast(sync::friendly_error_message(&detail));
+            return true;
+        }
+        let Some(code) = callback.code.clone().filter(|code| !code.trim().is_empty()) else {
+            self.sync.pending_auth = Some(pending);
+            self.sync.error = Some("The sign-in link was missing its code. Try again.".into());
+            self.toast(sync::friendly_error_message(
+                "The sign-in link was missing its code.",
+            ));
+            return true;
+        };
+
+        self.account_open = true;
+        self.settings_open = false;
+        self.open_window(None);
+        self.sync.data.server_url = pending.base_url.clone();
+        self.sync.generation += 1;
+        let generation = self.sync.generation;
+        self.sync.phase = Some(SyncPhase::Exchanging);
+        self.sync.error = None;
+        self.sync.last_auth_url = None;
+        let base_url = pending.base_url;
+        let verifier = pending.verifier;
+        let device_id = self.sync.data.device_id.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.sync.rx = Some(receiver);
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let result = sync::exchange_auth_code_request(&base_url, &code, &verifier, &device_id);
+            let _ = sender.send(SyncEvent::AuthExchanged { generation, result });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+        true
+    }
+
+    pub fn sign_out(&mut self) {
+        let Some(session) = self.sync.data.session.take() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        if self.sync.auto_sync {
+            let token = session.token.clone();
+            std::thread::spawn(move || sync::logout_request(&base_url, &token));
+        }
+        self.sync.generation += 1;
+        self.sync.rx = None;
+        self.sync.pending_auth = None;
+        self.sync.pending_sync = None;
+        self.sync.phase = None;
+        self.sync.error = None;
+        self.sync.last_auth_url = None;
+        self.sync.next_sync_at = None;
+        self.sync.sessions.clear();
+        self.sync.sessions_loaded = false;
+        self.sync.sessions_loading = false;
+        self.sync.sessions_error = None;
+        self.sync.sessions_rx = None;
+        self.sync.sessions_generation += 1;
+        self.sync.data.last_sync_ms = None;
+        self.reset_shared_state();
+        if self.section == Section::Notes && self.selected_note.is_none() {
+            self.selected_note = self.store.notes_in_sidebar_order().first().map(|n| n.id);
+        }
+        self.persist_sync_state();
+        self.toast("Signed out — your notes stay on this device");
+    }
+
+    /// Manual "Sync now" action from Settings or the sidebar account row.
+    pub fn sync_now(&mut self) {
+        if !self.sync.data.signed_in() {
+            self.toast("Sign in with Ocean to sync");
+            return;
+        }
+        if self.sync.rx.is_some() {
+            self.toast("Sync already in progress");
+            return;
+        }
+        self.start_sync(true);
+    }
+
+    pub(crate) fn start_sync(&mut self, manual: bool) {
+        if self.sync.rx.is_some() || !self.sync.data.signed_in() {
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        self.sync.data.server_url = base_url.clone();
+        let now = self.now_ms();
+        let plan = sync::prepare_sync(&self.store, &mut self.sync.data.workspace, now);
+        let cursor = self.sync.data.workspace.cursor;
+        let device_id = self.sync.data.device_id.clone();
+        let token = session.token;
+        self.sync.generation += 1;
+        let generation = self.sync.generation;
+        let client_time_ms = plan.client_time_ms;
+        let changes = plan.changes.clone();
+        self.sync.pending_sync = Some(PlannedSync {
+            plan,
+            manual,
+            base_url: base_url.clone(),
+            token: token.clone(),
+        });
+        self.sync.phase = Some(SyncPhase::Syncing);
+        self.sync.error = None;
+        self.sync.next_sync_at = Some(self.last_clock + sync::SYNC_INTERVAL_SECONDS);
+        let (sender, receiver) = mpsc::channel();
+        self.sync.rx = Some(receiver);
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let result = sync::fetch_sync(
+                &base_url,
+                &token,
+                &device_id,
+                cursor,
+                client_time_ms,
+                &changes,
+            );
+            let _ = sender.send(SyncEvent::Synced { generation, result });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+        self.persist_sync_state();
+    }
+
+    fn apply_refreshed_session(&mut self, refreshed: Option<sync::AuthExchange>) {
+        if let Some(exchange) = refreshed
+            && let Some(session) = self.sync.data.session.as_mut()
+        {
+            session.token = exchange.token;
+            session.expires_at = exchange.expires_at;
+            session.user = exchange.user;
+        }
+    }
+
+    fn handle_sync_event(&mut self, event: SyncEvent, clock: f64, now: i64, tx: &mut Tx) -> bool {
+        match event {
+            SyncEvent::AuthStarted { generation, result } => {
+                if generation != self.sync.generation {
+                    return false;
+                }
+                self.sync.rx = None;
+                match result {
+                    Ok(url) => {
+                        self.sync.phase = Some(SyncPhase::AwaitingBrowser);
+                        self.sync.last_auth_url = Some(url.clone());
+                        let _ = tx.open_url(&url);
+                        self.toast("Finish signing in with Ocean in your browser");
+                    }
+                    Err(message) => {
+                        self.sync.phase = None;
+                        self.sync.pending_auth = None;
+                        self.sync.error = Some(message.clone());
+                        self.toast(sync::friendly_error_message(&message));
+                    }
+                }
+                true
+            }
+            SyncEvent::AuthExchanged { generation, result } => {
+                if generation != self.sync.generation {
+                    return false;
+                }
+                self.sync.rx = None;
+                match result {
+                    Ok(exchange) => {
+                        let base_url = self.sync_base_url();
+                        let owner = sync::workspace_owner(&base_url, exchange.user.id);
+                        if self.sync.data.workspace.owner.as_deref() != Some(owner.as_str()) {
+                            self.sync.data.workspace = WorkspaceSync {
+                                owner: Some(owner),
+                                ..WorkspaceSync::default()
+                            };
+                        }
+                        self.sync.data.server_url = base_url;
+                        self.sync.data.session = Some(sync::Session {
+                            token: exchange.token,
+                            expires_at: exchange.expires_at,
+                            user: exchange.user.clone(),
+                        });
+                        self.sync.phase = None;
+                        self.sync.error = None;
+                        self.sync.pending_auth = None;
+                        self.sync.pending_sync = None;
+                        self.sync.next_sync_at = None;
+                        self.sync.data.last_sync_ms = None;
+                        self.persist_sync_state();
+                        self.refresh_shared_workspace();
+                        self.toast(format!("Signed in as {}", exchange.user.name));
+                        if self.account_open {
+                            self.load_sessions();
+                        }
+                        if self.sync.auto_sync {
+                            self.start_sync(false);
+                        }
+                    }
+                    Err(message) => {
+                        self.sync.phase = None;
+                        self.sync.pending_auth = None;
+                        self.sync.error = Some(message.clone());
+                        self.toast(sync::friendly_error_message(&message));
+                    }
+                }
+                true
+            }
+            SyncEvent::Synced { generation, result } => {
+                if generation != self.sync.generation {
+                    return false;
+                }
+                self.sync.rx = None;
+                let Some(pending) = self.sync.pending_sync.take() else {
+                    self.sync.phase = None;
+                    return true;
+                };
+                match result {
+                    Ok(fetch) => {
+                        self.apply_refreshed_session(fetch.refreshed.clone());
+                        let outcome = sync::apply_sync_pages(
+                            &mut self.store,
+                            &mut self.sync.data.workspace,
+                            &self.sync.data.device_id,
+                            &pending.plan,
+                            &fetch.pages,
+                            now,
+                        );
+                        let server_time = fetch
+                            .pages
+                            .last()
+                            .map(|page| page.server_time_ms)
+                            .unwrap_or(now);
+                        self.sync.data.last_sync_ms = Some(server_time);
+                        self.sync.phase = None;
+                        self.sync.error = None;
+                        if outcome.store_changed {
+                            self.after_remote_sync();
+                        }
+                        // Queue a follow-up batch immediately when more local changes remain
+                        // (for example workspaces larger than the per-request limit).
+                        let follow_up =
+                            sync::prepare_sync(&self.store, &mut self.sync.data.workspace, now);
+                        let has_follow_up = follow_up.total_changes > 0;
+                        self.persist_sync_state();
+                        if pending.manual {
+                            let message = if outcome.pulled > 0
+                                || outcome.conflicts > 0
+                                || pending.plan.total_changes > 0
+                            {
+                                "Sync complete"
+                            } else {
+                                "Already up to date"
+                            };
+                            self.toast(message);
+                        } else if outcome.pristine_replaced {
+                            self.toast("Synced with your account");
+                        }
+                        if has_follow_up && self.sync.auto_sync {
+                            self.start_sync(false);
+                        } else if !self.sync.auto_sync {
+                            self.sync.next_sync_at = None;
+                        } else {
+                            self.sync.next_sync_at = Some(clock + sync::SYNC_INTERVAL_SECONDS);
+                        }
+                    }
+                    Err(failure) => {
+                        self.apply_refreshed_session(failure.refreshed.clone());
+                        match failure.error {
+                            sync::SyncFetchError::Unauthorized(message) => {
+                                self.sync.data.session = None;
+                                self.sync.phase = None;
+                                self.sync.error = Some(message);
+                                self.sync.next_sync_at = None;
+                                self.sync.data.last_sync_ms = None;
+                                self.persist_sync_state();
+                                self.toast("Your session ended — sign in again to keep syncing");
+                                self.sync.sessions.clear();
+                                self.sync.sessions_loaded = false;
+                                self.sync.sessions_loading = false;
+                                self.sync.sessions_error = None;
+                                self.sync.sessions_rx = None;
+                                self.sync.sessions_generation += 1;
+                                self.reset_shared_state();
+                            }
+                            sync::SyncFetchError::Other(message) => {
+                                self.sync.phase = None;
+                                self.sync.error = Some(message.clone());
+                                self.persist_sync_state();
+                                if pending.manual {
+                                    self.toast(sync::friendly_error_message(&message));
+                                }
+                                self.sync.next_sync_at = if self.sync.auto_sync {
+                                    Some(clock + 15.0)
+                                } else {
+                                    None
+                                };
+                            }
+                        }
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    fn ensure_avatar(&mut self) {
+        if !self.sync.data.signed_in() {
+            if self.sync.avatar_requested_url.is_some() || self.sync.avatar_rx.is_some() {
+                self.sync.avatar_generation += 1;
+                self.sync.avatar_rx = None;
+                self.sync.avatar_requested_url = None;
+            }
+            self.avatar_image = None;
+            return;
+        }
+        let url = self
+            .sync
+            .data
+            .session
+            .as_ref()
+            .and_then(|session| session.user.avatar_url.clone())
+            .map(|url| url.trim().to_string())
+            .filter(|url| !url.is_empty());
+        let Some(url) = url else {
+            if self.sync.avatar_requested_url.is_some() || self.sync.avatar_rx.is_some() {
+                self.sync.avatar_generation += 1;
+                self.sync.avatar_rx = None;
+                self.sync.avatar_requested_url = None;
+            }
+            self.avatar_image = None;
+            return;
+        };
+        if self.sync.avatar_requested_url.as_deref() == Some(url.as_str()) {
+            return;
+        }
+        self.sync.avatar_requested_url = Some(url.clone());
+        self.sync.avatar_generation += 1;
+        let generation = self.sync.avatar_generation;
+        self.sync.avatar_rx = None;
+        self.avatar_image = None;
+        if !sync::allowed_avatar_url(&url) {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.sync.avatar_rx = Some(receiver);
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let result = sync::fetch_avatar_bytes(&url);
+            let _ = sender.send(AvatarEvent::Loaded { generation, result });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    fn poll_avatar(&mut self) -> bool {
+        let received = self.sync.avatar_rx.as_ref().map(|rx| match rx.try_recv() {
+            Ok(event) => Ok(event),
+            Err(TryRecvError::Empty) => Err(false),
+            Err(TryRecvError::Disconnected) => Err(true),
+        });
+        match received {
+            Some(Ok(AvatarEvent::Loaded { generation, result })) => {
+                if generation != self.sync.avatar_generation {
+                    return false;
+                }
+                self.sync.avatar_rx = None;
+                if let Ok(bytes) = result
+                    && let Some(cache) = &self.image_cache
+                {
+                    let bytes: std::sync::Arc<[u8]> = bytes.into();
+                    let image = cache.load_scaled(bytes, 64.0, 2.0);
+                    self.avatar_image = Some(image);
+                }
+                true
+            }
+            Some(Err(true)) => {
+                self.sync.avatar_rx = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn poll_sessions(&mut self) -> bool {
+        let received = self
+            .sync
+            .sessions_rx
+            .as_ref()
+            .map(|rx| match rx.try_recv() {
+                Ok(event) => Ok(event),
+                Err(TryRecvError::Empty) => Err(false),
+                Err(TryRecvError::Disconnected) => Err(true),
+            });
+        match received {
+            Some(Ok(SessionEvent::Updated {
+                generation,
+                result,
+                notice,
+            })) => {
+                if generation != self.sync.sessions_generation {
+                    return false;
+                }
+                self.sync.sessions_rx = None;
+                self.sync.sessions_loading = false;
+                match result {
+                    Ok(sessions) => {
+                        self.sync.sessions = sessions;
+                        self.sync.sessions_loaded = true;
+                        self.sync.sessions_error = None;
+                        if let Some(notice) = notice {
+                            self.toast(notice);
+                        }
+                    }
+                    Err(message) => {
+                        self.sync.sessions_error = Some(message);
+                    }
+                }
+                true
+            }
+            Some(Err(true)) => {
+                self.sync.sessions_rx = None;
+                self.sync.sessions_loading = false;
+                self.sync.sessions_error =
+                    Some("The device list worker stopped unexpectedly.".into());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn poll_sync(&mut self, clock: f64, now: i64, tx: &mut Tx) -> bool {
+        let mut changed = self.poll_sessions();
+        if self.poll_avatar() {
+            changed = true;
+        }
+        let received = self.sync.rx.as_ref().map(|rx| match rx.try_recv() {
+            Ok(event) => Ok(event),
+            Err(TryRecvError::Empty) => Err(false),
+            Err(TryRecvError::Disconnected) => Err(true),
+        });
+        match received {
+            Some(Ok(event)) => {
+                changed |= self.handle_sync_event(event, clock, now, tx);
+            }
+            Some(Err(true)) => {
+                self.sync.rx = None;
+                self.sync.pending_auth = None;
+                self.sync.pending_sync = None;
+                self.sync.phase = None;
+                self.sync.error = Some("The sync worker stopped unexpectedly.".into());
+                self.sync.next_sync_at = if self.sync.auto_sync && self.sync.data.signed_in() {
+                    Some(clock + 15.0)
+                } else {
+                    None
+                };
+                changed = true;
+            }
+            _ => {}
+        }
+
+        let auto = self.sync.auto_sync;
+        if auto && self.sync.data.signed_in() {
+            if self.sync.rx.is_none() {
+                let due = self.sync.next_sync_at.unwrap_or(clock);
+                if clock >= due {
+                    self.start_sync(false);
+                    changed = true;
+                } else {
+                    tx.wake_at_key(WAKE_SYNC, due);
+                }
+            }
+        } else if !self.sync.data.signed_in() {
+            self.sync.next_sync_at = None;
+        }
+        self.ensure_avatar();
+        changed
+    }
+
+    /// Called after remote changes touched the local store: refresh drafts/selection and schedule save.
+    fn after_remote_sync(&mut self) {
+        self.note_drafts
+            .retain(|id, _| self.store.note(*id).is_some());
+        for note in &self.store.notes {
+            match self.note_drafts.get_mut(&note.id) {
+                Some(draft) => {
+                    if draft.title.text != note.title {
+                        draft.title.replace_text(note.title.clone());
+                    }
+                    if draft.body.text != note.body {
+                        draft.body.replace_text(note.body.clone());
+                    }
+                }
+                None => {
+                    self.note_drafts.insert(note.id, NoteDraft::from_note(note));
+                }
+            }
+        }
+        let selected_missing = self
+            .selected_note
+            .is_some_and(|id| self.store.note(id).is_none());
+        if self.selected_note.is_none() || selected_missing {
+            self.selected_note = self.store.notes_in_sidebar_order().first().map(|n| n.id);
+            self.note_preview = true;
+        }
+        if self
+            .todo_edit
+            .as_ref()
+            .is_some_and(|(id, _)| self.store.todo(*id).is_none())
+        {
+            self.todo_edit = None;
+        }
+        if self
+            .alarm_editor
+            .as_ref()
+            .and_then(|editor| editor.id)
+            .is_some_and(|id| self.store.alarm(id).is_none())
+        {
+            self.alarm_editor = None;
+        }
+        if let Some(editor) = &self.group_editor
+            && let Some(id) = editor.id
+            && self.store.group(editor.kind, id).is_none()
+        {
+            self.group_editor = None;
+        }
+        if let Some(pick) = self.group_picker {
+            let missing = match pick {
+                GroupPick::Page(id) => self.store.note(id).is_none(),
+                GroupPick::Todo(id) => self.store.todo(id).is_none(),
+                GroupPick::Alarm(id) => self.store.alarm(id).is_none(),
+                GroupPick::NewTodo => false,
+            };
+            if missing {
+                self.group_picker = None;
+            }
+        }
+        self.touch();
+    }
+
     // ----- clocks, theme, toasts -------------------------------------------
 
     pub fn now_ms(&self) -> i64 {
@@ -766,7 +1667,7 @@ impl State {
         resolve_dark(self.store.settings.theme, system_dark)
     }
 
-    fn realtime(&self) -> bool {
+    pub(crate) fn realtime(&self) -> bool {
         self.fixture_now_ms.is_none() && !rune::is_headless()
     }
 
@@ -816,7 +1717,22 @@ impl State {
         if self.sync_todo_edit() {
             self.touch();
         }
+        let stale_arrange = match self.sidebar_arrange {
+            Some(ArrangeItem::Page(id)) => self.store.note(id).is_none(),
+            Some(ArrangeItem::Group(id)) => self.store.page_group(id).is_none(),
+            None => false,
+        };
+        if stale_arrange {
+            self.sidebar_arrange = None;
+            changed = true;
+        }
         if self.poll_updates() {
+            changed = true;
+        }
+        if self.poll_sync(clock, now, tx) {
+            changed = true;
+        }
+        if self.poll_shared(clock, now, tx) {
             changed = true;
         }
         let tray_commands: Vec<TrayCommand> = self
@@ -944,6 +1860,7 @@ impl State {
                 tray::show_alarm_notification(&title, &body);
             }
             self.settings_open = false;
+            self.account_open = false;
             self.alarm_editor = None;
             self.todo_edit = None;
             self.engine.start_ring(
@@ -1040,6 +1957,9 @@ impl State {
     pub fn set_section(&mut self, section: Section) {
         if self.section != section {
             self.section = section;
+            self.sidebar_arrange = None;
+            self.shared.people_open = false;
+            self.format_shortcuts_open = false;
             self.todo_edit = None;
             self.alarm_editor = None;
             self.group_editor = None;
@@ -1091,6 +2011,10 @@ impl State {
             return;
         }
         self.ensure_draft(id);
+        self.leave_shared_page();
+        self.sidebar_arrange = None;
+        self.shared.people_open = false;
+        self.format_shortcuts_open = false;
         self.selected_note = Some(id);
         self.section = Section::Notes;
         // Existing pages open in the formatted Preview; Edit is one click (or Ctrl+Shift+P) away.
@@ -1109,9 +2033,12 @@ impl State {
             id,
             NoteDraft::from_note(self.store.note(id).expect("new note")),
         );
+        self.leave_shared_page();
+        self.sidebar_arrange = None;
         self.selected_note = Some(id);
         self.section = Section::Notes;
         self.note_preview = false;
+        self.format_shortcuts_open = false;
         self.note_search.replace_text("");
         self.todo_edit = None;
         self.alarm_editor = None;
@@ -1137,9 +2064,12 @@ impl State {
             id,
             NoteDraft::from_note(self.store.note(id).expect("new note")),
         );
+        self.leave_shared_page();
+        self.sidebar_arrange = None;
         self.selected_note = Some(id);
         self.section = Section::Notes;
         self.note_preview = false;
+        self.format_shortcuts_open = false;
         self.note_search.replace_text("");
         self.todo_edit = None;
         self.alarm_editor = None;
@@ -1168,6 +2098,41 @@ impl State {
     pub fn move_group_of(&mut self, kind: GroupKind, id: u64, delta: i32) {
         if self.store.move_group(kind, id, delta) {
             self.touch();
+        }
+    }
+
+    /// Double-clicking a page row turns on its inline up/down/done reorder controls.
+    pub fn begin_page_arrange(&mut self, id: u64) {
+        if self.store.note(id).is_some() {
+            self.sidebar_arrange = Some(ArrangeItem::Page(id));
+        }
+    }
+
+    /// Double-clicking a group row turns on its inline up/down/done reorder controls.
+    pub fn begin_group_arrange(&mut self, id: u64) {
+        if self.store.page_group(id).is_some() {
+            self.sidebar_arrange = Some(ArrangeItem::Group(id));
+        }
+    }
+
+    pub fn end_arrange(&mut self) {
+        self.sidebar_arrange = None;
+    }
+
+    pub fn arrange_is_page(&self, id: u64) -> bool {
+        self.sidebar_arrange == Some(ArrangeItem::Page(id))
+    }
+
+    pub fn arrange_is_group(&self, id: u64) -> bool {
+        self.sidebar_arrange == Some(ArrangeItem::Group(id))
+    }
+
+    /// Moves whichever sidebar row is in rearrange mode (arrow keys use this too).
+    pub fn move_arranged(&mut self, delta: i32) {
+        match self.sidebar_arrange {
+            Some(ArrangeItem::Page(id)) => self.move_note(id, delta),
+            Some(ArrangeItem::Group(id)) => self.move_group(id, delta),
+            None => {}
         }
     }
 
@@ -1285,6 +2250,9 @@ impl State {
             return;
         };
         if self.store.delete_group(kind, id) {
+            if kind == GroupKind::Pages && self.sidebar_arrange == Some(ArrangeItem::Group(id)) {
+                self.sidebar_arrange = None;
+            }
             if self
                 .group_editor
                 .as_ref()
@@ -1308,6 +2276,7 @@ impl State {
                 }
             }
             self.touch();
+            self.nudge_sync();
             self.toast(format!("Group '{name}' deleted · {} kept", kind.plural()));
         }
     }
@@ -1406,10 +2375,14 @@ impl State {
             return;
         };
         self.note_drafts.remove(&id);
+        if self.sidebar_arrange == Some(ArrangeItem::Page(id)) {
+            self.sidebar_arrange = None;
+        }
         if self.selected_note == Some(id) {
             self.selected_note = self.store.notes_in_sidebar_order().first().map(|n| n.id);
         }
         self.touch();
+        self.nudge_sync();
         let title = if removed.title.trim().is_empty() {
             "Untitled".to_string()
         } else {
@@ -1440,13 +2413,25 @@ impl State {
     /// body so typing and formatting shortcuts work right away.
     pub fn set_note_preview(&mut self, preview: bool, tx: &mut Tx) {
         self.note_preview = preview;
-        if !preview && self.section == Section::Notes && self.selected_note.is_some() {
+        self.format_shortcuts_open = false;
+        if !preview
+            && self.section == Section::Notes
+            && (self.selected_note.is_some() || self.selected_shared.is_some())
+        {
             tx.focus("note-body", false);
         }
     }
 
     /// Applies one of the formatting bar commands to the selected note's body draft.
     pub fn apply_format(&mut self, action: FormatAction, tx: &mut Tx) {
+        if self.selected_shared.is_some() {
+            if let Some(draft) = self.shared.draft.as_mut() {
+                format::apply(&mut draft.body, action);
+                tx.focus("note-body", false);
+                tx.announce(format!("{} applied", action.label()), LiveRegion::Polite);
+            }
+            return;
+        }
         let Some(id) = self.selected_note else {
             return;
         };
@@ -1981,12 +2966,40 @@ impl State {
 
     pub fn open_settings(&mut self) {
         self.settings_open = true;
+        self.shared.people_open = false;
+        self.format_shortcuts_open = false;
+        self.account_open = false;
         self.alarm_editor = None;
         self.todo_edit = None;
     }
 
     pub fn close_settings(&mut self) {
         self.settings_open = false;
+    }
+
+    /// Opens the Account window; signed-in accounts load their device list in the background.
+    pub fn open_account(&mut self) {
+        self.account_open = true;
+        self.shared.people_open = false;
+        self.format_shortcuts_open = false;
+        self.settings_open = false;
+        self.alarm_editor = None;
+        self.todo_edit = None;
+        self.group_editor = None;
+        self.group_picker = None;
+        if self.avatar_image.is_none()
+            && self.sync.avatar_rx.is_none()
+            && self.sync.avatar_requested_url.is_some()
+        {
+            self.sync.avatar_requested_url = None;
+        }
+        if self.sync.data.signed_in() {
+            self.load_sessions();
+        }
+    }
+
+    pub fn close_account(&mut self) {
+        self.account_open = false;
     }
 
     pub fn set_theme(&mut self, theme: ThemePref) {
@@ -2044,8 +3057,25 @@ impl State {
             || self.alarm_editor.is_some()
             || self.group_editor.is_some()
             || self.group_picker.is_some()
+            || self.shared.dialog.is_some()
+            || self.shared.people_open
         {
             return false;
+        }
+        // Double-click rearrange mode: arrows move the chosen sidebar row, Escape leaves.
+        if self.sidebar_arrange.is_some() && ev.mods.is_empty() {
+            if ev.key == rune::Key::Escape {
+                self.sidebar_arrange = None;
+                return true;
+            }
+            if ev.key == rune::Key::Up {
+                self.move_arranged(-1);
+                return true;
+            }
+            if ev.key == rune::Key::Down {
+                self.move_arranged(1);
+                return true;
+            }
         }
         // Preview ↔ Edit from anywhere in Notes (the body editor also handles this key itself so
         // the focused text field does not swallow it).
@@ -2053,7 +3083,7 @@ impl State {
             && ev.mods.shift
             && !ev.mods.alt
             && self.section == Section::Notes
-            && self.selected_note.is_some()
+            && (self.selected_note.is_some() || self.selected_shared.is_some())
         {
             let next = !self.note_preview;
             self.set_note_preview(next, tx);
