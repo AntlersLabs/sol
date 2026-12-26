@@ -1368,6 +1368,9 @@ used for live presence.
   (24 MB) and `dist/Sol-0.6.2-x86_64-linux` (SHA-256 `1a4dc24f…`, identical to
   `target/release/sol`); AppImage extraction confirmed `AppRun`, `Exec=sol %u`,
   `X-AppImage-Version=0.6.2`; installed to `~/.local/bin/sol` and relaunched (pid `3813800`).
-- [ ] **Push/deploy/release approval:** pushing backend `d5d3218` (migration 000007 auto-applies on
-  Dokploy deploy), pushing Sol `main` + tag `v0.6.2` and publishing the release await explicit
-  approval.
+- [x] **Pushed, deployed & released (approved):** backend `d5d3218` pushed to
+  `AntlersLabs/sol-backend`; Dokploy auto-deploy `pqfMsKvT5wgfNsMAxx0Z7` finished `done`, container
+  healthy and logs confirm `Migrating 2026_12_26_000007_add_share_permission... 1 migration ran`;
+  public `/api/health` and `/api/auth/providers` return 200. Sol `c2eb366` and annotated tag
+  `v0.6.2` pushed; CI run `51917545902` and Release run `51917550700` both green; GitHub Release
+  https://github.com/AntlersLabs/sol/releases/tag/v0.6.2 published with all five assets.
