@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike, Weekday};
 use rune::{AppHandle, CloseResponse, Image, ImageCache, LiveRegion, TextEdit, Tx, WakeKey, Waker};
+use rune_kit::{HourCycle, TimeValue, TimeWheelState};
 
 use crate::alarm;
 use crate::attachments;
@@ -155,6 +156,8 @@ pub struct AlarmEditor {
     pub hour: u8,
     pub minute: u8,
     pub time_buf: TextEdit,
+    /// Drum picker state synchronized with `time_buf`/`hour`/`minute`.
+    pub time_wheel: TimeWheelState,
     pub label: TextEdit,
     pub priority: Priority,
     pub repeat: Repeat,
@@ -4395,6 +4398,13 @@ impl State {
             if cleaned != ed.time_buf.text {
                 ed.time_buf.amend_text(cleaned);
             }
+            if let Some((hour, minute)) = parse_time_hm(&ed.time_buf.text)
+                && let Some(time) = TimeValue::hm(hour, minute)
+            {
+                ed.hour = hour;
+                ed.minute = minute;
+                ed.time_wheel.set_value(time, HourCycle::H24, 1, false);
+            }
             ed.error = None;
         }
     }
@@ -4647,6 +4657,9 @@ impl State {
             hour,
             minute,
             time_buf: TextEdit::new(format_time_hm(hour, minute)),
+            time_wheel: TimeWheelState::new(
+                TimeValue::hm(hour, minute).unwrap_or(TimeValue::MIDNIGHT),
+            ),
             label: TextEdit::default(),
             priority: Priority::Medium,
             repeat: Repeat::NONE,
@@ -4675,6 +4688,9 @@ impl State {
             hour: alarm.hour,
             minute: alarm.minute,
             time_buf: TextEdit::new(format_time_hm(alarm.hour, alarm.minute)),
+            time_wheel: TimeWheelState::new(
+                TimeValue::hm(alarm.hour, alarm.minute).unwrap_or(TimeValue::MIDNIGHT),
+            ),
             label: TextEdit::new(alarm.label.clone()),
             priority: alarm.priority,
             repeat: alarm.repeat,
@@ -4704,7 +4720,36 @@ impl State {
         ed.hour = (total / 60) as u8;
         ed.minute = (total % 60) as u8;
         ed.time_buf.replace_text(format_time_hm(ed.hour, ed.minute));
+        if let Some(time) = TimeValue::hm(ed.hour, ed.minute) {
+            ed.time_wheel.set_value(time, HourCycle::H24, 1, false);
+        }
         ed.error = None;
+    }
+
+    /// Applies a change from the alarm editor's hour/minute dials back to the typed field.
+    pub fn alarm_time_wheel_changed(&mut self, time: TimeValue) {
+        if let Some(ed) = self.alarm_editor.as_mut() {
+            ed.hour = time.hour();
+            ed.minute = time.minute();
+            let text = format_time_hm(ed.hour, ed.minute);
+            if ed.time_buf.text != text {
+                ed.time_buf.replace_text(text);
+            }
+            ed.error = None;
+        }
+    }
+
+    /// Re-aligns the alarm dials with the typed field (used by scenes/tests that set text directly).
+    pub fn sync_alarm_time_wheel(&mut self) {
+        if let Some(ed) = self.alarm_editor.as_mut()
+            && let Some((hour, minute)) = parse_time_hm(&ed.time_buf.text)
+        {
+            ed.hour = hour;
+            ed.minute = minute;
+            if let Some(time) = TimeValue::hm(hour, minute) {
+                ed.time_wheel.set_value(time, HourCycle::H24, 1, false);
+            }
+        }
     }
 
     pub fn alarm_edit_set_priority(&mut self, priority: Priority) {

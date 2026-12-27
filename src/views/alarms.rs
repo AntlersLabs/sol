@@ -12,7 +12,7 @@ use crate::icons::{Icon, icon};
 use crate::model::*;
 use crate::theme::*;
 use crate::widgets::*;
-use rune_kit::{Kit, RollingText};
+use rune_kit::{HourCycle, Kit, RollingText, TimeValue, TimeWheel, WheelIndicatorStyle};
 
 const DAY_CHIP: TextStyle = TextStyle::new(12.5, 600.0);
 const DAY_CELL: TextStyle = TextStyle::new(13.0, 500.0);
@@ -592,63 +592,58 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
             }
         });
 
-    let hour_group = row()
-        .gap(4.0)
-        .center_y()
-        .child(text("Hour").font(CAPTION).color(p.text_tertiary))
-        .child(
-            icon_button(
-                "alarm-hour-down",
-                "Decrease hour",
-                Icon::ChevronDown,
-                32.0,
-                16.0,
-                p.text_secondary,
-                p,
-            )
-            .on_press(|s: &mut State| s.alarm_edit_step(-60)),
+    // Rune's tactile drum picker: scroll, drag, tap a neighbor row, or use arrow keys on the
+    // Hour / Minute columns. It stays mirrored with the typed field above via `time_wheel`.
+    let mut wheel_kit = Kit::neutral(p.dark);
+    wheel_kit.c.text_base = p.text;
+    wheel_kit.c.text_muted = p.text_secondary;
+    wheel_kit.c.text_faint = p.text_tertiary;
+    wheel_kit.c.text_accent = p.accent;
+    wheel_kit.c.layer_02 = p.panel_hover;
+    wheel_kit.c.border_muted = p.border;
+    wheel_kit.c.border_strong = p.border_strong;
+    wheel_kit.c.bg_base = p.panel;
+    wheel_kit.ty.body = TextStyle::new(12.5, 400.0).mono();
+    wheel_kit.ty.body_medium = TextStyle::new(12.5, 600.0).mono();
+    let dials = TimeWheel::new(&ed.time_wheel)
+        .key("alarm-time-wheel")
+        .label("Alarm time dials")
+        .hour_cycle(HourCycle::H24)
+        .minute_step(1)
+        .hour_label("Hour")
+        .minute_label("Minute")
+        .visible_count(3)
+        .item_height(20.0)
+        .tilt(true)
+        .haptics(true)
+        .fade_surface(p.panel)
+        .indicator(
+            WheelIndicatorStyle::new()
+                .fill(p.panel_hover)
+                .border(p.border_strong)
+                .border_width(1.0)
+                .radius(7.0)
+                .inset_x(2.0),
         )
-        .child(
-            icon_button(
-                "alarm-hour-up",
-                "Increase hour",
-                Icon::ChevronUp,
-                32.0,
-                16.0,
-                p.text_secondary,
-                p,
-            )
-            .on_press(|s: &mut State| s.alarm_edit_step(60)),
-        );
-
-    let minute_group = row()
-        .gap(4.0)
+        .on_edit(|s: &mut State| {
+            &mut s
+                .alarm_editor
+                .as_mut()
+                .expect("alarm editor open while dials render")
+                .time_wheel
+        })
+        .on_change(|s: &mut State, time: TimeValue| s.alarm_time_wheel_changed(time))
+        .build(&wheel_kit)
+        .grow(1.0);
+    let time_dials = row()
+        .w(174.0)
+        .py(2.0)
+        .px(2.0)
         .center_y()
-        .child(text("5 min").font(CAPTION).color(p.text_tertiary))
-        .child(
-            icon_button(
-                "alarm-minute-down",
-                "Subtract 5 minutes",
-                Icon::ChevronDown,
-                32.0,
-                16.0,
-                p.text_secondary,
-                p,
-            )
-            .on_press(|s: &mut State| s.alarm_edit_step(-5)),
-        )
-        .child(
-            icon_button(
-                "alarm-minute-up",
-                "Add 5 minutes",
-                Icon::ChevronUp,
-                32.0,
-                16.0,
-                p.text_secondary,
-                p,
-            )
-            .on_press(|s: &mut State| s.alarm_edit_step(5)),
-        );
+        .radius(10.0)
+        .fill(p.panel)
+        .border(1.0, p.border_strong)
+        .child(dials);
 
     let time_section = col()
         .w_full()
@@ -660,8 +655,14 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
                 .gap(12.0)
                 .center_y()
                 .child(time_field)
-                .child(hour_group)
-                .child(minute_group),
+                .child(time_dials)
+                .child(
+                    text("Type freely, or scroll and drag the dials.")
+                        .font(CAPTION)
+                        .color(p.text_tertiary)
+                        .wrap()
+                        .max_w(124.0),
+                ),
         );
 
     // The calendar date is always available: the exact date for one-shot alarms, or the start

@@ -1713,11 +1713,16 @@ used for live presence.
   allowed); alarm and schedule time fields set `.max_len(5)` and live `.invalid(...)` / red border
   for partial or invalid times; schedule helper text switches to **Use 24-hour HH:MM, like
   09:30.** while invalid; alarm time field widened to fit `HH:MM` plus caret without clipping.
+- [x] **Alarm time dial UI:** replaced bare floating `Hour ⌄ ⌃ 5 min ⌄ ⌃` labels (and an
+  interim generic framed stepper) with a bespoke Rune Kit **Hour / Minute drum wheel** beside the
+  guarded typed field — scroll/drag/tap rows or arrow keys on two tactile columns (`spin-button`
+  roles, Values 09 / 30), Sol-palette indicator bands, centre separator, fade clipping and a quiet
+  “Type freely, or scroll and drag the dials.” hint; wheel and typed text stay mirrored.
 - [x] **Tests/docs:** unit tests for the sanitizer and strict minutes; headless typing test for both
   dialogs (`11564` → `11:56`, `90000` → `9:00`, `ab12cd:3x0!` → `12:30`, invalid minute tens
   ignored, save error + recovery); README updated; alarm dialog screenshots refreshed.
 - [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **141 unit + 41 integration = 182
-  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1735 tree assertions across 40 scenes**,
+  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1745 tree assertions across 40 scenes**,
   SEO checks; Windows cross-check (`cargo check --target x86_64-pc-windows-gnu --all-targets`) clean.
 - [ ] **Push/release:** local only; no version bump, tag, push or GitHub Release until explicitly
   approved.

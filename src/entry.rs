@@ -1048,6 +1048,7 @@ fn scene_alarm_calendar(s: &mut State) {
         ed.hour = 9;
         ed.minute = 30;
     }
+    s.sync_alarm_time_wheel();
     s.alarm_edit_set_priority(Priority::High);
     if let Some(date) = NaiveDate::from_ymd_opt(2026, 12, 28) {
         s.alarm_edit_pick_date(date);
@@ -1126,6 +1127,7 @@ fn scene_weekdays(s: &mut State) {
         .replace_text("06:45");
     s.alarm_editor.as_mut().unwrap().hour = 6;
     s.alarm_editor.as_mut().unwrap().minute = 45;
+    s.sync_alarm_time_wheel();
     s.alarm_edit_set_priority(Priority::Critical);
     for day in [Weekday::Mon, Weekday::Wed, Weekday::Fri] {
         s.alarm_edit_toggle_day(day);

@@ -430,7 +430,8 @@ ok(any_a11y_contains(t, "Team standup"), "alarm-groups: grouped next alarm shoul
 # ----- alarm editor (edit modal) ------------------------------------------------------------
 t = load("alarm-editor")
 require_keys(t, "alarm-editor", ["alarm-editor", "alarm-editor-backdrop", "alarm-editor-title", "alarm-editor-close",
-                                 "alarm-time", "alarm-hour-down", "alarm-hour-up", "alarm-minute-down", "alarm-minute-up",
+                                 "alarm-time", "alarm-time-wheel", "alarm-time-wheel-hour",
+                                 "alarm-time-wheel-minute",
                                  "alarm-label", "alarm-group-options", "alarm-group-option-none",
                                  "priority-low", "priority-medium", "priority-high", "priority-critical",
                                  "test-sound", "day-mon", "day-tue", "day-wed", "day-thu", "day-fri", "day-sat", "day-sun",
@@ -438,6 +439,9 @@ require_keys(t, "alarm-editor", ["alarm-editor", "alarm-editor-backdrop", "alarm
                                  "alarm-date"])
 check_node(t, "alarm-editor", "alarm-editor", role="dialog", label="Edit alarm", state="modal")
 check_node(t, "alarm-editor", "alarm-time", role="text-input", label="Alarm time, 24-hour HH:MM", value="09:30")
+check_node(t, "alarm-editor", "alarm-time-wheel", role="group", label="Alarm time dials")
+check_node(t, "alarm-editor", "alarm-time-wheel-hour", role="spin-button", label="Hour", value="09")
+check_node(t, "alarm-editor", "alarm-time-wheel-minute", role="spin-button", label="Minute", value="30")
 check_node(t, "alarm-editor", "alarm-label", role="text-input", label="Alarm label", value="Team standup")
 check_node(t, "alarm-editor", "alarm-group-option-none", role="button", label="Ungrouped", state="selected")
 check_node(t, "alarm-editor", "priority-high", role="button", label="High priority", state="selected")

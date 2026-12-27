@@ -560,6 +560,19 @@ fn time_fields_guard_typed_input_against_overlong_and_invalid_times() {
         rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
         "11:56"
     );
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        by_key(&tree, "alarm-time-wheel-hour")
+            .and_then(|n| n.get("value"))
+            .and_then(Value::as_str),
+        Some("11")
+    );
+    assert_eq!(
+        by_key(&tree, "alarm-time-wheel-minute")
+            .and_then(|n| n.get("value"))
+            .and_then(Value::as_str),
+        Some("56")
+    );
     clear_alarm_time(&mut rt);
     type_text(&mut rt, "90000");
     rt.frame(DT);
@@ -681,18 +694,29 @@ fn alarm_editor_creates_edits_validates_and_lists_alarms() {
         "Alarm time, 24-hour HH:MM"
     );
 
-    // Steppers adjust hour and five-minute steps.
-    rt.click("alarm-hour-up");
+    // Tactile Hour / Minute dials: keyboard Down steps forward, Up steps back, and both stay
+    // mirrored with the typed field.
+    rt.click("alarm-time-wheel-hour");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Down));
     rt.frame(DT);
     assert_eq!(
         rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
         "09:35"
     );
-    rt.click("alarm-minute-down");
+    rt.click("alarm-time-wheel-minute");
+    rt.frame(DT);
+    rt.key(KeyEvent::from(Key::Up));
     rt.frame(DT);
     assert_eq!(
         rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
-        "09:30"
+        "09:34"
+    );
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
+        "09:35"
     );
 
     // Invalid typed time keeps the modal open with an error and creates nothing.

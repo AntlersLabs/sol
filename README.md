@@ -239,8 +239,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
   itself on wall-clock boundaries, so the countdown stays live without any input or mouse movement.
 - Editor with a guarded `HH:MM` field (digits and colon only, auto-inserted colon capped at five
   characters, live 24-hour range limits, extra digits ignored, invalid/partial values marked until
-  fixed), hour and 5-minute steppers, label, priority picker, weekday chips, quick `Every day` /
-  `Once` buttons, **Test sound**, and a live description of the selected sound.
+  fixed) paired with a tactile **Hour / Minute drum dial** (Rune Kit wheel picker: scroll, drag,
+  tap a neighbour row or use arrow keys; stays mirrored with the typed field), plus label, priority
+  picker, weekday chips, quick `Every day` / `Once` buttons, **Test sound**, and a live description
+  of the selected sound.
 - **Ringing overlay**: priority-coloured card with large time, label, repeat/sound summary, **Snooze 5 min**
   and **Dismiss** (and a quiet "Audio unavailable" note if the output device cannot be opened). The
   card breathes with a subtle pulse, its priority dot pulses and a priority-coloured radial glow
@@ -893,7 +895,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 182 tests, 52 scene snapshots, 4 scripted flows, 1735 tree assertions
+# one-shot full check: fmt, clippy, 182 tests, 52 scene snapshots, 4 scripted flows, 1745 tree assertions
 scripts/verify.sh
 ```
 
@@ -979,7 +981,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   popover and shared Edit mode with remote highlights, plus rich Markdown in dark and light themes
   with tables, nested lists, strikethrough and highlighted Rust/SQL code blocks), runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1735** a11y/element-tree checks
+  and saving an alarm; snoozing a ringing alarm) and asserts **1745** a11y/element-tree checks
   across 40 scenes with `scripts/check_trees.py` (including the new Trash, history, due/repeat,
   schedule dialog, image preview, comments, notifications, Markdown/code and quiet update-ready
   scenes). It also validates the SEO landing page and
