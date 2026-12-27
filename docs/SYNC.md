@@ -28,8 +28,11 @@ The backend lives **outside this repository**, in the sibling directory
    the Ocean `avatar_url` (R2/S3-compatible HTTPS image links, max 2 MB) with no credentials sent;
    initials appear while loading or when there is no photo. The photo refreshes on the next Ocean
    sign-in.
-6. Sol syncs automatically **every 30 seconds** and after sign-in. The sidebar account row shows the
-   live state (`Synced 4 min ago`, `Syncing…`, `Sync paused`, or `Sign in to sync`). Transient
+6. Sol opens an authenticated WebSocket to `/api/ws` for live push (sync hints, notifications,
+   shares, comments and collaborative edits) and still syncs automatically after sign-in and on a
+   fallback timer: **every 30 seconds** when the socket is offline and **every 2 minutes** while it
+   is connected (plus immediate sync after another device's push). The sidebar account row shows
+   the live state (`Synced 4 min ago`, `Syncing…`, `Sync paused`, or `Sign in to sync`). Transient
    failures keep you signed in and preserve local edits; an expired session signs the device out
    locally and asks you to sign in again.
 
@@ -104,16 +107,18 @@ accepted shared pages together in real time. Only existing Sol accounts can be i
 4. Recipients see **Shared with me** in the sidebar with accepted shared groups (and their pages)
    plus any individually shared pages, attributed to the owner, and a quiet permission label in
    each shared page. Revoked or deleted access disappears and an open shared page closes with a
-   calm notice on the next poll.
+   calm notice as soon as the workspace push or next refresh arrives.
 5. Opening a shared page (or opening your own shared page) starts a live session. A compact
    **Live** avatar cluster in the page header opens a **Who's here** popover listing each person
    and what they are doing (typing/editing the title or body, or viewing) with a clean quoted
    snippet. On the page itself, colored name flags sit on the paragraph/list item being edited with
    subtle tinted rails, true inline selection highlights and colored caret bars; in Edit mode the
-   title/body fields show remote selection highlights, caret bars and field flags. Edits appear on
-   other open copies within about a second via short polling; there is no WebSocket server to
-   configure. View-only members still see live updates and appear as viewing, but their presence
-   never advertises typing and the server ignores edit pushes from them.
+   title/body fields show remote selection highlights, caret bars and field flags. Edits and
+   presence travel over the backend WebSocket (`/api/ws`) while connected (`0.75s` collaborative
+   frames plus immediate page pushes), with the same HTTP collab polling taking over automatically
+   if the socket drops or realtime is disabled. View-only members still see live updates and
+   appear as viewing, but their presence never advertises typing and the server ignores edit
+   pushes from them.
 6. **Permissions are enforced server-side.** The owner always has full access. A recipient delete
    succeeds only when their effective permission for that page is `delete`; otherwise the backend
    returns 403. The owner/authorized delete writes a normal sync tombstone on the owner's record
@@ -180,9 +185,10 @@ Relationships use remote group UUIDs. Deletions become tombstones (`deleted: tru
    entries in the pull log only advance the baseline, so an edit made while the request was in
    flight is never rolled back — it is queued for the next request. Local edits always autosave.
 5. **Cursor + state:** `sync.json` stores the new cursor, mappings, baseline and server clock
-   offset; `last_sync_ms` drives “Synced 4 min ago”. Next automatic sync is scheduled 30 seconds
-   later with a Rune logical-clock wake (`WAKE_SYNC`). Failures retry after 15 seconds while signed
-   in; manual **Sync now** reports the result immediately.
+   offset; `last_sync_ms` drives “Synced 4 min ago”. Next automatic sync is scheduled with a Rune
+   logical-clock wake (`WAKE_SYNC`): 30 seconds while the realtime socket is offline, 2 minutes
+   while connected, and immediately on a pushed `sync_available` hint or after sign-in. Failures
+   retry after 15 seconds while signed in; manual **Sync now** reports the result immediately.
 
 ### Conflict policy
 
@@ -214,15 +220,17 @@ copies in under a second; accepted live edits are written to the same sync recor
   ~120 days stays signed in indefinitely; otherwise it asks you to sign in again. Signing out,
   revoking the device, or deleting the account ends it immediately.
 - `POST /api/auth/logout` revokes the current token; `logout-all` and session list/revoke endpoints
-  exist on the backend. Sign out in Sol clears the local session immediately and best-effort
-  revokes the server token.
+  exist on the backend. Token rotation/logout/revocation and account deletion also close matching
+  WebSocket connections (`signed_out`) on the backend. Sign out in Sol clears the local session
+  immediately and best-effort revokes the server token.
 - The device token is stored in `sync.json` (owner-only on Unix). It is not stored in `store.json`
   and is never sent anywhere except the configured sync backend.
 - Redirect URIs for desktop deep links are allowlisted (`AUTH_ALLOWED_REDIRECT_URIS`, default
   `sol://auth/callback`). Only Ocean credentials in backend environment variables are secret.
-- Sharing and collaboration endpoints require the same bearer token. A share grants page access
-  only to its linked Ocean account/email; revoking it takes effect on the next poll. Only the owner
-  can delete a shared page or remove shares. Content is encrypted in transit in production (HTTPS)
+- Sharing, collaboration and `/api/ws` require the same bearer token. A share grants page access
+  only to its linked Ocean account/email; revoking it removes the recipient's live page
+  subscriptions and persisted presence immediately (the next request/poll also returns 403). Only
+  the owner can delete a shared page or remove shares. Content is encrypted in transit in production (HTTPS)
   but not end-to-end encrypted on the backend.
 
 ### URL scheme registration (`sol://`)
@@ -265,6 +273,7 @@ Full request/response examples, database tables and deployment steps are in
 | `GET` | `/api/shared` | bearer | Accepted shared-with-me groups/pages with effective `permission` (group pages derived automatically; highest of page/group share), accepted shared-by-me ids, and the caller's pending `invitations` with `permission`. |
 | `POST` | `/api/invitations/{id}/accept` | bearer | Recipient-only: accept a pending invitation; access starts now. |
 | `POST` | `/api/invitations/{id}/decline` | bearer | Recipient-only: decline and remove a pending invitation. |
+| `GET` | `/api/ws?device_id={id}` | bearer (WebSocket upgrade) | Realtime push: notifications, workspace/share changes, comments, sync hints (excluding source device) and collaborative page events. Optional page subscriptions are authorization-checked; revoked shares remove subscriptions immediately. |
 | `POST` | `/api/collab/pages/{page_id}` | bearer | Presence + base-checked title/body push (ignored when permission is `read`) + current page (`rev`, `updated_ms`, `can_delete`, `can_edit`, `permission`) and presence response. |
 | `DELETE` | `/api/collab/pages/{page_id}?owner_user_id={id}` | bearer | Soft-trash the owner's page (moves to Trash, keeps shares) for the owner or a recipient with effective `delete` permission; add `&permanent=true` (owner only) to write the tombstone and remove shares/presence. |
 | `GET` | `/api/history/pages/{owner_user_id}/{page_id}?limit=50` | bearer | Synced page revisions newest-first with `rev`, `updated_at_ms`, `device_id`, `actor_user_id`/`actor_name`, title and body; owner or accepted page/group access (read is enough). |
@@ -323,9 +332,11 @@ the container filesystem.
   poll/wake while Sol runs and have a Settings toggle.
 - **Comments/notifications:** comments are read with any accepted share and written with
   edit/delete; `@` suggestions come from collaborators, mentions are explicit IDs validated by the
-  backend. Notifications are polled every ~15 s while signed in, shown in the sidebar bell with
-  unread count, and can raise desktop alerts while Sol is hidden in the tray. Comments/notifications
-  require an Ocean session; local-only pages need to be synced once to get a remote page id.
+  backend. The sidebar bell with unread count and the open comments drawer refresh from WebSocket
+  pushes (`notifications_changed`/`comments_changed`) while connected, with 15s/2s polling as the
+  offline fallback, and can raise desktop alerts while Sol is hidden in the tray.
+  Comments/notifications require an Ocean session; local-only pages need to be synced once to get
+  a remote page id.
 - **PWA companion:** the sync backend serves an installable mobile-first app at `/app/` with web
   Ocean sign-in (`/auth/ocean/web/start?return_to=/app/`), cookie/CSRF session, offline queue,
   quick capture and note/todo mutations that write normal sync records (device `sol-pwa`) so the
@@ -334,10 +345,11 @@ the container filesystem.
 
 ## Verification
 
-- Backend (`../sol-backend`): `cargo test` (30 feature tests across
-  auth/api/sync/**collab**/welcome/trash_history/social/attachments/web, including trash/history,
-  comments/mentions/notifications, attachment permissions/dedupe/GC/quota, web auth/session/CSRF
-  and PWA capture syncing to desktop, plus 3 R2 SigV4/storage unit tests) and
+- Backend (`../sol-backend`): `cargo test` (34 feature tests across
+  auth/api/sync/**collab**/realtime/welcome/trash_history/social/attachments/web, including
+  trash/history, comments/mentions/notifications, WebSocket push/collab/revocation/group moves/sync
+  hints/logout, attachment permissions/dedupe/GC/quota, web auth/session/CSRF and PWA capture
+  syncing to desktop, plus 6 unit tests for R2 SigV4/storage and realtime hub controls) and
   `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
   was built locally with Podman and smoke-tested against a fresh PostgreSQL database (migrations,
   `/api/health`, `/up`, welcome page + assets, auth providers, 401 on protected routes, non-root

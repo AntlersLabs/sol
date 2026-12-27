@@ -24,6 +24,8 @@ url = "2"
 [target.'cfg(not(windows))'.dependencies]
 # HTTPS for update checks/downloads via rustls (self-contained, no system OpenSSL).
 ureq = { version = "2", default-features = false, features = ["tls"] }
+# Realtime push WebSocket client (rustls roots, same self-contained approach as ureq).
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 
 [build-dependencies]
 # Embeds the SOL icon and version info into Sol.exe on Windows.
@@ -34,6 +36,8 @@ winresource = "0.1"
 winreg = "0.56"
 # HTTPS for update checks/downloads via Windows Schannel (no C toolchain needed).
 ureq = { version = "2", default-features = false, features = ["native-tls"] }
+# Realtime push WebSocket client using the same Windows Schannel TLS stack.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
 
 [profile.release]
 opt-level = 3

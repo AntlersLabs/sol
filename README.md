@@ -51,7 +51,7 @@ notification inbox, and an installable mobile-friendly PWA companion at `/app` o
 | ![Notification inbox popover with mentions and invitations](docs/screenshots/notifications-dark.png) | ![Shared page with inline collaborator flags, colored cursor bars and a compact live cluster](docs/screenshots/shared-page-dark.png) |
 | **Share a page or page group** | **Page groups** |
 | ![Share group dialog with people who have access](docs/screenshots/sharing-dark.png) | ![Page groups in the sidebar](docs/screenshots/groups-dark.png) |
-| [Accounts, sharing & local-first sync guide](docs/SYNC.md) | Optional Ocean sign-in, 30-second local-first sync, sharing permissions, live presence, comments and notifications. |
+| [Accounts, sharing & local-first sync guide](docs/SYNC.md) | Optional Ocean sign-in, local-first sync with WebSocket push and polling fallback, sharing permissions, live presence, comments and notifications. |
 
 More renders live in [`docs/screenshots/`](docs/screenshots): light theme, empty states, the alarm
 editor, **the calendar date picker (`alarm-calendar.png`)**, **the compact single-row Edit toolbar
@@ -373,10 +373,14 @@ account summary with a **Manage** / **Sign in** button.
 repo. It provisions accounts by Ocean identity, manages hashed API tokens, refresh/session
 revocation and account deletion, and stores per-account sync records and a change log in an
 external PostgreSQL database (`DATABASE_URL`).
-- **Interval incremental sync.** While signed in, Sol syncs every **30 seconds** and immediately
-after sign-in, plus manual **Sync now**. Each entity is addressed by a stable client UUID mapped to
-its local Sol id; only changed/new/deleted records are sent (up to 100 per request), and remote
-changes are pulled incrementally after a cursor (500 per page). Deletions are tombstones.
+- **Incremental sync with realtime push.** While signed in, Sol opens an authenticated WebSocket
+(`/api/ws`) for instant push hints (other-device changes, notifications, shares, comments and live
+collaboration). Periodic HTTP catch-up remains as a fallback: every **30 seconds** when the socket
+is offline and every **2 minutes** while it is healthy, plus immediately after sign-in,
+pushed `sync_available` hints, and manual **Sync now**. Each entity is addressed by a stable
+client UUID mapped to its local Sol id; only changed/new/deleted records are sent (up to 100 per
+request), and remote changes are pulled incrementally after a cursor (500 per page). Deletions are
+tombstones. Set `SOL_REALTIME_DISABLED=1` to force polling-only mode.
 - **Safe first sync & conflict handling.** The first sync with an account is pull-only so existing
 account data is merged before local data uploads; a pristine Welcome-only install is replaced by
 existing cloud data instead of duplicating the welcome page. Last-write-wins per record uses
@@ -430,9 +434,11 @@ and deployment notes.
     caret bar at their cursor;
   - in **Edit**, title and body fields show remote selection highlights, a colored caret bar at the
     collaborator's focus, and small colored name flags directly above the field being edited.
-  Changes propagate within about a second via short polling, with no WebSocket server to configure.
-  Concurrent edits use a base-checked push per field; the local edit is kept and retried against
-  the new server text instead of being lost.
+  Changes propagate immediately through the backend WebSocket push layer (`0.75s` collaborative
+  presence/edit frames over the socket), with HTTP polling taking over automatically if the socket
+  drops or the backend disables realtime (`REALTIME_ENABLED=false`). Concurrent edits use a
+  base-checked push per field; the local edit is kept and retried against the new server text
+  instead of being lost.
 - **Permissions are enforced end to end.** A **View only** shared page opens the formatted Preview
   only — no Edit tab, body editor or formatting shortcuts, and a quiet **View only** pill — while
   still showing live presence and receiving the owner's edits. **Can edit** allows live collaborative
@@ -456,9 +462,11 @@ and deployment notes.
   to send. View-only recipients can read threads but get no composer or reply/edit/delete/resolve
   controls. The sidebar bell opens a **Notifications** popover (All/Unread, unread count, Mark all
   read) for mentions, comments, invitations, accept/decline and revoked access; clicking a
-  notification marks it read and jumps to the page and comments. New mention/comment/invite alerts
-  can also post a desktop notification while Sol is hidden in the tray (Settings →
-  *Comment & invitation alerts*). Comments and notifications require an Ocean account.
+  notification marks it read and jumps to the page and comments. Threads and the unread badge are
+  pushed live over the WebSocket while connected (with 30s/120s polling fallback). New
+  mention/comment/invite alerts can also post a desktop notification while Sol is hidden in the
+  tray (Settings → *Comment & invitation alerts*). Comments and notifications require an Ocean
+  account.
 - **Attachments, history and Trash across sharing.** Accepted readers can download attachments and
   read comments/history; only edit/delete recipients can upload attachments or comment, and delete
   permission governs moving the owner's page to Trash (permanent delete stays owner-only). Page
@@ -639,7 +647,9 @@ exact file locations and update behaviour.
 Everything is plain Rust. The app depends on the `rune` crate pinned to a `dev` revision
 (`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), plus `rune-notify` and `rune-kit` (same pinned Rune revision; RollingText), `serde`, `serde_json`, `chrono`, `ureq` (HTTPS for update checks/downloads; rustls on
 Linux/macOS, native Windows Schannel on Windows), `sha2` (checksum verification and PKCE),
-`uuid` (sync entity ids/device ids), `url` (OAuth redirect/callback parsing) and `winresource` (Windows icon/version resources).
+`uuid` (sync entity ids/device ids), `url` (OAuth redirect/callback parsing), `tungstenite`
+(WebSocket push client; rustls on Linux/macOS, Windows Schannel on Windows) and `winresource`
+(Windows icon/version resources).
 UI icons are static Keyline Icons (MIT, rounded `duotone` paths) embedded in `src/icons.rs` and drawn
 with Rune shapes — no icon font, JavaScript or runtime icon package.
 
@@ -663,7 +673,8 @@ sol/
 │   ├── sound.rs                 pure PCM synthesis per priority + SoundEngine over AudioOutput
 │   ├── storage.rs               atomic JSON persistence + corrupt-store recovery
 │   ├── sync.rs                  Ocean PKCE helpers, sync/share/collab API, mapping, LWW apply/pull, sync.json store
-│   ├── sharing.rs               sharing state, background workspace/share workers, live collab polling & presence
+│   ├── realtime.rs              feature-flagged WebSocket push worker/state, reconnect/backoff, push event routing
+│   ├── sharing.rs               sharing state, background workspace/share workers, live collab push/poll fallback & presence
 │   ├── markdown.rs              block/inline Markdown parser (headings, lists, tables, code, strike)
 │   ├── highlight.rs             dependency-free syntax tokenizer for fenced code blocks
 │   ├── releases.rs              bundled release notes, sections and author credits
@@ -900,7 +911,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 183 tests, 52 scene snapshots, 4 scripted flows, 1758 tree assertions
+# one-shot full check: fmt, clippy, 191 tests, 52 scene snapshots, 4 scripted flows, 1758 tree assertions
 scripts/verify.sh
 ```
 
@@ -911,14 +922,14 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 142 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 150 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**) + 41 headless integration
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**) + 41 headless integration
   tests on `App::headless_runtime` (29 in `tests/headless.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
@@ -1116,7 +1127,8 @@ session is available there to click through setup/uninstall).
   but the formatting toolbar and shortcuts mean users never have to type or know the syntax.
 - One desktop window; optional account sync syncs notes, to-dos, alarms, groups and settings per
   entity (last-write-wins), while shared pages add live presence and base-checked collaborative
-  edits via short polling (about once a second; not a CRDT or character-level merge). A responsive
+  edits via WebSocket push with HTTP polling fallback (presence frames about every 0.75s; not a CRDT
+  or character-level merge). The PWA companion still uses HTTP polling. A responsive
   installable **PWA companion** is served by the sync backend at `https://sol-backend.kprsoftware.com/app/`
   for quick capture, reading notes, ticking to-dos, offline queueing and an inbox; there is no
   native iOS/Android Rune app yet. PDF exports render images as labelled placeholders rather than

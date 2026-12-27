@@ -8,14 +8,20 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use rune::{TextEdit, Tx, WakeKey};
+use serde_json::Value;
 
 use crate::app::State;
+use crate::realtime::PageKey;
 use crate::sync::{self, SyncKind};
 
 /// How often the shared-with-me list refreshes in the background while signed in.
 const SHARED_REFRESH_SECONDS: f64 = 10.0;
+/// Fallback cadence for the shared-with-me list while the realtime socket is healthy.
+const SHARED_REFRESH_REALTIME_SECONDS: f64 = 120.0;
 /// How often an open collaborative page polls for edits and presence.
 const COLLAB_POLL_SECONDS: f64 = 0.75;
+/// How long a collaborative poll sent over the WebSocket may stay unanswered before falling back.
+const COLLAB_WS_TIMEOUT_SECONDS: f64 = 5.0;
 /// How long after an edit presence still says "typing…".
 const TYPING_HOLD_SECONDS: f64 = 1.5;
 const WAKE_SHARED: WakeKey = WakeKey::new(7);
@@ -173,6 +179,10 @@ pub struct CollabSession {
     pub next_poll_at: f64,
     pub generation: u64,
     pub rx: Option<Receiver<CollabEvent>>,
+    /// Request id + start clock for a collaborative poll currently in flight over the WebSocket.
+    pub pending_ws: Option<(u64, f64)>,
+    /// Next poll goes over HTTP once (after a WebSocket timeout) before trying the socket again.
+    pub force_http_once: bool,
 }
 
 pub struct SharedUi {
@@ -192,6 +202,8 @@ pub struct SharedUi {
     pub share_generation: u64,
     pub collab: Option<CollabSession>,
     pub collab_generation: u64,
+    /// Monotonic id for collaborative polls sent over the realtime socket.
+    pub next_collab_request_id: u64,
     /// Whether the compact "Who's here" popover is open from the header cluster.
     pub people_open: bool,
     /// Debounced internal-user directory search for the Share dialog.
@@ -233,6 +245,7 @@ impl SharedUi {
             share_generation: 0,
             collab: None,
             collab_generation: 0,
+            next_collab_request_id: 0,
             people_open: false,
             search_rx: None,
             search_generation: 0,
@@ -338,6 +351,7 @@ impl State {
         self.shared.delete_rx = None;
         self.shared.delete_generation += 1;
         self.shared.delete_pending = false;
+        self.realtime.stop();
         self.stop_collab_session();
     }
 
@@ -1569,6 +1583,8 @@ impl State {
             next_poll_at: clock,
             generation,
             rx: None,
+            pending_ws: None,
+            force_http_once: false,
         });
     }
 
@@ -1666,10 +1682,34 @@ impl State {
         let token = account.token.clone();
         let page_id = session.key.page_id.clone();
         let generation = session.generation;
+        let owner_user_id = session.key.owner_user_id;
+        if self.realtime.connected
+            && !session.force_http_once
+            && let Ok(payload) = serde_json::to_value(&request)
+        {
+            self.shared.next_collab_request_id = self.shared.next_collab_request_id.wrapping_add(1);
+            let request_id = self.shared.next_collab_request_id;
+            let key = PageKey {
+                owner_user_id,
+                page_id: page_id.clone(),
+            };
+            if self.realtime.send_collab(request_id, key, payload)
+                && let Some(session) = self.shared.collab.as_mut()
+            {
+                session.last_field = if can_edit { resolved_field } else { None };
+                session.in_flight = true;
+                session.next_poll_at = clock + COLLAB_POLL_SECONDS;
+                session.pending_ws = Some((request_id, clock));
+                session.rx = None;
+                return;
+            }
+        }
         if let Some(session) = self.shared.collab.as_mut() {
             session.last_field = if can_edit { resolved_field } else { None };
             session.in_flight = true;
             session.next_poll_at = clock + COLLAB_POLL_SECONDS;
+            session.pending_ws = None;
+            session.force_http_once = false;
             let (sender, receiver) = mpsc::channel();
             session.rx = Some(receiver);
             let waker = self.waker.clone();
@@ -1683,28 +1723,116 @@ impl State {
         }
     }
 
+    fn apply_collab_failure(
+        &mut self,
+        mut session: CollabSession,
+        error: sync::CollabPollError,
+        clock: f64,
+    ) {
+        match error {
+            sync::CollabPollError::Other(message) => {
+                session.status = CollabStatus::Reconnecting;
+                session.error = Some(message);
+                session.next_poll_at = clock + 1.5;
+                self.shared.collab = Some(session);
+            }
+            sync::CollabPollError::Unauthorized(message) => {
+                // Try the ordinary sync path, which can rotate an expiring token.
+                session.status = CollabStatus::Reconnecting;
+                session.error = Some(message);
+                session.next_poll_at = clock + 3.0;
+                self.shared.collab = Some(session);
+                self.nudge_sync();
+            }
+            sync::CollabPollError::Unavailable(message) => {
+                let local_still_exists = session
+                    .local_note
+                    .is_some_and(|id| self.store.note(id).is_some());
+                if local_still_exists {
+                    // The owner's own page may simply not have finished its first sync
+                    // yet; keep the session and retry softly instead of dropping it.
+                    session.status = CollabStatus::Reconnecting;
+                    session.error = Some("Waiting for this page to finish syncing…".into());
+                    session.next_poll_at = clock + 1.5;
+                    self.shared.collab = Some(session);
+                    self.nudge_sync();
+                } else {
+                    let selected_shared = self
+                        .selected_shared
+                        .as_ref()
+                        .is_some_and(|key| key == &session.key);
+                    if selected_shared && session.local_note.is_none() {
+                        self.selected_shared = None;
+                        self.shared.draft = None;
+                        if self.section == crate::app::Section::Notes {
+                            self.selected_note = self
+                                .store
+                                .notes_in_sidebar_order()
+                                .first()
+                                .map(|note| note.id);
+                        }
+                    }
+                    self.shared.collab_generation += 1;
+                    self.toast(sync::friendly_share_error(&message));
+                    self.refresh_shared_workspace();
+                }
+            }
+        }
+    }
+
+    fn filter_collab_presence(
+        &self,
+        presence: Vec<sync::CollabPresence>,
+    ) -> Vec<sync::CollabPresence> {
+        let my_id = self
+            .sync
+            .data
+            .session
+            .as_ref()
+            .map(|session| session.user.id);
+        let my_device = self.sync.data.device_id.as_str();
+        presence
+            .into_iter()
+            .filter(|entry| !(Some(entry.user_id) == my_id && entry.device_id == my_device))
+            .collect()
+    }
+
     fn poll_collab_events(&mut self, clock: f64, now: i64) -> bool {
+        let mut changed = false;
+        if let Some(session) = self.shared.collab.as_mut()
+            && let Some((_id, started)) = session.pending_ws
+            && clock - started >= COLLAB_WS_TIMEOUT_SECONDS
+        {
+            session.pending_ws = None;
+            session.in_flight = false;
+            session.force_http_once = true;
+            session.status = CollabStatus::Reconnecting;
+            session.error = Some("Live updates are taking longer than expected.".into());
+            session.next_poll_at = clock;
+            changed = true;
+        }
         let outcome = {
             let Some(session) = self.shared.collab.as_ref() else {
-                return false;
+                return changed;
             };
             let Some(rx) = session.rx.as_ref() else {
-                return false;
+                return changed;
             };
             match rx.try_recv() {
                 Ok(event) => Some(Ok(event)),
-                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Empty) => return changed,
                 Err(TryRecvError::Disconnected) => Some(Err(())),
             }
         };
         let Some(outcome) = outcome else {
-            return false;
+            return changed;
         };
         let Some(mut session) = self.shared.collab.take() else {
-            return false;
+            return changed;
         };
         session.rx = None;
         session.in_flight = false;
+        session.pending_ws = None;
         match outcome {
             Err(()) => {
                 session.status = CollabStatus::Reconnecting;
@@ -1715,7 +1843,7 @@ impl State {
             Ok(CollabEvent::Polled { generation, result }) => {
                 if generation != session.generation {
                     self.shared.collab = Some(session);
-                    return false;
+                    return changed;
                 }
                 match result {
                     Ok(poll) => {
@@ -1724,57 +1852,191 @@ impl State {
                             self.shared.collab = Some(session);
                         }
                     }
-                    Err(sync::CollabPollError::Other(message)) => {
-                        session.status = CollabStatus::Reconnecting;
-                        session.error = Some(message);
-                        session.next_poll_at = clock + 1.5;
-                        self.shared.collab = Some(session);
-                    }
-                    Err(sync::CollabPollError::Unauthorized(message)) => {
-                        // Try the ordinary sync path, which can rotate an expiring token.
-                        session.status = CollabStatus::Reconnecting;
-                        session.error = Some(message);
-                        session.next_poll_at = clock + 3.0;
-                        self.shared.collab = Some(session);
-                        self.nudge_sync();
-                    }
-                    Err(sync::CollabPollError::Unavailable(message)) => {
-                        let local_still_exists = session
-                            .local_note
-                            .is_some_and(|id| self.store.note(id).is_some());
-                        if local_still_exists {
-                            // The owner's own page may simply not have finished its first sync
-                            // yet; keep the session and retry softly instead of dropping it.
-                            session.status = CollabStatus::Reconnecting;
-                            session.error = Some("Waiting for this page to finish syncing…".into());
-                            session.next_poll_at = clock + 1.5;
-                            self.shared.collab = Some(session);
-                            self.nudge_sync();
-                        } else {
-                            let selected_shared = self
-                                .selected_shared
-                                .as_ref()
-                                .is_some_and(|key| key == &session.key);
-                            if selected_shared && session.local_note.is_none() {
-                                self.selected_shared = None;
-                                self.shared.draft = None;
-                                if self.section == crate::app::Section::Notes {
-                                    self.selected_note = self
-                                        .store
-                                        .notes_in_sidebar_order()
-                                        .first()
-                                        .map(|note| note.id);
-                                }
-                            }
-                            self.shared.collab_generation += 1;
-                            self.toast(sync::friendly_share_error(&message));
-                            self.refresh_shared_workspace();
-                        }
-                    }
+                    Err(error) => self.apply_collab_failure(session, error, clock),
                 }
             }
         }
         true
+    }
+
+    /// Applies a pushed collaborative response / page update or an error from the realtime worker.
+    pub(crate) fn handle_realtime_collab(&mut self, value: &Value, clock: f64, now: i64) -> bool {
+        let kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match kind {
+            "collab" => {
+                let Some(request_id) = value.get("request_id").and_then(Value::as_u64) else {
+                    return false;
+                };
+                let Some(owner_user_id) = value.get("owner_user_id").and_then(Value::as_i64) else {
+                    return false;
+                };
+                let Some(page_id) = value.get("page_id").and_then(Value::as_str) else {
+                    return false;
+                };
+                let Some(poll) = value
+                    .get("poll")
+                    .cloned()
+                    .and_then(|raw| serde_json::from_value::<sync::CollabPoll>(raw).ok())
+                else {
+                    return false;
+                };
+                let Some(mut session) = self.shared.collab.take() else {
+                    return false;
+                };
+                if session.key.owner_user_id != owner_user_id
+                    || session.key.page_id != page_id
+                    || !matches!(session.pending_ws, Some((id, _)) if id == request_id)
+                {
+                    self.shared.collab = Some(session);
+                    return false;
+                }
+                session.pending_ws = None;
+                session.in_flight = false;
+                session.rx = None;
+                if poll.page.rev > 0 && session.rev > 0 && poll.page.rev < session.rev {
+                    session.presence = self.filter_collab_presence(poll.presence);
+                    session.status = CollabStatus::Live;
+                    session.error = None;
+                    self.shared.collab = Some(session);
+                    return true;
+                }
+                let keep = self.apply_collab_poll(&mut session, poll, now);
+                if keep {
+                    self.shared.collab = Some(session);
+                }
+                true
+            }
+            "collab_page" => {
+                let Some(owner_user_id) = value.get("owner_user_id").and_then(Value::as_i64) else {
+                    return false;
+                };
+                let Some(page_id) = value.get("page_id").and_then(Value::as_str) else {
+                    return false;
+                };
+                let Some(page) = value
+                    .get("page")
+                    .cloned()
+                    .and_then(|raw| serde_json::from_value::<sync::CollabPage>(raw).ok())
+                else {
+                    return false;
+                };
+                let Some(mut session) = self.shared.collab.take() else {
+                    return false;
+                };
+                if session.key.owner_user_id != owner_user_id
+                    || session.key.page_id != page_id
+                    || session.rx.is_some()
+                {
+                    self.shared.collab = Some(session);
+                    return false;
+                }
+                if page.rev > 0 && session.rev > 0 && page.rev < session.rev {
+                    self.shared.collab = Some(session);
+                    return false;
+                }
+                let poll = sync::CollabPoll {
+                    available: true,
+                    page,
+                    presence: session.presence.clone(),
+                    conflict_title: false,
+                    conflict_body: false,
+                };
+                let keep = self.apply_collab_poll(&mut session, poll, now);
+                if keep {
+                    self.shared.collab = Some(session);
+                }
+                true
+            }
+            "collab_error" => {
+                let Some(request_id) = value.get("request_id").and_then(Value::as_u64) else {
+                    return false;
+                };
+                let Some(mut session) = self.shared.collab.take() else {
+                    return false;
+                };
+                if !matches!(session.pending_ws, Some((id, _)) if id == request_id) {
+                    self.shared.collab = Some(session);
+                    return false;
+                }
+                session.pending_ws = None;
+                session.in_flight = false;
+                session.rx = None;
+                let status = value.get("status").and_then(Value::as_u64).unwrap_or(0) as u16;
+                let message = value
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(sync::friendly_share_error)
+                    .unwrap_or_else(|| "Live updates were interrupted.".into());
+                if status == 0 {
+                    session.status = CollabStatus::Reconnecting;
+                    session.error = Some(message);
+                    session.next_poll_at = clock;
+                    session.force_http_once = true;
+                    self.shared.collab = Some(session);
+                    return true;
+                }
+                let error = if status == 401 {
+                    sync::CollabPollError::Unauthorized(message)
+                } else if status == 403 || status == 404 {
+                    sync::CollabPollError::Unavailable(message)
+                } else {
+                    sync::CollabPollError::Other(message)
+                };
+                self.apply_collab_failure(session, error, clock);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Reconnects an open collaborative page over HTTP as soon as the socket drops.
+    pub(crate) fn realtime_collab_disconnected(&mut self, clock: f64) {
+        if let Some(session) = self.shared.collab.as_mut() {
+            if session.pending_ws.take().is_some() {
+                session.in_flight = false;
+                session.status = CollabStatus::Reconnecting;
+                session.error = Some("Reconnecting live updates…".into());
+            }
+            if session.next_poll_at.is_finite() {
+                session.next_poll_at = session.next_poll_at.min(clock);
+            }
+        }
+        if self.sync.data.signed_in() {
+            let fallback = clock + SHARED_REFRESH_SECONDS;
+            self.shared.next_workspace_fetch = Some(
+                self.shared
+                    .next_workspace_fetch
+                    .map_or(fallback, |due| due.min(fallback)),
+            );
+        }
+    }
+
+    /// Forces the active collaborative page to refresh immediately (e.g. after a share change).
+    pub(crate) fn force_collab_refresh(&mut self, clock: f64) {
+        if let Some(session) = self.shared.collab.as_mut() {
+            session.next_poll_at = clock;
+        }
+    }
+
+    /// Whichever page currently needs page-level push events (live collab or comments).
+    pub(crate) fn realtime_page_key(&self) -> Option<PageKey> {
+        if let Some(session) = &self.shared.collab {
+            return Some(PageKey {
+                owner_user_id: session.key.owner_user_id,
+                page_id: session.key.page_id.clone(),
+            });
+        }
+        if self.social.comments_open {
+            let ctx = self.comment_context()?;
+            return Some(PageKey {
+                owner_user_id: ctx.owner_user_id,
+                page_id: ctx.page_id,
+            });
+        }
+        None
     }
 
     fn apply_collab_poll(
@@ -1860,7 +2122,7 @@ impl State {
         session.can_delete = poll.page.can_delete;
         session.can_edit = !read_only;
         session.permission = poll.page.permission.clone();
-        session.presence = poll.presence;
+        session.presence = self.filter_collab_presence(poll.presence);
         session.status = CollabStatus::Live;
         session.error = None;
         let rendered_title = apply_title.clone();
@@ -1963,12 +2225,17 @@ impl State {
                 self.refresh_shared_workspace();
                 changed = true;
             }
+            let interval = if self.realtime.connected {
+                SHARED_REFRESH_REALTIME_SECONDS
+            } else {
+                SHARED_REFRESH_SECONDS
+            };
             let due = *self
                 .shared
                 .next_workspace_fetch
-                .get_or_insert(clock + SHARED_REFRESH_SECONDS);
+                .get_or_insert(clock + interval);
             if clock >= due {
-                self.shared.next_workspace_fetch = Some(clock + SHARED_REFRESH_SECONDS);
+                self.shared.next_workspace_fetch = Some(clock + interval);
                 if !self.shared.workspace_loading {
                     self.refresh_shared_workspace();
                     changed = true;

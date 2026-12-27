@@ -16,6 +16,7 @@ use crate::format::{self, FormatAction};
 use crate::history_store::{HistoryStore, PageRevision};
 use crate::model::*;
 use crate::pdf;
+use crate::realtime::RealtimeUi;
 use crate::reminders;
 use crate::sharing::{SharedKey, SharedUi};
 use crate::social::SocialUi;
@@ -485,6 +486,8 @@ pub struct State {
     pub shared: SharedUi,
     /// Comments, notifications and remote history state.
     pub social: SocialUi,
+    /// Feature-flagged WebSocket push transport (HTTP polling remains the fallback).
+    pub realtime: RealtimeUi,
     /// Waker from `AppSpec::setup`, used by update worker threads to trigger a poll.
     pub waker: Option<Waker>,
     /// Logical-clock deadline of the next periodic update check (real sessions).
@@ -707,6 +710,7 @@ impl State {
             sync: sync_ui,
             shared: SharedUi::new(),
             social: SocialUi::new(),
+            realtime: RealtimeUi::new(),
             waker: None,
             next_update_check: None,
             tray: None,
@@ -1502,7 +1506,7 @@ impl State {
         });
         self.sync.phase = Some(SyncPhase::Syncing);
         self.sync.error = None;
-        self.sync.next_sync_at = Some(self.last_clock + sync::SYNC_INTERVAL_SECONDS);
+        self.sync.next_sync_at = Some(self.last_clock + self.sync_interval_seconds());
         let (sender, receiver) = mpsc::channel();
         self.sync.rx = Some(receiver);
         let waker = self.waker.clone();
@@ -1657,7 +1661,7 @@ impl State {
                         } else if !self.sync.auto_sync {
                             self.sync.next_sync_at = None;
                         } else {
-                            self.sync.next_sync_at = Some(clock + sync::SYNC_INTERVAL_SECONDS);
+                            self.sync.next_sync_at = Some(clock + self.sync_interval_seconds());
                         }
                     }
                     Err(failure) => {
@@ -2346,6 +2350,9 @@ impl State {
             changed = true;
         }
         if self.poll_updates() {
+            changed = true;
+        }
+        if self.poll_realtime(clock, now) {
             changed = true;
         }
         if self.poll_sync(clock, now, tx) {

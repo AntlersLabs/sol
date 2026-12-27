@@ -589,6 +589,8 @@ This page updates live while we work."
         next_poll_at: 9999.0,
         generation: 0,
         rx: None,
+        pending_ws: None,
+        force_http_once: false,
     });
     s.toast = None;
 }

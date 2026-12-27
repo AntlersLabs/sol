@@ -14,6 +14,7 @@ pub mod icons;
 pub mod markdown;
 pub mod model;
 pub mod pdf;
+pub mod realtime;
 pub mod releases;
 pub mod reminders;
 pub mod sharing;

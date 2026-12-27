@@ -11,6 +11,9 @@ use crate::sync::{self, SyncKind};
 const WAKE_SOCIAL: WakeKey = WakeKey::new(9);
 const COMMENTS_POLL_SECONDS: f64 = 2.0;
 const NOTIFICATIONS_POLL_SECONDS: f64 = 15.0;
+/// Fallback cadences used while the realtime WebSocket is healthy.
+const COMMENTS_POLL_REALTIME_SECONDS: f64 = 30.0;
+const NOTIFICATIONS_POLL_REALTIME_SECONDS: f64 = 120.0;
 
 pub enum SocialEvent {
     Comments {
@@ -72,6 +75,8 @@ pub struct SocialUi {
     pub notifications_generation: u64,
     pub last_notification_id: i64,
     pub notifications_fetched_once: bool,
+    /// Set when a push arrives while a notification fetch is already in flight.
+    pub notifications_dirty: bool,
 
     pub history_remote: Vec<sync::HistoryRevision>,
     pub history_remote_key: Option<String>,
@@ -125,6 +130,7 @@ impl SocialUi {
             notifications_generation: 0,
             last_notification_id: 0,
             notifications_fetched_once: false,
+            notifications_dirty: false,
             history_remote: Vec::new(),
             history_remote_key: None,
             history_remote_loading: false,
@@ -154,6 +160,85 @@ impl State {
     fn social_auth(&self) -> Option<(String, String, i64)> {
         let session = self.sync.data.session.as_ref()?;
         Some((self.sync_base_url(), session.token.clone(), session.user.id))
+    }
+
+    fn comments_poll_interval(&self) -> f64 {
+        if self.realtime.connected {
+            COMMENTS_POLL_REALTIME_SECONDS
+        } else {
+            COMMENTS_POLL_SECONDS
+        }
+    }
+
+    fn notifications_poll_interval(&self) -> f64 {
+        if self.realtime.connected {
+            NOTIFICATIONS_POLL_REALTIME_SECONDS
+        } else {
+            NOTIFICATIONS_POLL_SECONDS
+        }
+    }
+
+    /// A notifications_changed push arrived: refresh immediately (or once the in-flight fetch ends).
+    pub(crate) fn realtime_notifications_changed(&mut self, clock: f64) -> bool {
+        if self.social_auth().is_none() || !(self.sync.auto_sync || self.social.notifications_open)
+        {
+            return false;
+        }
+        self.social.next_notifications_refresh = Some(clock + self.notifications_poll_interval());
+        if self.social.notifications_loading {
+            self.social.notifications_dirty = true;
+        } else {
+            self.refresh_notifications_now();
+        }
+        true
+    }
+
+    /// A comments_changed push arrived for a page: refresh the drawer if it is showing that page.
+    pub(crate) fn realtime_comments_changed(
+        &mut self,
+        clock: f64,
+        owner_user_id: i64,
+        page_id: &str,
+    ) -> bool {
+        if !self.social.comments_open {
+            return false;
+        }
+        let Some(ctx) = self.comment_context() else {
+            return false;
+        };
+        if ctx.owner_user_id != owner_user_id || ctx.page_id != page_id {
+            return false;
+        }
+        self.refresh_comments_now();
+        self.social.next_refresh = Some(clock + self.comments_poll_interval());
+        true
+    }
+
+    /// Catch up notifications/comments when the realtime socket (re)connects.
+    pub(crate) fn realtime_social_connected(&mut self, clock: f64) {
+        if self.social_auth().is_some() && (self.sync.auto_sync || self.social.notifications_open) {
+            if !self.social.notifications_loading {
+                self.refresh_notifications_now();
+            }
+            self.social.next_notifications_refresh =
+                Some(clock + self.notifications_poll_interval());
+        }
+        if self.social.comments_open && self.comment_context().is_some() {
+            self.refresh_comments_now();
+            self.social.next_refresh = Some(clock + self.comments_poll_interval());
+        }
+    }
+
+    /// Shorten fallback timers when the socket drops so HTTP polling takes over promptly.
+    pub(crate) fn realtime_social_disconnected(&mut self, clock: f64) {
+        if let Some(due) = self.social.next_refresh {
+            let fallback = clock + self.comments_poll_interval();
+            self.social.next_refresh = Some(due.min(fallback));
+        }
+        if let Some(due) = self.social.next_notifications_refresh {
+            let fallback = clock + self.notifications_poll_interval();
+            self.social.next_notifications_refresh = Some(due.min(fallback));
+        }
     }
 
     fn spawn_social<F>(&self, task: F)
@@ -749,6 +834,12 @@ impl State {
                             changed = true;
                         }
                     }
+                    if self.social.notifications_dirty {
+                        self.social.notifications_dirty = false;
+                        self.refresh_notifications_now();
+                        self.social.next_notifications_refresh =
+                            Some(clock + self.notifications_poll_interval());
+                    }
                 }
                 SocialEvent::NotificationsMarked { result } => {
                     if let Err(err) = result {
@@ -774,7 +865,8 @@ impl State {
             }
         }
 
-        // Keep the comments drawer in sync with its target page and refresh every two seconds.
+        // Keep the comments drawer in sync with its target page (push-driven while connected).
+        let comments_interval = self.comments_poll_interval();
         if self.social.comments_open {
             if let Some(ctx) = self.comment_context() {
                 let key = ctx.key;
@@ -789,19 +881,19 @@ impl State {
                     self.social.pending_mentions.clear();
                     self.social.mention_open = false;
                     self.refresh_comments_now();
-                    self.social.next_refresh = Some(clock + COMMENTS_POLL_SECONDS);
+                    self.social.next_refresh = Some(clock + comments_interval);
                     changed = true;
                 } else if need_comments_refresh
                     || self.social.next_refresh.is_none_or(|at| clock >= at)
                 {
                     self.refresh_comments_now();
-                    self.social.next_refresh = Some(clock + COMMENTS_POLL_SECONDS);
+                    self.social.next_refresh = Some(clock + comments_interval);
                 }
                 if self.realtime() {
                     let at = self
                         .social
                         .next_refresh
-                        .unwrap_or(clock + COMMENTS_POLL_SECONDS);
+                        .unwrap_or(clock + comments_interval);
                     tx.wake_after_key(WAKE_SOCIAL, Duration::from_secs_f64((at - clock).max(0.05)));
                 }
             } else {
@@ -812,7 +904,8 @@ impl State {
             self.social.next_refresh = None;
         }
 
-        // Unread badge / window refresh every 15 seconds while signed in.
+        // Unread badge / window refresh (push-driven while the socket is healthy).
+        let notifications_interval = self.notifications_poll_interval();
         if self.social_auth().is_some() && (self.sync.auto_sync || self.social.notifications_open) {
             if self
                 .social
@@ -820,13 +913,13 @@ impl State {
                 .is_none_or(|at| clock >= at)
             {
                 self.refresh_notifications_now();
-                self.social.next_notifications_refresh = Some(clock + NOTIFICATIONS_POLL_SECONDS);
+                self.social.next_notifications_refresh = Some(clock + notifications_interval);
             }
             if self.realtime() {
                 let at = self
                     .social
                     .next_notifications_refresh
-                    .unwrap_or(clock + NOTIFICATIONS_POLL_SECONDS);
+                    .unwrap_or(clock + notifications_interval);
                 tx.wake_after_key(WAKE_SOCIAL, Duration::from_secs_f64((at - clock).max(0.05)));
             }
         }

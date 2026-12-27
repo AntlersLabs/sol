@@ -1772,3 +1772,43 @@ used for live presence.
   Refreshed dark-theme snapshots (`notes`, `todos`, `alarms`, `settings`, `comments`) visually
   inspected with the duotone set.
 - [ ] **Push/release approval:** local only; no version bump, tag, push or GitHub Release.
+
+
+## 45. Addendum — Realtime WebSocket push with HTTP polling fallback (version stays v0.6.4; local commit only)
+
+- [x] **Backend realtime hub (../sol-backend/src/realtime.rs):** authenticated WebSocket upgrade at
+  GET /api/ws?device_id=… on the existing HTTP server/port with bearer auth, per-connection page
+  subscriptions re-checked against resource_shares/sync_records, 20s server pings and 75s idle
+  timeout, bounded per-connection outbound queues, and an app-scoped RealtimeHub singleton (no
+  global state leaking between test apps). Feature flag REALTIME_ENABLED (default true; 503
+  handshake when off) and optional REALTIME_REDIS_URL pub/sub bridge for multi-replica fan-out,
+  including remote subscription revocation/retention and token/user disconnect controls.
+- [x] **Push coverage:** notifications changed (new/read/read-all), workspace/share changes
+  (invite/accept/decline/update/revoke/page created/moved/restored/trashed/deleted), comments
+  changed, page changed and cross-device sync_available (source device_id excluded),
+  collaborative poll responses and page snapshots (deduplicated by page fingerprint), and
+  signed_out on token rotation/logout/revocation/account deletion. Share revocation removes page
+  subscriptions and clears presence immediately; group moves via normal /api/sync retain only
+  current collaborators and notify affected users.
+- [x] **Desktop client (src/realtime.rs, sharing.rs, social.rs, app.rs):** background tungstenite
+  worker (rustls on Linux/macOS, Windows Schannel on Windows) with nonblocking I/O, command channel
+  for page subscriptions/collab polls, Rune waker event delivery, reconnect with exponential
+  backoff/jitter, 15s app pings, 55s idle timeout and device/token rotation restart.
+  SOL_REALTIME_DISABLED=1 forces polling-only mode. While connected: collaborative polls travel
+  over WS (0.75s cadence, 5s fallback timeout, stale revision guards, own-device presence
+  filtering); workspace/comments/notifications/full-sync fallback cadence slows to
+  120s/30s/120s/120s respectively and returns to 10s/2s/15s/30s immediately on disconnect.
+  Push-triggered immediate refreshes and reconnect catch-up keep polling authoritative.
+- [x] **Docs & deployment:** backend README/config table/API reference/realtime protocol section,
+  .env.example, both Compose manifests and Dokploy notes; Sol README, docs/SYNC.md and this
+  addendum updated with push/fallback behavior, feature flag and Redis guidance.
+- [x] **Tests:** backend **34 feature tests + 6 unit tests** (realtime WebSocket
+  share/notification pushes, sync device exclusion + logout close, collab push/presence/revocation/
+  comments, group move revocation, invalid token rejection, Redis control wire tests); Sol
+  **150 unit + 41 integration = 191 tests** including WebSocket worker subscribe/collab/reconnect
+  tests and pushed collab page/error/fallback/timer tests.
+- [x] **Verification:** Sol scripts/verify.sh green — fmt, clippy, **191 tests**, **52 scene
+  snapshots + 4 flows = 56 PNGs**, **1758 tree assertions across 40 scenes**, SEO checks; Windows
+  cross-check clean (cargo check --target x86_64-pc-windows-gnu --all-targets). Backend cargo test,
+  cargo clippy --all-targets -- -D warnings and cargo fmt --check green.
+- [ ] **Push/release approval:** local only; no version bump, tag, push or GitHub Release.
