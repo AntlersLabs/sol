@@ -37,7 +37,10 @@ pub struct CheckItem {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
-    Heading { level: u8, text: Inline },
+    Heading {
+        level: u8,
+        text: Inline,
+    },
     Paragraph(Inline),
     Bullet(Vec<Inline>),
     Numbered(Vec<Inline>),
@@ -45,6 +48,11 @@ pub enum Block {
     Quote(Inline),
     Code(String),
     Rule,
+    /// A standalone local attachment image: `![alt](sol-attachment://<id>)`.
+    Image {
+        alt: String,
+        attachment_id: String,
+    },
 }
 
 /// One pass over an inline string: plain text, a closed backtick code span, a run of
@@ -422,6 +430,19 @@ fn quote_text(line: &str) -> Option<&str> {
         })
 }
 
+fn attachment_image(line: &str) -> Option<(String, String)> {
+    let t = line.trim();
+    let rest = t.strip_prefix("![")?;
+    let close = rest.find("](")?;
+    let alt = rest[..close].trim().to_string();
+    let url = rest[close + 2..].strip_suffix(')')?.trim();
+    let id = url.strip_prefix("sol-attachment://")?;
+    if id.is_empty() || id.chars().any(|c| c.is_whitespace()) {
+        return None;
+    }
+    Some((alt, id.to_string()))
+}
+
 fn check_item(text: &str) -> Option<(bool, &str)> {
     let lower = text.get(..3)?.to_ascii_lowercase();
     match lower.as_str() {
@@ -487,6 +508,13 @@ pub fn parse(src: &str) -> Vec<Block> {
         if is_rule(line) {
             flush_paragraph(&mut blocks, &mut paragraph);
             blocks.push(Block::Rule);
+            i += 1;
+            continue;
+        }
+
+        if let Some((alt, attachment_id)) = attachment_image(line) {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            blocks.push(Block::Image { alt, attachment_id });
             i += 1;
             continue;
         }
@@ -789,5 +817,29 @@ mod tests {
     fn word_count_splits_on_whitespace() {
         assert_eq!(word_count("  one two\nthree  "), 3);
         assert_eq!(word_count(""), 0);
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn standalone_attachment_images_parse_as_blocks() {
+        let blocks = parse(
+            "Intro\n\n![Sunset photo](sol-attachment://11111111-2222-4333-8444-555555555555)\n\nAfter",
+        );
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(&blocks[1], Block::Image { alt, attachment_id }
+            if alt == "Sunset photo" && attachment_id == "11111111-2222-4333-8444-555555555555"));
+        assert!(matches!(&blocks[0], Block::Paragraph(p) if p.text == "Intro"));
+        // Inline image syntax in a paragraph is left as literal text (only standalone lines are blocks).
+        let inline = parse("See ![x](sol-attachment://abc) here");
+        assert!(
+            matches!(&inline[0], Block::Paragraph(p) if p.text.contains("sol-attachment://abc"))
+        );
+        // Other image URLs do not become local attachment blocks.
+        let remote = parse("![x](https://example.com/x.png)");
+        assert!(!matches!(&remote[0], Block::Image { .. }));
     }
 }

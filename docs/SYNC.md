@@ -266,21 +266,74 @@ Full request/response examples, database tables and deployment steps are in
 | `POST` | `/api/invitations/{id}/accept` | bearer | Recipient-only: accept a pending invitation; access starts now. |
 | `POST` | `/api/invitations/{id}/decline` | bearer | Recipient-only: decline and remove a pending invitation. |
 | `POST` | `/api/collab/pages/{page_id}` | bearer | Presence + base-checked title/body push (ignored when permission is `read`) + current page (`rev`, `updated_ms`, `can_delete`, `can_edit`, `permission`) and presence response. |
-| `DELETE` | `/api/collab/pages/{page_id}?owner_user_id={id}` | bearer | Delete a page when the caller is its owner or has effective `delete` permission (403 otherwise); writes a tombstone on the owner's record. |
+| `DELETE` | `/api/collab/pages/{page_id}?owner_user_id={id}` | bearer | Soft-trash the owner's page (moves to Trash, keeps shares) for the owner or a recipient with effective `delete` permission; add `&permanent=true` (owner only) to write the tombstone and remove shares/presence. |
+| `GET` | `/api/history/pages/{owner_user_id}/{page_id}?limit=50` | bearer | Synced page revisions newest-first with `rev`, `updated_at_ms`, `device_id`, `actor_user_id`/`actor_name`, title and body; owner or accepted page/group access (read is enough). |
+| `GET`/`POST` | `/api/pages/{owner_user_id}/{page_id}/comments` | bearer | List comments oldest-first or create a comment/reply (`body`, optional `quote`, `parent_comment_id`, `mention_user_ids`); read can view; edit/delete can post; mentions must be collaborators (422 otherwise). |
+| `PATCH`/`DELETE` | `/api/comments/{id}` | bearer | Author edit, or author/page-owner delete, with active page access and edit/delete permission. |
+| `POST` | `/api/comments/{id}/resolve` | bearer | Page-owner resolve/reopen (`{resolved: bool}`). |
+| `GET` | `/api/pages/{owner_user_id}/{page_id}/collaborators` | bearer | Owner + accepted page/group collaborator directory for @mention suggestions. |
+| `GET` | `/api/notifications?before=&limit=` | bearer | Caller's notification inbox (mentions, comments, invitations, accepts/declines, revocations) newest-first plus `unread_count`. |
+| `POST` | `/api/notifications/{id}/read`, `/api/notifications/read-all` | bearer | Mark one or all of the caller's notifications read. |
+| `POST` | `/api/attachments?owner_user_id=&page_id=&name=&id=` | bearer | Raw-body attachment upload (images ≤10 MB, other files ≤25 MB, 1 GiB per-owner quota, SHA-256 dedupe, optional client UUID used in page bodies); requires edit/delete permission. |
+| `GET`/`DELETE` | `/api/attachments/{id}?owner_user_id=&page_id=` | bearer | Protected download (inline for safe raster images, attachment otherwise, `nosniff`, private cache); unlink/delete allowed for owner or uploader with edit/delete; id accepts numeric id or client UUID. |
+| `GET`/`POST` | `/auth/ocean/web/start`, `/api/web/*` | cookie/bearer | Browser/PWA sign-in (`return_to=/app/` allowlisted), HttpOnly session cookie + CSRF header on mutations, workspace snapshot, quick capture, note/todo updates, invitations and notification wrappers. |
 
 Backend persistence: PostgreSQL tables `users`, `auth_identities`, `auth_attempts`, `api_tokens`,
 `sync_records` (latest state per `(user_id, kind, record_id)`, including tombstones),
-`sync_changes` (append-only change log whose id is the pull cursor), `resource_shares` (page/group
-invitations and accepted shares by owner, resource, recipient email/user, `status` and
-`permission` default `edit`) and `collab_presences` (per-device live presence, pruned after
-~10 seconds), all cascading from `users`.
+`sync_changes` (append-only change log whose id is the pull cursor; includes nullable
+`actor_user_id`), `resource_shares` (page/group invitations and accepted shares by owner, resource,
+recipient email/user, `status` and `permission` default `edit`), `collab_presences` (per-device live
+presence, pruned after ~10 seconds), `comments`, `comment_mentions`, `notifications`, `attachments`
+(SHA-256 deduped files under `ATTACHMENTS_DIR`, optional client UUID), `page_attachments` and
+`web_sessions`, with additive migrations `000008`–`000011`.
+
+## Undo, Trash, history, attachments, comments and reminders
+
+- **Undo/redo:** `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` and `Ctrl+Y` step through bounded per-change
+  record slices (text typing coalesces for a short pause; pins, moves, groups, to-dos, alarms,
+  imports and completion of repeating tasks are undoable). Shared editable drafts have their own
+  snapshot stack and view-only pages refuse undo/redo with a calm toast. Signing out clears both.
+- **Trash & auto-purge:** deleting a page sets `trashed_ms`/`trashed_by` (synced in note payloads)
+  instead of removing it; Trash excludes pages from sidebar/search/shared pages/collab, shows
+  restore or confirmed permanent delete (owner only, writes a tombstone), and restores to the
+  page's group or Ungrouped. Trashed pages older than 30 days are purged on startup; recipients
+  with delete permission trash the owner's page and keep the owner's shares so the owner can restore.
+- **Page history:** `history.json` next to `store.json` keeps up to 50 local snapshots per page
+  (throttled auto-snapshots once per minute, forced snapshots before trash/delete/import/restore
+  and a 2 MB budget). The drawer also loads `GET /api/history/pages/...` for synced and shared pages
+  (actor names, server revisions, read-only restore hidden). Restoring writes a new revision, is
+  undoable, and shared restores go through the base-checked collab push.
+- **Attachments:** insert with the paperclip button or file drop; local blobs live in
+  `<data dir>/attachments/<sha256>` written by `src/attachments.rs` with dedupe, 10 MB image / 25 MB
+  file limits and 7-day GC for unreferenced blobs (trashed pages count as references). Synced pages
+  upload to the backend attachments API using the client UUID in the Markdown ref; shared pages
+  download on demand. Preview renders images inline and files as attachment cards.
+- **Import/export/PDF:** `src/transfer.rs` handles Markdown frontmatter import, duplicate titles,
+  relative-image resolution from filesystem or ZIP (unsafe traversal paths rejected), page `.md` /
+  `.zip` exports and `export_all_zip` with grouped pages, shared assets and `workspace.json`.
+  `src/pdf.rs` emits a pure-Rust A4 PDF (headings, lists, checklists, quotes, code, rules, image
+  placeholders) with built-in fonts.
+- **To-dos:** optional `due_ms`, reminder offset/instant/dedupe fields, repeat pattern, series id
+  and occurrence due instant sync through todo payloads; completing a repeating task spawns one
+  next occurrence; reminders fire actionable desktop notifications (Complete / Snooze 10 min),
+  poll/wake while Sol runs and have a Settings toggle.
+- **Comments/notifications:** comments are read with any accepted share and written with
+  edit/delete; `@` suggestions come from collaborators, mentions are explicit IDs validated by the
+  backend. Notifications are polled every ~15 s while signed in, shown in the sidebar bell with
+  unread count, and can raise desktop alerts while Sol is hidden in the tray. Comments/notifications
+  require an Ocean session; local-only pages need to be synced once to get a remote page id.
+- **PWA companion:** the sync backend serves an installable mobile-first app at `/app/` with web
+  Ocean sign-in (`/auth/ocean/web/start?return_to=/app/`), cookie/CSRF session, offline queue,
+  quick capture and note/todo mutations that write normal sync records (device `sol-pwa`) so the
+  desktop pulls them like any device. iOS uses Add to Home Screen (no Web Share Target); native
+  Rune iOS/Android shells remain a later follow-up after a host-toolchain spike.
 
 ## Verification
 
-- Backend (`../sol-backend`): `cargo test` (20 feature tests across auth/api/sync/**collab**/welcome,
-  including 4 tests for internal search, invitations/accept/decline/revoke, share permissions
-  (View only / Can edit / Can edit & delete, default delete-off), group auto-share and live
-  collaboration) and `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
+- Backend (`../sol-backend`): `cargo test` (30 feature tests across
+  auth/api/sync/**collab**/welcome/trash_history/social/attachments/web, including trash/history,
+  comments/mentions/notifications, attachment permissions/dedupe/GC/quota, web auth/session/CSRF
+  and PWA capture syncing to desktop) and `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
   was built locally with Podman and smoke-tested against a fresh PostgreSQL database (migrations,
   `/api/health`, `/up`, welcome page + assets, auth providers, 401 on protected routes, non-root
   UID 10001 and graceful shutdown); both Compose files validate.
@@ -309,7 +362,8 @@ invitations and accepted shares by owner, resource, recipient email/user, `statu
   feedback (`drag-reorder`), shared Preview (`shared-page`), a view-only shared page
   (`shared-readonly`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
   plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`); it checks
-  1432 tree assertions across 30 scenes (42 scene snapshots + 4 flows = 46 PNGs).
+  1638 tree assertions across 37 scenes (49 scene snapshots + 4 flows = 53 PNGs). New scenes:
+  `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`.
 - A one-off local compatibility run started the real Laravel for Rust backend (PostgreSQL 18 +
   local Ocean stub), completed Ocean sign-in/PKCE through Sol's `sync` client functions, uploaded,
   edited, pulled across two simulated devices (including group mappings, alarm deletion, list order

@@ -2270,7 +2270,7 @@ fn share_permissions_view_only_edit_delete_flow() {
     assert!(recipient.state.selected_note.is_some());
     assert!(contains_text(
         &recipient.accessibility_json(),
-        "Page deleted"
+        "Page moved to Trash"
     ));
     assert!(
         server

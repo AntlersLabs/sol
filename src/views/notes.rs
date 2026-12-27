@@ -4,10 +4,12 @@
 use rune::tok::{TextStyle, motion};
 use rune::{
     Align, Color, Cursor, Curve, Easing, El, KeyEvent, Link, LinkPaint, ScrollSpec, Side, Span,
-    Transition, Tx, col, el, rich, row, text, text_input,
+    SurfaceFit, Transition, Tx, col, el, rich, row, text, text_input,
 };
 
-use crate::app::State;
+use chrono::{Local, TimeZone};
+
+use crate::app::{State, TrashConfirm};
 use crate::format::FormatAction;
 use crate::icons::{Icon, icon};
 use crate::markdown::{self, Block, Inline, InlineSpan};
@@ -17,6 +19,9 @@ use crate::views::sharing;
 use crate::widgets::*;
 
 pub fn view(s: &State, p: &Palette) -> El {
+    if s.trash_open {
+        return trash_view(s, p);
+    }
     if s.selected_shared.is_some() {
         return shared_view(s, p);
     }
@@ -153,10 +158,77 @@ pub fn view(s: &State, p: &Palette) -> El {
             if let Some(session) = session {
                 actions = actions.child(sharing::presence_cluster(s, p, Some(session)));
             }
+            let history_button = icon_button(
+                "note-history",
+                "Page history",
+                Icon::History,
+                32.0,
+                16.0,
+                if s.history_open {
+                    p.accent
+                } else {
+                    p.text_secondary
+                },
+                p,
+            )
+            .fill(if s.history_open {
+                p.accent_soft
+            } else {
+                Color::TRANSPARENT
+            })
+            .on_press(|s: &mut State| s.open_history());
+            let export_button = icon_button(
+                "note-export",
+                "Export page",
+                Icon::Download,
+                32.0,
+                16.0,
+                if s.note_menu_open {
+                    p.accent
+                } else {
+                    p.text_secondary
+                },
+                p,
+            )
+            .fill(if s.note_menu_open {
+                p.accent_soft
+            } else {
+                Color::TRANSPARENT
+            })
+            .on_press(|s: &mut State| s.open_note_menu());
             actions
                 .child(mode_tabs(s.note_preview, p))
                 .child(group_button)
                 .child(share_button)
+                .child(
+                    icon_button(
+                        "note-comments",
+                        "Comments",
+                        Icon::Comment,
+                        32.0,
+                        16.0,
+                        if s.social.comments_open {
+                            p.accent
+                        } else {
+                            p.text_secondary
+                        },
+                        p,
+                    )
+                    .fill(if s.social.comments_open {
+                        p.accent_soft
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .on_press(|s: &mut State| {
+                        if s.social.comments_open {
+                            s.close_comments();
+                        } else {
+                            s.open_comments();
+                        }
+                    }),
+                )
+                .child(history_button)
+                .child(export_button)
                 .child(pin_button)
                 .child(delete_button)
         });
@@ -247,7 +319,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                     Curve::tween(0.18, Easing::EASE_OUT),
                     Curve::tween(0.1, Easing::EASE_IN),
                 )
-                .child(preview(&draft.body.text, p, session))
+                .child(preview(s, &draft.body.text, p, session))
                 .child(preview_hint(p)),
         );
     } else {
@@ -333,6 +405,305 @@ pub fn view(s: &State, p: &Palette) -> El {
                         .child(page),
                 ),
         )
+}
+
+fn trash_time(at_ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(at_ms)
+        .earliest()
+        .map(|dt| dt.format("%b %-d, %H:%M").to_string())
+        .unwrap_or_else(|| "recently".to_string())
+}
+
+fn trash_view(s: &State, p: &Palette) -> El {
+    let trashed = s.store.trashed_notes();
+    let count = trashed.len();
+    let header = row()
+        .key("notes-toolbar")
+        .w_full()
+        .h(54.0)
+        .px(44.0)
+        .gap(12.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .child(
+            row()
+                .gap(7.0)
+                .center_y()
+                .grow(1.0)
+                .child(icon(Icon::Trash, 14.0, p.text_secondary))
+                .child(text("Notes").font(LABEL).color(p.text_secondary))
+                .child(text("/").font(LABEL).color(p.text_tertiary))
+                .child(text("Trash").font(LABEL).color(p.text)),
+        )
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    ghost_button(
+                        "trash-back",
+                        "Back to pages",
+                        Some(Icon::ChevronLeft),
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.close_trash()),
+                )
+                .child_maybe((count > 0).then(|| {
+                    ghost_button("trash-empty", "Empty trash", Some(Icon::Trash), p.danger, p)
+                        .on_press(|s: &mut State| s.ask_empty_trash())
+                })),
+        );
+
+    let body = if count == 0 {
+        empty_state(
+            Icon::Trash,
+            "Trash is empty",
+            "Deleted pages wait here for 30 days, then clear themselves. You can restore a page anytime before then.",
+            p,
+        )
+    } else {
+        let mut list = col().key("trash-list").w_full().gap(6.0);
+        for note in trashed {
+            let id = note.id;
+            let title = if note.title.trim().is_empty() {
+                "Untitled".to_string()
+            } else {
+                note.title.clone()
+            };
+            let when = note
+                .trashed_ms
+                .map(trash_time)
+                .unwrap_or_else(|| "recently".into());
+            let by = note
+                .trashed_by
+                .as_deref()
+                .filter(|name| !name.trim().is_empty());
+            let meta = match by {
+                Some(name) => format!("Deleted {when} by {name}"),
+                None => format!("Deleted {when}"),
+            };
+            let group = note
+                .group_id
+                .and_then(|gid| s.store.page_group(gid))
+                .map(|g| g.name.clone());
+            let mut info = col()
+                .gap(2.0)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(text(title).font(BODY_STRONG).color(p.text).truncate())
+                .child(text(meta).font(CAPTION).color(p.text_tertiary));
+            if let Some(group) = group {
+                info = info.child(
+                    text(format!("Group · {group}"))
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                );
+            }
+            list = list.child(
+                row()
+                    .key(format!("trash-page-{id}"))
+                    .w_full()
+                    .gap(12.0)
+                    .center_y()
+                    .px(12.0)
+                    .py(10.0)
+                    .radius(10.0)
+                    .fill(p.panel)
+                    .border(1.0, p.border)
+                    .child(
+                        el().size(34.0, 34.0)
+                            .center()
+                            .radius(9.0)
+                            .fill(p.subtle)
+                            .child(icon(Icon::Note, 16.0, p.text_tertiary)),
+                    )
+                    .child(info)
+                    .child(
+                        ghost_button(
+                            format!("trash-restore-{id}"),
+                            "Restore",
+                            Some(Icon::History),
+                            p.accent,
+                            p,
+                        )
+                        .on_press(move |s: &mut State| s.restore_note(id)),
+                    )
+                    .child(
+                        ghost_button(
+                            format!("trash-delete-{id}"),
+                            "Delete forever",
+                            Some(Icon::Trash),
+                            p.danger,
+                            p,
+                        )
+                        .on_press(move |s: &mut State| s.ask_delete_forever(id)),
+                    ),
+            );
+        }
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                text(format!(
+                    "{count} {} · pages are permanently removed after 30 days",
+                    if count == 1 { "page" } else { "pages" }
+                ))
+                .font(CAPTION)
+                .color(p.text_tertiary),
+            )
+            .child(list)
+    };
+
+    col()
+        .key("trash-view")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(header)
+        .child(
+            col()
+                .key("trash-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(CONTENT_MAX_W)
+                        .px(44.0)
+                        .pt(28.0)
+                        .pb(64.0)
+                        .gap(14.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(10.0)
+                                .center_y()
+                                .child(
+                                    el().size(42.0, 42.0)
+                                        .radius(12.0)
+                                        .fill(p.panel)
+                                        .border(1.0, p.border)
+                                        .center()
+                                        .child(icon(Icon::Trash, 20.0, p.text_secondary)),
+                                )
+                                .child(
+                                    col().gap(1.0).grow(1.0)
+                                        .child(text("Trash").font(TITLE_LG).color(p.text))
+                                        .child(
+                                            text("Deleted pages stay recoverable for 30 days. Only deleting forever is final.")
+                                                .font(CAPTION)
+                                                .color(p.text_secondary)
+                                                .wrap(),
+                                        ),
+                                ),
+                        )
+                        .child(body),
+                ),
+        )
+}
+
+pub fn trash_confirm_overlay(s: &State, p: &Palette) -> El {
+    let Some(confirm) = s.trash_confirm else {
+        return el();
+    };
+    let (title, description, confirm_label) = match confirm {
+        TrashConfirm::Note(id) => {
+            let name = s
+                .store
+                .note(id)
+                .map(|n| {
+                    if n.title.trim().is_empty() {
+                        "Untitled".to_string()
+                    } else {
+                        n.title.clone()
+                    }
+                })
+                .unwrap_or_else(|| "this page".to_string());
+            (
+                "Delete forever?".to_string(),
+                format!(
+                    "“{name}” will be permanently removed from this device and synced devices. This can't be undone from Trash."
+                ),
+                "Delete forever".to_string(),
+            )
+        }
+        TrashConfirm::Empty => (
+            "Empty Trash?".to_string(),
+            format!(
+                "All {} pages in Trash will be permanently removed. This can't be undone from Trash.",
+                s.store.trashed_count()
+            ),
+            "Empty trash".to_string(),
+        ),
+    };
+    let card = modal_card(
+        col()
+            .key("trash-confirm")
+            .role("dialog")
+            .label(title.clone())
+            .w(410.0)
+            .padding(22.0)
+            .gap(12.0)
+            .radius(16.0)
+            .fill(p.canvas)
+            .border(1.0, p.border_strong)
+            .shadow(20.0, 60.0, p.shadow)
+            .child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        el().size(34.0, 34.0)
+                            .center()
+                            .radius(9.0)
+                            .fill(p.danger_soft)
+                            .child(icon(Icon::Trash, 17.0, p.danger)),
+                    )
+                    .child(text(title).font(TITLE_MD).color(p.text).grow(1.0)),
+            )
+            .child(
+                text(description)
+                    .font(BODY_MD)
+                    .color(p.text_secondary)
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .justify_end()
+                    .child(
+                        button("trash-confirm-cancel", "Cancel", None, false, p)
+                            .on_press(|s: &mut State| s.cancel_trash_confirm()),
+                    )
+                    .child(
+                        button(
+                            "trash-confirm-yes",
+                            confirm_label,
+                            Some(Icon::Trash),
+                            true,
+                            p,
+                        )
+                        .fill(p.danger)
+                        .border(1.0, p.danger)
+                        .hover_fill(p.danger.alpha(0.86))
+                        .on_press(|s: &mut State| s.confirm_trash_action()),
+                    ),
+            ),
+    );
+    modal_backdrop("trash-confirm-backdrop", p)
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.cancel_trash_confirm();
+            tx.instant();
+        })
+        .on_press(|s: &mut State| s.cancel_trash_confirm())
+        .child(card)
 }
 
 fn shared_view(s: &State, p: &Palette) -> El {
@@ -433,6 +804,75 @@ fn shared_view(s: &State, p: &Palette) -> El {
                 .child(text("View only").font(CAPTION).color(p.text_secondary)),
         );
     }
+    actions = actions.child(
+        icon_button(
+            "note-comments",
+            "Comments",
+            Icon::Comment,
+            32.0,
+            16.0,
+            if s.social.comments_open {
+                p.accent
+            } else {
+                p.text_secondary
+            },
+            p,
+        )
+        .fill(if s.social.comments_open {
+            p.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .on_press(|s: &mut State| {
+            if s.social.comments_open {
+                s.close_comments();
+            } else {
+                s.open_comments();
+            }
+        }),
+    );
+    actions = actions.child(
+        icon_button(
+            "note-export",
+            "Export page",
+            Icon::Download,
+            32.0,
+            16.0,
+            if s.note_menu_open {
+                p.accent
+            } else {
+                p.text_secondary
+            },
+            p,
+        )
+        .fill(if s.note_menu_open {
+            p.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .on_press(|s: &mut State| s.open_note_menu()),
+    );
+    actions = actions.child(
+        icon_button(
+            "note-history",
+            "Page history",
+            Icon::History,
+            32.0,
+            16.0,
+            if s.history_open {
+                p.accent
+            } else {
+                p.text_secondary
+            },
+            p,
+        )
+        .fill(if s.history_open {
+            p.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .on_press(|s: &mut State| s.open_history()),
+    );
     if can_delete {
         actions = actions.child(
             icon_button(
@@ -587,7 +1027,7 @@ fn shared_view(s: &State, p: &Palette) -> El {
             .key("note-preview-pane")
             .w_full()
             .gap(12.0)
-            .child(preview(&draft.body.text, p, session));
+            .child(preview(s, &draft.body.text, p, session));
         if can_edit {
             pane = pane.child(preview_hint(p));
         }
@@ -762,11 +1202,23 @@ fn block_plain_text(block: &Block) -> String {
             .join(" "),
         Block::Code(code) => code.clone(),
         Block::Rule => String::new(),
+        Block::Image { alt, .. } => {
+            if alt.trim().is_empty() {
+                "Image".to_string()
+            } else {
+                alt.clone()
+            }
+        }
     }
 }
 
 /// Renders Markdown blocks for Preview mode.
-fn preview(body: &str, p: &Palette, session: Option<&crate::sharing::CollabSession>) -> El {
+fn preview(
+    s: &State,
+    body: &str,
+    p: &Palette,
+    session: Option<&crate::sharing::CollabSession>,
+) -> El {
     let blocks = markdown::parse(body);
     if blocks.is_empty() {
         return col()
@@ -804,13 +1256,16 @@ fn preview(body: &str, p: &Palette, session: Option<&crate::sharing::CollabSessi
         .gap(10.0)
         .selection_group(true);
     for (index, block) in blocks.iter().enumerate() {
-        let key = format!("preview-block-{index}");
+        let key = match block {
+            Block::Image { attachment_id, .. } => format!("note-image-{attachment_id}"),
+            _ => format!("preview-block-{index}"),
+        };
         match block {
             Block::Bullet(items) => {
                 let texts: Vec<String> = items.iter().map(|item| item.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
                 if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(block, p).key(key));
+                    out = out.child(render_block(s, block, p).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(5.0);
                     for (item_index, item) in items.iter().enumerate() {
@@ -854,7 +1309,7 @@ fn preview(body: &str, p: &Palette, session: Option<&crate::sharing::CollabSessi
                 let texts: Vec<String> = items.iter().map(|item| item.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
                 if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(block, p).key(key));
+                    out = out.child(render_block(s, block, p).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(5.0);
                     for (item_index, item) in items.iter().enumerate() {
@@ -901,7 +1356,7 @@ fn preview(body: &str, p: &Palette, session: Option<&crate::sharing::CollabSessi
                 let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
                 if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(block, p).key(key));
+                    out = out.child(render_block(s, block, p).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(6.0);
                     for (item_index, item) in items.iter().enumerate() {
@@ -948,7 +1403,7 @@ fn preview(body: &str, p: &Palette, session: Option<&crate::sharing::CollabSessi
                 let text = block_plain_text(block);
                 let markers =
                     sharing::body_block_markers(session, std::slice::from_ref(&text), body, p);
-                let rendered = render_block(block, p);
+                let rendered = render_block(s, block, p);
                 if markers.first().is_none_or(Vec::is_empty) {
                     out = out.child(rendered.key(key));
                 } else {
@@ -1058,6 +1513,45 @@ fn format_bar(p: &Palette) -> El {
                 .child(format_button(FormatAction::Checklist, p)),
         )
         .child(el().grow(1.0))
+        .child(format_separator(p))
+        .child(
+            icon_button(
+                "note-attach",
+                "Insert image or file",
+                Icon::Paperclip,
+                32.0,
+                16.0,
+                p.text_secondary,
+                p,
+            )
+            .on_press(|_s: &mut State, tx: &mut Tx| {
+                let opts = rune::FileDialogOptions {
+                    title: "Attach files to this page".into(),
+                    filters: vec![
+                        (
+                            "Images".into(),
+                            vec![
+                                "png".into(),
+                                "jpg".into(),
+                                "jpeg".into(),
+                                "gif".into(),
+                                "webp".into(),
+                            ],
+                        ),
+                        (
+                            "Files".into(),
+                            vec!["pdf".into(), "txt".into(), "md".into(), "zip".into()],
+                        ),
+                    ],
+                    ..Default::default()
+                };
+                tx.pick_files(opts, |s: &mut State, res, _| {
+                    if let Ok(Some(handles)) = res {
+                        s.attach_handles(&handles);
+                    }
+                });
+            }),
+        )
         .child(format_shortcuts_button(p))
 }
 
@@ -1254,7 +1748,7 @@ pub(crate) fn format_shortcuts_overlay(_s: &State, p: &Palette) -> El {
         )
 }
 
-fn render_block(block: &Block, p: &Palette) -> El {
+fn render_block(s: &State, block: &Block, p: &Palette) -> El {
     match block {
         Block::Heading { level, text: inl } => {
             let (style, top) = match level {
@@ -1362,7 +1856,83 @@ fn render_block(block: &Block, p: &Palette) -> El {
                     .copy_breaks(2, 2),
             ),
         Block::Rule => el().w_full().h(1.0).fill(p.border).my(4.0),
+        Block::Image { alt, attachment_id } => render_attachment_image(s, alt, attachment_id, p),
     }
+}
+
+fn render_attachment_image(s: &State, alt: &str, id: &str, p: &Palette) -> El {
+    let meta = s.store.attachments.get(id);
+    let name = meta
+        .map(|m| m.name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| {
+            if alt.trim().is_empty() {
+                "Image".to_string()
+            } else {
+                alt.to_string()
+            }
+        });
+    let image = s.attachment_images.get(id);
+    if let Some(image) = image
+        && let Some([w, h]) = image.size()
+        && w > 0
+        && h > 0
+    {
+        let ratio = w as f32 / h as f32;
+        return el()
+            .key(format!("note-image-{id}"))
+            .role("img")
+            .label(if alt.trim().is_empty() {
+                name.clone()
+            } else {
+                alt.to_string()
+            })
+            .w_full()
+            .max_w(520.0)
+            .aspect_fit(ratio)
+            .max_h(420.0)
+            .radius(12.0)
+            .border(1.0, p.border)
+            .fill(p.panel)
+            .pixels_fit(image.pixels(), SurfaceFit::Fit);
+    }
+    let is_image = meta.is_none_or(|m| crate::attachments::is_image_mime(&m.mime));
+    let kind = if is_image { Icon::Image } else { Icon::File };
+    let hint = match (meta, image) {
+        (Some(_), Some(_)) => "Decoding image…".to_string(),
+        (Some(meta), None) if is_image => format!("Image · {:.1} KB", meta.size as f32 / 1024.0),
+        (Some(_), None) => "File attachment".to_string(),
+        (None, _) if is_image => "Image attachment · not available on this device yet".to_string(),
+        (None, _) => "File attachment".to_string(),
+    };
+    row()
+        .key(format!("note-image-{id}"))
+        .role("img")
+        .label(name.clone())
+        .w_full()
+        .gap(11.0)
+        .center_y()
+        .px(12.0)
+        .py(11.0)
+        .radius(11.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .child(
+            el().size(38.0, 38.0)
+                .center()
+                .radius(10.0)
+                .fill(p.subtle)
+                .child(icon(kind, 18.0, p.text_secondary)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(name).font(LABEL).color(p.text).truncate())
+                .child(text(hint).font(CAPTION).color(p.text_tertiary).truncate()),
+        )
 }
 
 fn open_preview_link(_s: &mut State, url: &str, tx: &mut Tx) {
@@ -1454,4 +2024,89 @@ fn inline_el(inl: &Inline, style: TextStyle, color: Color, p: &Palette) -> El {
 /// Small helper used by the alarms page header (kept here so the time formatting lives with notes' meta).
 pub fn clock_text(hour: u8, minute: u8) -> String {
     format_time_hm(hour, minute)
+}
+
+trait ChildMaybe {
+    fn child_maybe(self, child: Option<El>) -> Self;
+}
+impl ChildMaybe for El {
+    fn child_maybe(self, child: Option<El>) -> Self {
+        match child {
+            Some(child) => self.child(child),
+            None => self,
+        }
+    }
+}
+
+pub fn note_menu_backdrop(p: &Palette) -> El {
+    let _ = p;
+    el().key("note-menu-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(Color::BLACK.alpha(0.001))
+        .on_press(|s: &mut State| s.close_note_menu())
+}
+
+fn note_menu_item(key: &str, label: &str, kind: Icon, p: &Palette) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(34.0)
+        .px(9.0)
+        .gap(9.0)
+        .center_y()
+        .radius(7.0)
+        .hover_fill(p.subtle)
+        .press_fill(p.panel_press)
+        .child(icon(kind, 15.0, p.text_secondary))
+        .child(text(label).font(LABEL).color(p.text))
+}
+
+pub fn note_menu_overlay(_s: &State, p: &Palette) -> El {
+    use crate::app::{ExportKind, State};
+    col()
+        .key("note-export-menu")
+        .role("menu")
+        .label("Export page")
+        .w(236.0)
+        .padding(7.0)
+        .gap(2.0)
+        .radius(12.0)
+        .fill(p.canvas)
+        .border(1.0, p.border_strong)
+        .shadow(16.0, 40.0, p.shadow)
+        .anchored_fit("note-export", Side::Bottom, Align::End, 6.0)
+        .child(
+            text("Export page")
+                .font(CAPTION)
+                .color(p.text_tertiary)
+                .px(9.0)
+                .py(5.0),
+        )
+        .child(
+            note_menu_item("note-copy-markdown", "Copy as Markdown", Icon::File, p)
+                .on_press(|s: &mut State, tx: &mut Tx| s.copy_current_markdown(tx)),
+        )
+        .child(
+            note_menu_item("note-export-md", "Export Markdown…", Icon::Download, p)
+                .on_press(|s: &mut State, tx: &mut Tx| s.export_current(ExportKind::Markdown, tx)),
+        )
+        .child(
+            note_menu_item(
+                "note-export-zip",
+                "Export bundle (.zip)…",
+                Icon::Paperclip,
+                p,
+            )
+            .on_press(|s: &mut State, tx: &mut Tx| s.export_current(ExportKind::BundleZip, tx)),
+        )
+        .child(
+            note_menu_item("note-export-pdf", "Export PDF…", Icon::Download, p)
+                .on_press(|s: &mut State, tx: &mut Tx| s.export_current(ExportKind::Pdf, tx)),
+        )
 }

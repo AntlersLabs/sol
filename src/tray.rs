@@ -29,6 +29,8 @@ pub const INFO_NOTIFICATION_ID: &str = "sol-info";
 /// Button action ids on the alarm notification.
 pub const ACTION_SNOOZE: &str = "snooze";
 pub const ACTION_DISMISS: &str = "dismiss";
+pub const ACTION_COMPLETE: &str = "complete";
+pub const TODO_NOTIFICATION_PREFIX: &str = "sol-todo-";
 
 /// Commands sent from the tray's callback thread (and notification clicks) to the app, drained
 /// in `State::poll`.
@@ -231,6 +233,30 @@ pub fn show_alarm_notification(title: &str, body: &str) -> bool {
         .group("sol-alarm")
         .sound(false);
     rune_notify::post(&notification)
+}
+
+/// Posts an actionable reminder for one to-do (Complete / Snooze 10 min).
+pub fn show_todo_notification(todo_id: u64, title: &str, body: &str) -> bool {
+    if !NOTIFY_REGISTERED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let id = format!("{TODO_NOTIFICATION_PREFIX}{todo_id}");
+    let notification = Notification::new(&id, title)
+        .body(body)
+        .action(ACTION_COMPLETE, "Complete")
+        .action(ACTION_SNOOZE, "Snooze 10 min")
+        .urgency(Urgency::Normal)
+        .group("sol-todo")
+        .sound(false);
+    rune_notify::post(&notification)
+}
+
+/// Removes a to-do reminder notification once it has been acted on.
+pub fn close_todo_notification(todo_id: u64) {
+    if NOTIFY_REGISTERED.load(Ordering::Relaxed) {
+        let id = format!("{TODO_NOTIFICATION_PREFIX}{todo_id}");
+        rune_notify::remove(&[id.as_str()]);
+    }
 }
 
 /// Removes the ringing alarm notification (after Snooze / Dismiss or when the ring ends).

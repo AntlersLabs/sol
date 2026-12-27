@@ -2,7 +2,9 @@
 
 pub mod account;
 pub mod alarms;
+pub mod comments;
 pub mod groups;
+pub mod history;
 pub mod notes;
 pub mod releases;
 pub mod sharing;
@@ -50,7 +52,17 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
             Curve::tween(0.2, Easing::EASE_OUT),
             Curve::tween(0.1, Easing::EASE_IN),
         )
-        .child(page);
+        .child(page)
+        .on_drop_files(|s: &mut State, paths, _tx| {
+            if s.section == Section::Notes && !s.trash_open {
+                s.attach_paths(paths);
+            }
+        })
+        .on_drop_file_handles(|s: &mut State, handles, _tx| {
+            if s.section == Section::Notes && !s.trash_open {
+                s.attach_handles(handles);
+            }
+        });
     #[cfg(not(target_os = "windows"))]
     let shell = row().key("shell").w_full().h_full().min_h(0.0);
     #[cfg(target_os = "windows")]
@@ -126,6 +138,22 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         root = root.child(notes::format_shortcuts_backdrop(&p));
         root = root.child(notes::format_shortcuts_overlay(s, &p));
     }
+    if s.history_open && s.section == Section::Notes && !s.trash_open {
+        root = root.child(history::backdrop(&p));
+        root = root.child(history::overlay(s, &p));
+    }
+    if s.note_menu_open && s.section == Section::Notes && !s.trash_open {
+        root = root.child(notes::note_menu_backdrop(&p));
+        root = root.child(notes::note_menu_overlay(s, &p));
+    }
+    if s.social.comments_open {
+        root = root.child(comments::comments_backdrop(&p));
+        root = root.child(comments::comments_overlay(s, &p));
+    }
+    if s.social.notifications_open {
+        root = root.child(comments::notifications_backdrop(&p));
+        root = root.child(comments::notifications_overlay(s, &p));
+    }
 
     if s.settings_open {
         root = root.child(settings_overlay(s, &p));
@@ -147,6 +175,12 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
     }
     if s.group_editor.is_some() {
         root = root.child(groups::editor_overlay(s, &p));
+    }
+    if s.trash_confirm.is_some() {
+        root = root.child(notes::trash_confirm_overlay(s, &p));
+    }
+    if s.todo_schedule.is_some() {
+        root = root.child(todos::todo_schedule_overlay(s, &p));
     }
     if let Some(ring) = &s.ring {
         root = root.child(alarms::ring_overlay(s, ring, &p));
@@ -170,7 +204,7 @@ fn window_titlebar(p: &Palette) -> El {
 }
 
 fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {
-    let notes_count = s.store.notes.len();
+    let notes_count = s.active_note_count();
     let active_todos = s.store.active_todo_count();
     let enabled_alarms = s.store.alarms.iter().filter(|a| a.enabled).count();
 
@@ -1011,6 +1045,9 @@ fn pages_list(s: &State, p: &Palette) -> El {
         for group in &s.store.groups {
             list = list.child(group_block(s, group, p));
         }
+        if s.store.trashed_count() > 0 || s.trash_open {
+            list = list.child(trash_row(s, p));
+        }
         if s.sync.data.signed_in() && sharing::has_shared_items(s) {
             list = list.child(sharing::shared_sidebar(s, p));
         }
@@ -1027,6 +1064,47 @@ fn pages_list(s: &State, p: &Palette) -> El {
             stick_bottom: false,
         })
         .child(list)
+}
+
+fn trash_row(s: &State, p: &Palette) -> El {
+    let count = s.store.trashed_count();
+    let selected = s.trash_open && s.section == Section::Notes;
+    row()
+        .key("trash-row")
+        .role("button")
+        .label(format!("Trash ({count})"))
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(30.0)
+        .px(9.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(if selected {
+            p.selected
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if selected { p.selected } else { p.subtle })
+        .press_fill(p.panel_press)
+        .on_press(|s: &mut State| s.open_trash())
+        .child(icon(
+            Icon::Trash,
+            14.0,
+            if selected { p.text } else { p.text_tertiary },
+        ))
+        .child(
+            text("Trash")
+                .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
+                .color(if selected { p.text } else { p.text_secondary })
+                .grow(1.0),
+        )
+        .child(text(count.to_string()).font(CAPTION).color(p.text_tertiary))
 }
 
 fn sidebar_footer(s: &State, p: &Palette, _system_dark: bool) -> El {
@@ -1076,6 +1154,54 @@ fn sidebar_footer(s: &State, p: &Palette, _system_dark: bool) -> El {
     )
     .on_press(|s: &mut State| s.open_settings());
 
+    let unread = s.social.unread_count.max(0);
+    let mut notifications_btn = row()
+        .key("notifications-open")
+        .role("button")
+        .label(if unread > 0 {
+            format!("Notifications ({unread} unread)")
+        } else {
+            "Notifications".to_string()
+        })
+        .help("Notifications")
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .h(30.0)
+        .px(if unread > 0 { 7.0 } else { 8.0 })
+        .gap(4.0)
+        .center_y()
+        .radius(7.0)
+        .fill(if s.social.notifications_open {
+            p.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(p.subtle)
+        .press_fill(p.panel_press)
+        .on_press(|s: &mut State| s.toggle_notifications())
+        .child(icon(
+            Icon::Bell,
+            15.0,
+            if unread > 0 || s.social.notifications_open {
+                p.accent
+            } else {
+                p.text_secondary
+            },
+        ));
+    if unread > 0 {
+        notifications_btn = notifications_btn.child(
+            text(if unread > 99 {
+                "99+".to_string()
+            } else {
+                unread.to_string()
+            })
+            .font(CAPTION)
+            .color(p.accent),
+        );
+    }
+
     col()
         .w_full()
         .px(8.0)
@@ -1098,6 +1224,7 @@ fn sidebar_footer(s: &State, p: &Palette, _system_dark: bool) -> El {
                 .w_full()
                 .gap(4.0)
                 .center_y()
+                .child(notifications_btn)
                 .child(theme_btn)
                 .child(settings_btn),
         )
@@ -1515,6 +1642,74 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
                     .on_press(|s: &mut State| s.toggle_close_to_tray()),
             ),
     );
+    let reminders_on = s.store.settings.todo_reminders;
+    startup_block = startup_block.child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                col()
+                    .gap(2.0)
+                    .grow(1.0)
+                    .shrink()
+                    .child(text("To-do reminders").font(BODY_STRONG).color(p.text))
+                    .child(
+                        text("Remind you and show a desktop notification when a to-do with a due time comes up.")
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .wrap(),
+                    ),
+            )
+            .child(
+                toggle_switch(
+                    "todo-reminders-switch",
+                    "To-do reminders",
+                    reminders_on,
+                    p,
+                )
+                .on_press(|s: &mut State| s.toggle_todo_reminders()),
+            ),
+    );
+    let social_desktop_on = s.store.settings.desktop_social_notifications;
+    startup_block = startup_block.child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                col()
+                    .gap(2.0)
+                    .grow(1.0)
+                    .shrink()
+                    .child(
+                        text("Comment & invitation alerts")
+                            .font(BODY_STRONG)
+                            .color(p.text),
+                    )
+                    .child(
+                        text("Show a desktop notification for new mentions, comments and invitations while Sol is hidden in the tray.")
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .wrap(),
+                    ),
+            )
+            .child(
+                toggle_switch(
+                    "social-desktop-switch",
+                    "Comment & invitation alerts",
+                    social_desktop_on,
+                    p,
+                )
+                .on_press(|s: &mut State| {
+                    s.store.settings.desktop_social_notifications =
+                        !s.store.settings.desktop_social_notifications;
+                    s.touch();
+                }),
+            ),
+    );
     if let Some(err) = &s.tray_error {
         startup_block = startup_block.child(
             text(format!("System tray: {err}"))
@@ -1564,6 +1759,48 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
                 .font(CAPTION)
                 .color(p.text_tertiary)
                 .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .wrap()
+                .child(
+                    button(
+                        "settings-import",
+                        "Import Markdown…",
+                        Some(Icon::Upload),
+                        false,
+                        p,
+                    )
+                    .on_press(|_s: &mut State, tx: &mut Tx| {
+                        let opts = rune::FileDialogOptions {
+                            title: "Import Markdown or Sol export".into(),
+                            filters: vec![(
+                                "Markdown & export ZIP".into(),
+                                vec!["md".into(), "markdown".into(), "txt".into(), "zip".into()],
+                            )],
+                            ..Default::default()
+                        };
+                        tx.pick_files(opts, |s: &mut State, res, _| {
+                            if let Ok(Some(handles)) = res {
+                                s.import_markdown_handles(&handles);
+                            }
+                        });
+                    }),
+                )
+                .child(
+                    button(
+                        "settings-export-all",
+                        "Export all (.zip)…",
+                        Some(Icon::Download),
+                        false,
+                        p,
+                    )
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.export_current(crate::app::ExportKind::AllZip, tx)
+                    }),
+                ),
         );
 
     let settings_body = col()

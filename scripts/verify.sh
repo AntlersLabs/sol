@@ -74,6 +74,13 @@ snap update-available update-available.png
 snap settings-update settings-update.png
 snap releases releases-dark.png
 snap groups groups-dark.png
+snap trash trash-dark.png
+snap history history-dark.png
+snap todo-due todo-due-dark.png
+snap todo-schedule todo-schedule-dark.png
+snap image-preview image-preview-dark.png
+snap comments comments-dark.png
+snap notifications notifications-dark.png
 
 echo "==> scripted input replays -> $SHOTS/flow-*.png"
 flow() {
@@ -87,7 +94,7 @@ flow alarms scripts/headless/alarm.json saved flow-alarm.png
 flow ring-high scripts/headless/ring-snooze.json snoozed flow-snoozed.png
 
 echo "==> element trees -> $TREES"
-for scene in notes notes-edit format-shortcuts links groups todos todo-groups alarms alarm-groups alarm-editor alarm-calendar settings settings-update settings-account account account-signin account-browser sharing sharing-search invitations arrange drag-reorder shared-page shared-readonly shared-people shared-edit update-available releases ring-critical empty; do
+for scene in notes notes-edit format-shortcuts links groups todos todo-groups alarms alarm-groups alarm-editor alarm-calendar settings settings-update settings-account account account-signin account-browser sharing sharing-search invitations arrange drag-reorder shared-page shared-readonly shared-people shared-edit update-available releases ring-critical empty trash history todo-due todo-schedule image-preview comments notifications; do
   "$BIN" --scene "$scene" --tree "$TREES/$scene.json" --settle >/dev/null 2>&1
 done
 python3 scripts/check_trees.py "$TREES"

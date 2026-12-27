@@ -17,7 +17,10 @@ plus optional end-to-end sync through an **Ocean** account. It pairs Notion-styl
 pages (formatted **Preview** by default, with a visual **Edit** toolbar and keyboard shortcuts) with
 a checklist page that is a joy to finish, collapsible groups for pages, to-dos and alarms, and real
 alarms whose **priority is something you can hear**: Low, Medium, High and Critical each have their
-own synthesized sound, cadence, loudness and colour.
+own synthesized sound, cadence, loudness and colour. Safe editing comes built in — undo/redo,
+recoverable Trash and page history — alongside scheduled/repeating to-dos with reminders, inline
+images and file attachments, Markdown/zip/PDF import-export, page comments with @mentions and a
+notification inbox, and an installable mobile-friendly PWA companion at `/app` on the sync backend.
 
 **Quick links:** [Website](https://antlerslabs.github.io/sol/) · [Download the latest release](https://github.com/AntlersLabs/sol/releases/latest) · [Features](#features) · [Download](#download) · [Build & run](#build-and-run) · [FAQ](#frequently-asked-questions-faq)
 
@@ -36,10 +39,17 @@ own synthesized sound, cadence, loudness and colour.
 | ![What's New tab](docs/screenshots/releases-dark.png) | ![Settings](docs/screenshots/settings-dark.png) |
 | **Account window** | **Clickable links in Preview** |
 | ![Account window with Ocean profile, sync status and signed-in devices](docs/screenshots/account.png) | ![Clickable links in Preview](docs/screenshots/links-dark.png) |
-| **Shared page with live presence** | **Share a page or page group** |
-| ![Shared page with inline collaborator flags, colored cursor bars and a compact live cluster](docs/screenshots/shared-page-dark.png) | ![Share group dialog with people who have access](docs/screenshots/sharing-dark.png) |
-| **Page groups** | [Accounts, sharing & local-first sync guide](docs/SYNC.md) |
-| ![Page groups in the sidebar](docs/screenshots/groups-dark.png) | Optional Ocean sign-in, 30-second local-first sync, page sharing, live presence and owner-only delete. |
+| **Trash** | **Page history** |
+| ![Trash view with restore and delete forever](docs/screenshots/trash-dark.png) | ![Page history drawer with revisions and restore](docs/screenshots/history-dark.png) |
+| **Due dates, reminders & repeats** | **Schedule a to-do** |
+| ![To-dos with due date pills, reminders and repeat markers](docs/screenshots/todo-due-dark.png) | ![Schedule to-do dialog with calendar, reminder and repeat choices](docs/screenshots/todo-schedule-dark.png) |
+| **Images in pages** | **Comments & @mentions** |
+| ![Local image rendered inside a page preview](docs/screenshots/image-preview-dark.png) | ![Comments drawer with threaded replies and composer](docs/screenshots/comments-dark.png) |
+| **Notification inbox** | **Shared page with live presence** |
+| ![Notification inbox popover with mentions and invitations](docs/screenshots/notifications-dark.png) | ![Shared page with inline collaborator flags, colored cursor bars and a compact live cluster](docs/screenshots/shared-page-dark.png) |
+| **Share a page or page group** | **Page groups** |
+| ![Share group dialog with people who have access](docs/screenshots/sharing-dark.png) | ![Page groups in the sidebar](docs/screenshots/groups-dark.png) |
+| [Accounts, sharing & local-first sync guide](docs/SYNC.md) | Optional Ocean sign-in, 30-second local-first sync, sharing permissions, live presence, comments and notifications. |
 
 More renders live in [`docs/screenshots/`](docs/screenshots): light theme, empty states, the alarm
 editor, **the calendar date picker (`alarm-calendar.png`)**, **the compact single-row Edit toolbar
@@ -50,7 +60,10 @@ Preview (`links-dark.png`)**, **the What's New release-notes tab (`releases-dark
 available banner (`update-available.png`) and update settings (`settings-update.png`)**, **live
 collaboration on a shared page (`shared-page-dark.png`), the “Who’s here” presence popover
 (`shared-people-dark.png`), shared Edit mode (`shared-edit-dark.png`) and the group sharing dialog
-(`sharing-dark.png`)**, snoozed state, every ringing priority, settings and scripted flows.
+(`sharing-dark.png`)**, **Trash (`trash-dark.png`), page history (`history-dark.png`), due/repeat
+to-dos (`todo-due-dark.png`), the schedule dialog (`todo-schedule-dark.png`), images in Preview
+(`image-preview-dark.png`), the comments drawer (`comments-dark.png`) and notification inbox
+(`notifications-dark.png`)**, snoozed state, every ringing priority, settings and scripted flows.
 
 ## Download
 
@@ -83,6 +96,30 @@ Detailed install steps and building from source are in [Build and run](#build-an
   another page leaves the mode. Pinned pages stay above unpinned ones, the manual order is saved
   with your data and survives edits, and search results stay flat without dragging or controls.
   Missing order fields in older stores default cleanly.
+- **Undo/redo, Trash and page history.** `Ctrl/Cmd+Z` undoes and `Ctrl/Cmd+Shift+Z` (or `Ctrl+Y`)
+  redoes text edits (coalesced into one step while typing), pins, moves, reorders, to-dos, alarms
+  and group changes; editable shared drafts use the same shortcuts while view-only pages refuse
+  calmly. Deleting a page moves it to **Trash** (recoverable for 30 days) instead of destroying it
+  immediately; open Trash from the sidebar to **Restore** or confirm **Delete forever** / **Empty
+  trash**. Deleted pages keep their group when possible (or fall back to Ungrouped), and recipient
+  deletes with delete permission move the owner's page to the owner's Trash. The **Page history**
+  button opens a right-side drawer with local auto-snapshots (on edits, before deletes/imports and
+  restores) and synced server revisions attributed by actor; select any version to preview it and
+  **Restore this version** (undoable, and read-only shared pages hide Restore).
+- **Images, files and attachments.** Use the paperclip button in the Edit formatting bar, pick
+  files, or drop files onto the page. Images (PNG/JPEG/GIF/WebP up to 10 MB) render inline in
+  Preview; other files up to 25 MB show as attachment cards. Content is stored by SHA-256 in
+  `<data dir>/attachments`, deduplicated, uploaded automatically for signed-in pages and downloaded
+  on demand for shared pages; unreferenced blobs are garbage-collected after 7 days (Trash keeps its
+  attachments).
+- **Import, export and PDF.** The page export menu offers **Copy as Markdown**, **Export Markdown…**,
+  **Export bundle (.zip)…** (Markdown plus `assets/`) and **Export PDF…** (pure-Rust A4 PDF with
+  headings, lists, checklists, quotes, code, rules and image placeholders). Settings → Data offers
+  **Import Markdown…** (multi-file `.md`/`.markdown`/`.txt`/`.zip`, YAML-style frontmatter
+  `title`/`pinned`/`group`/`created`/`updated`, relative image import, duplicate titles get an
+  `(imported)` suffix) and **Export all (.zip)…** (grouped Markdown mirror, assets and
+  `workspace.json`). Real sessions use the native save dialog; headless/test runs save under
+  `~/Documents/Sol Exports`.
 - **Opens in the formatted Preview by default.** Selecting any existing page shows the rendered page —
   headings, lists, checkboxes, quotes, code blocks and styled inline text — instead of raw Markdown.
   A brand-new empty page opens in **Edit** so you can start typing immediately; the **Edit / Preview**
@@ -133,6 +170,16 @@ Detailed install steps and building from source are in [Build and run](#build-an
   only the headless/demo showcase used for screenshots and tests.) Existing data is never touched.
 
 ### To-dos
+- **Due dates, reminders and repeating tasks.** The **Schedule** button on the add row or any
+  to-do opens a calm dialog with a month calendar (quick Today / Tomorrow / Next week), optional
+  time (defaults to 09:00 when a reminder needs one), reminder choices (**At due time**, 10 min
+  before, 1 hour before, 1 day before) and repeat (**Daily**, **Weekdays**, **Weekly** with weekday
+  chips, **Monthly**, **Yearly**). Due/overdue, repeat and bell pills appear inline on each row.
+  Completing a repeating to-do spawns exactly one next occurrence using local calendar/time math
+  (month ends, leap years and DST preserved), and sync dedupes the same series/occurrence across
+  devices. Reminders post an actionable desktop notification with **Complete** and **Snooze 10 min**,
+  group overdue reminders into one calm summary, and can be toggled in Settings → To-do reminders.
+  Undo reverses completing a repeating task together with its spawned occurrence.
 - Four-level **priority** (Low, Medium, High, Critical) with coloured pills. The pill in the add row picks
   the priority for the next to-do (click to cycle; focus returns to the input), and clicking any row's pill
   changes its priority on the fly.
@@ -372,6 +419,21 @@ and deployment notes.
   flat surfaces, solid collaborator colors and simple initials with no glow effects; the sidebar
   and notes tools show shared state quietly.
 
+- **Comments, @mentions and notification inbox.** Every synced local or shared page has a
+  **Comments** button (toolbar speech bubble) that opens a right-side drawer with Open/Resolved
+  filters, threaded replies, quoted anchors, edit/delete and owner resolve/reopen. The composer
+  supports `@` mentions with a collaborator suggestion popup, explicit mention IDs and Ctrl/Cmd+Enter
+  to send. View-only recipients can read threads but get no composer or reply/edit/delete/resolve
+  controls. The sidebar bell opens a **Notifications** popover (All/Unread, unread count, Mark all
+  read) for mentions, comments, invitations, accept/decline and revoked access; clicking a
+  notification marks it read and jumps to the page and comments. New mention/comment/invite alerts
+  can also post a desktop notification while Sol is hidden in the tray (Settings →
+  *Comment & invitation alerts*). Comments and notifications require an Ocean account.
+- **Attachments, history and Trash across sharing.** Accepted readers can download attachments and
+  read comments/history; only edit/delete recipients can upload attachments or comment, and delete
+  permission governs moving the owner's page to Trash (permanent delete stays owner-only). Page
+  history combines local snapshots with synced server revisions and actor attribution.
+
 ### Settings, themes and shortcuts
 - **Theme:** Dark (default), Light or System; follow-OS via `Cx::system_dark`, or cycle with the
   sidebar footer button. Two full palettes, same layout.
@@ -559,6 +621,13 @@ sol/
 │   ├── markdown.rs              small block/inline parser for Preview (bold, italic, code, nesting)
 │   ├── releases.rs              bundled release notes, sections and author credits
 │   ├── format.rs                Markdown formatting actions, selection/line transforms, shortcut map
+│   ├── undo.rs                  bounded per-change undo/redo slices for the local store
+│   ├── history_store.rs         per-page local revision snapshots (history.json)
+│   ├── reminders.rs             to-do reminder due/next scheduling helpers
+│   ├── attachments.rs           content-addressed local attachment store, dedupe, size limits, GC
+│   ├── transfer.rs              Markdown/zip import-export and workspace bundles
+│   ├── pdf.rs                   pure-Rust A4 PDF exporter
+│   ├── social.rs                comments, mentions, notifications and remote history state/workers
 │   ├── theme.rs                 two Notion-like palettes + typographic scale
 │   ├── tray.rs                  system tray + actionable alarm notifications (rune-notify)
 │   ├── icons.rs                 inline vector icons drawn with Rune shapes (no image assets)
@@ -568,8 +637,10 @@ sol/
 │       ├── notes.rs             page editor, compact formatting toolbar + shortcut sheet, formatted renderer, shared page view
 │       ├── sharing.rs           Share dialog, live cluster & Who's here popover, inline cursor helpers, Shared-with-me sidebar
 │       ├── releases.rs          What's New tab: release notes, author card, update notice
+│       ├── history.rs           page history drawer
+│       ├── comments.rs          comments drawer, mention popup and notifications inbox
 │       ├── groups.rs            page-group dialogs (new/rename group, Move page to group)
-│       ├── todos.rs             checklist page
+│       ├── todos.rs             checklist page, schedule dialog and due/repeat pills
 │       └── alarms.rs            alarm list, editor modal, ringing overlay
 ├── tests/headless.rs            end-to-end tests on App::headless_runtime
 ├── tests/sync_account.rs        mock-backend Ocean sign-in, interval sync, refresh & failure tests
@@ -782,27 +853,30 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 144 tests, 42 scene snapshots, 4 scripted flows, 1432 tree assertions
+# one-shot full check: fmt, clippy, 169 tests, 49 scene snapshots, 4 scripted flows, 1638 tree assertions
 scripts/verify.sh
 ```
 
 Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
-`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `empty`, `update-available`, `settings-update`, `releases`.
+`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 112 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 131 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage**) + 32 headless integration
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe**) + 38 headless integration
   tests on `App::headless_runtime` (26 in `tests/headless.rs` + 3 mock-backend account/sync tests in
-  `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in `tests/share_collab.rs`):
+  `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
+  `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
+  reminders/recurrence, attachments/export/import/PDF and read-only/shared undo + 1 mock-backend
+  comments/mentions/notifications/history test in `tests/social.rs`):
   **page groups (create via New group dialog + validation/Esc, new page in group, move via picker,
   create group from picker, rename, collapse/expand, search across collapsed groups, move to
   Ungrouped, delete group keeping pages)**, **drag-and-drop and double-click sidebar rearrange mode
@@ -852,7 +926,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   share rows. Live sessions cover presence (typing, field and selection snippets), two-way edits
   into drafts and the owner's store, popover/field flags, and revoking access while a page is open.
   All green.
-- **`scripts/verify.sh`:** renders every scene (42 snapshots + 4 scripted flows = 46 PNGs in
+- **`scripts/verify.sh`:** renders every scene (49 snapshots + 4 scripted flows = 53 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
   accepted statuses, the permission picker and per-row permission pills, name/email search
@@ -861,8 +935,9 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   page (`shared-readonly-dark.png`), the **Who's here**
   popover and shared Edit mode with remote highlights), runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1432** a11y/element-tree checks
-  across 30 scenes with `scripts/check_trees.py`. It also validates the SEO landing page and
+  and saving an alarm; snoozing a ringing alarm) and asserts **1638** a11y/element-tree checks
+  across 37 scenes with `scripts/check_trees.py` (including the new Trash, history, due/repeat,
+  schedule dialog, image preview, comments and notifications scenes). It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
@@ -988,9 +1063,11 @@ session is available there to click through setup/uninstall).
   but the formatting toolbar and shortcuts mean users never have to type or know the syntax.
 - One desktop window; optional account sync syncs notes, to-dos, alarms, groups and settings per
   entity (last-write-wins), while shared pages add live presence and base-checked collaborative
-  edits via short polling (about once a second; not a CRDT or character-level merge). There is no
-  mobile or web app target yet. The sync backend (`../sol-backend`) is not hosted by the project
-  here; run it yourself and point Sol at it with `SOL_BACKEND_URL`.
+  edits via short polling (about once a second; not a CRDT or character-level merge). A responsive
+  installable **PWA companion** is served by the sync backend at `https://sol-backend.kprsoftware.com/app/`
+  for quick capture, reading notes, ticking to-dos, offline queueing and an inbox; there is no
+  native iOS/Android Rune app yet. PDF exports render images as labelled placeholders rather than
+  embedded bitmaps; shared-page attachment downloads depend on the backend being reachable.
 - The Windows job (and Windows `.exe` self-replace/relaunch and tray/notification paths) exists as
   code + CI configuration and was cross-checked with `cargo check --target x86_64-pc-windows-gnu
   --lib --tests`, but has not been executed on a real Windows host here.

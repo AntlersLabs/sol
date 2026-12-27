@@ -306,6 +306,10 @@ struct NotePayload {
     updated_ms: i64,
     group_id: Option<String>,
     order: i64,
+    #[serde(default)]
+    trashed_ms: Option<i64>,
+    #[serde(default)]
+    trashed_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -317,6 +321,20 @@ struct TodoPayload {
     completed_ms: Option<i64>,
     group_id: Option<String>,
     order: i64,
+    #[serde(default)]
+    due_ms: Option<i64>,
+    #[serde(default)]
+    remind_ms: Option<i64>,
+    #[serde(default)]
+    reminder_offset_min: Option<i32>,
+    #[serde(default)]
+    reminded_for_ms: Option<i64>,
+    #[serde(default)]
+    repeat: Option<crate::model::TodoRepeat>,
+    #[serde(default)]
+    series_id: Option<String>,
+    #[serde(default)]
+    occurrence_due_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -748,6 +766,8 @@ fn snapshot_records(store: &Store, ws: &WorkspaceSync) -> BTreeMap<String, Value
                         .group_id
                         .and_then(|id| group_remote(ws, SyncKind::PageGroup, id)),
                     order: note.order,
+                    trashed_ms: note.trashed_ms,
+                    trashed_by: note.trashed_by.clone(),
                 }),
             );
         }
@@ -766,6 +786,13 @@ fn snapshot_records(store: &Store, ws: &WorkspaceSync) -> BTreeMap<String, Value
                         .group_id
                         .and_then(|id| group_remote(ws, SyncKind::TodoGroup, id)),
                     order: index as i64,
+                    due_ms: todo.due_ms,
+                    remind_ms: todo.remind_ms,
+                    reminder_offset_min: todo.reminder_offset_min,
+                    reminded_for_ms: todo.reminded_for_ms,
+                    repeat: todo.repeat.clone(),
+                    series_id: todo.series_id.clone(),
+                    occurrence_due_ms: todo.occurrence_due_ms,
                 }),
             );
         }
@@ -1007,6 +1034,8 @@ fn apply_settings(store: &mut Store, data: &Value) -> bool {
         open_at_startup: payload.open_at_startup,
         close_to_tray: payload.close_to_tray,
         todo_sort: payload.todo_sort,
+        todo_reminders: before.todo_reminders,
+        desktop_social_notifications: before.desktop_social_notifications,
     };
     store.settings != before
 }
@@ -1053,7 +1082,7 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
         Some(id) => id,
         None => {
             let id = store.alloc_id();
-            ws.mappings.insert(key, id);
+            ws.mappings.insert(key.clone(), id);
             id
         }
     };
@@ -1073,6 +1102,8 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                 note.updated_ms = payload.updated_ms;
                 note.group_id = group_id;
                 note.order = payload.order;
+                note.trashed_ms = payload.trashed_ms;
+                note.trashed_by = payload.trashed_by.clone();
             } else {
                 store.notes.push(Note {
                     id: local_id,
@@ -1083,6 +1114,8 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                     updated_ms: payload.updated_ms,
                     group_id,
                     order: payload.order,
+                    trashed_ms: payload.trashed_ms,
+                    trashed_by: payload.trashed_by,
                 });
             }
             true
@@ -1097,16 +1130,40 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
             if let Some(index) = store.todos.iter().position(|todo| todo.id == local_id) {
                 {
                     let todo = &mut store.todos[index];
-                    todo.title = payload.title;
+                    todo.title = payload.title.clone();
                     todo.done = payload.done;
                     todo.priority = payload.priority.into();
                     todo.created_ms = payload.created_ms;
                     todo.completed_ms = payload.completed_ms;
                     todo.group_id = group_id;
+                    todo.due_ms = payload.due_ms;
+                    todo.remind_ms = payload.remind_ms;
+                    todo.reminder_offset_min = payload.reminder_offset_min;
+                    todo.reminded_for_ms = payload.reminded_for_ms;
+                    todo.repeat = payload.repeat.clone();
+                    todo.series_id = payload.series_id.clone();
+                    todo.occurrence_due_ms = payload.occurrence_due_ms;
                 }
                 let todo = store.todos.remove(index);
                 insert_remote_ordered(&mut store.todos, todo, SyncKind::Todo, ws, |todo| todo.id);
             } else {
+                // Two devices completing the same repeating task can both spawn its next
+                // occurrence. Keep the earliest local record with the same series + due and map
+                // the duplicate remote id to it instead of adding a second task.
+                let duplicate = payload.series_id.as_deref().and_then(|series| {
+                    payload.occurrence_due_ms.and_then(|due| {
+                        store.todos.iter().find(|t| {
+                            t.series_id.as_deref() == Some(series)
+                                && t.occurrence_due_ms == Some(due)
+                                && t.done == payload.done
+                        })
+                    })
+                });
+                if let Some(existing) = duplicate {
+                    let existing_id = existing.id;
+                    ws.mappings.insert(key.clone(), existing_id);
+                    return true;
+                }
                 let todo = Todo {
                     id: local_id,
                     title: payload.title,
@@ -1115,6 +1172,13 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                     created_ms: payload.created_ms,
                     completed_ms: payload.completed_ms,
                     group_id,
+                    due_ms: payload.due_ms,
+                    remind_ms: payload.remind_ms,
+                    reminder_offset_min: payload.reminder_offset_min,
+                    reminded_for_ms: payload.reminded_for_ms,
+                    repeat: payload.repeat,
+                    series_id: payload.series_id,
+                    occurrence_due_ms: payload.occurrence_due_ms,
                 };
                 insert_remote_ordered(&mut store.todos, todo, SyncKind::Todo, ws, |todo| todo.id);
             }
@@ -1711,6 +1775,11 @@ pub fn revoke_sessions_request(
 }
 
 /// Public helper: resolves the backend UUID mapped to a local Sol entity, if any.
+/// Resolves a remote UUID back to its local record id.
+pub fn mapped_local_id(ws: &WorkspaceSync, kind: SyncKind, remote_id: &str) -> Option<u64> {
+    mapping_local(ws, kind, remote_id)
+}
+
 pub fn mapped_remote_id(ws: &WorkspaceSync, kind: SyncKind, local_id: u64) -> Option<String> {
     find_remote(ws, kind, local_id).map(str::to_string)
 }
@@ -2202,6 +2271,8 @@ mod tests {
             updated_ms: note.updated_ms,
             group_id: None,
             order: note.order,
+            trashed_ms: note.trashed_ms,
+            trashed_by: note.trashed_by.clone(),
         })
     }
 
@@ -2328,6 +2399,8 @@ mod tests {
             updated_ms: 20,
             group_id: Some(group_remote.into()),
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         };
         let settings_payload = SettingsPayload {
             theme: ThemePref::Light,
@@ -2540,6 +2613,13 @@ mod tests {
                 completed_ms: None,
                 group_id: None,
                 order,
+                due_ms: None,
+                remind_ms: None,
+                reminder_offset_min: None,
+                reminded_for_ms: None,
+                repeat: None,
+                series_id: None,
+                occurrence_due_ms: None,
             };
             changes.push(WireChange {
                 kind: SyncKind::Todo,
@@ -2595,6 +2675,8 @@ mod tests {
             updated_ms: 1,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         };
         let page = SyncWireResponse {
             cursor: 1,
@@ -2781,5 +2863,508 @@ mod tests {
         assert!(permission_can_edit(PERMISSION_EDIT));
         assert!(!permission_can_delete(PERMISSION_EDIT));
         assert!(permission_can_delete(PERMISSION_DELETE));
+    }
+}
+
+// ----- attachments -------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct RemoteAttachment {
+    pub bytes: Vec<u8>,
+    pub mime: String,
+    pub name: Option<String>,
+    pub id: Option<String>,
+}
+
+fn query_escape(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+fn attachment_error(value: &Value, fallback: &str) -> String {
+    error_message(value).unwrap_or_else(|| fallback.to_string())
+}
+
+/// Uploads one attachment to the owner's account for a page. The client attachment id is sent so
+/// page bodies referencing `sol-attachment://<id>` resolve identically across devices and shares.
+#[allow(clippy::too_many_arguments)]
+pub fn upload_attachment_request(
+    base_url: &str,
+    token: &str,
+    id: &str,
+    owner_user_id: i64,
+    page_id: &str,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let url = format!(
+        "{}/api/attachments?owner_user_id={owner_user_id}&page_id={}&name={}&id={}",
+        base_url.trim_end_matches('/'),
+        query_escape(page_id),
+        query_escape(name),
+        query_escape(id)
+    );
+    let agent = http_agent(Duration::from_secs(45));
+    let request = agent
+        .post(&url)
+        .set("Accept", "application/json")
+        .set("User-Agent", &user_agent())
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", mime);
+    let result = request.send_bytes(bytes);
+    let (status, text) = match result {
+        Ok(response) => {
+            let status = response.status();
+            let text = response.into_string().unwrap_or_default();
+            (status, text)
+        }
+        Err(ureq::Error::Status(status, response)) => {
+            (status, response.into_string().unwrap_or_default())
+        }
+        Err(ureq::Error::Transport(transport)) => {
+            return Err(format!("Couldn't reach the sync server: {transport}"));
+        }
+    };
+    let value: Value = if text.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or(Value::String(text))
+    };
+    if status != 200 && status != 201 {
+        return Err(attachment_error(
+            &value,
+            &format!("Couldn't upload attachment (HTTP {status})."),
+        ));
+    }
+    Ok(value
+        .get("client_id")
+        .or_else(|| value.get("id"))
+        .map(|id| match id {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .unwrap_or_else(|| id.to_string()))
+}
+
+/// Downloads attachment bytes for a page (owner or shared page). Returns bytes + content type.
+pub fn download_attachment_request(
+    base_url: &str,
+    token: &str,
+    id: &str,
+    owner_user_id: i64,
+    page_id: &str,
+) -> Result<RemoteAttachment, String> {
+    let url = format!(
+        "{}/api/attachments/{}?owner_user_id={owner_user_id}&page_id={}",
+        base_url.trim_end_matches('/'),
+        query_escape(id),
+        query_escape(page_id)
+    );
+    let agent = http_agent(Duration::from_secs(45));
+    let result = agent
+        .get(&url)
+        .set("Accept", "*/*")
+        .set("User-Agent", &user_agent())
+        .set("Authorization", &format!("Bearer {token}"))
+        .call();
+    match result {
+        Ok(response) => {
+            let status = response.status();
+            let mime = response
+                .header("Content-Type")
+                .unwrap_or("application/octet-stream")
+                .split(';')
+                .next()
+                .unwrap_or("application/octet-stream")
+                .trim()
+                .to_ascii_lowercase();
+            let name = response.header("Content-Disposition").and_then(|value| {
+                value
+                    .split(';')
+                    .find_map(|part| {
+                        part.trim()
+                            .strip_prefix("filename=\"")
+                            .and_then(|s| s.strip_suffix('"'))
+                    })
+                    .map(str::to_string)
+            });
+            let mut bytes = Vec::new();
+            response
+                .into_reader()
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("Couldn't read attachment: {e}"))?;
+            if status != 200 {
+                return Err("Couldn't download attachment.".into());
+            }
+            Ok(RemoteAttachment {
+                bytes,
+                mime,
+                name,
+                id: Some(id.to_string()),
+            })
+        }
+        Err(ureq::Error::Status(status, response)) => {
+            let text = response.into_string().unwrap_or_default();
+            let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            Err(attachment_error(
+                &value,
+                &format!("Couldn't download attachment (HTTP {status})."),
+            ))
+        }
+        Err(ureq::Error::Transport(transport)) => {
+            Err(format!("Couldn't reach the sync server: {transport}"))
+        }
+    }
+}
+
+// ----- page history, comments & notifications ----------------------------------------------
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HistoryRevision {
+    pub rev: i64,
+    pub updated_at_ms: i64,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub actor_user_id: Option<i64>,
+    #[serde(default)]
+    pub actor_name: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+pub fn fetch_history_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    page_id: &str,
+) -> Result<Vec<HistoryRevision>, String> {
+    let url = format!(
+        "{}/api/history/pages/{owner_user_id}/{page_id}?limit=50",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("GET", &url, Some(token), None)?;
+    if status != 200 {
+        return Err(api_error(status, &value, "Couldn't load page history"));
+    }
+    let revisions = value
+        .get("revisions")
+        .cloned()
+        .ok_or_else(|| "Couldn't read page history.".to_string())?;
+    serde_json::from_value::<Vec<HistoryRevision>>(revisions)
+        .map_err(|e| format!("Couldn't read page history: {e}"))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommentRecord {
+    pub id: i64,
+    pub owner_user_id: i64,
+    pub page_id: String,
+    pub author_user_id: i64,
+    #[serde(default)]
+    pub author_name: String,
+    #[serde(default)]
+    pub author_email: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub quote: Option<String>,
+    #[serde(default)]
+    pub parent_comment_id: Option<i64>,
+    #[serde(default)]
+    pub resolved: bool,
+    #[serde(default)]
+    pub resolved_by: Option<i64>,
+    #[serde(default)]
+    pub resolved_by_name: Option<String>,
+    #[serde(default)]
+    pub resolved_at_ms: Option<i64>,
+    #[serde(default)]
+    pub mention_user_ids: Vec<i64>,
+    #[serde(default)]
+    pub created_at_ms: i64,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Collaborator {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NotificationRecord {
+    pub id: i64,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub actor_name: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub owner_user_id: Option<i64>,
+    #[serde(default)]
+    pub page_id: Option<String>,
+    #[serde(default)]
+    pub comment_id: Option<i64>,
+    #[serde(default)]
+    pub share_id: Option<i64>,
+    #[serde(default)]
+    pub created_at_ms: i64,
+    #[serde(default)]
+    pub read: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NotificationPage {
+    #[serde(default)]
+    pub notifications: Vec<NotificationRecord>,
+    #[serde(default)]
+    pub unread_count: i64,
+}
+
+pub fn fetch_comments_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    page_id: &str,
+) -> Result<Vec<CommentRecord>, String> {
+    let url = format!(
+        "{}/api/pages/{owner_user_id}/{page_id}/comments",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("GET", &url, Some(token), None)?;
+    if status != 200 {
+        return Err(api_error(status, &value, "Couldn't load comments"));
+    }
+    let comments = value
+        .get("comments")
+        .cloned()
+        .ok_or_else(|| "Couldn't read comments.".to_string())?;
+    serde_json::from_value::<Vec<CommentRecord>>(comments)
+        .map_err(|e| format!("Couldn't read comments: {e}"))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_comment_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    page_id: &str,
+    body: &str,
+    quote: Option<&str>,
+    parent_comment_id: Option<i64>,
+    mention_user_ids: &[i64],
+) -> Result<CommentRecord, String> {
+    let url = format!(
+        "{}/api/pages/{owner_user_id}/{page_id}/comments",
+        base_url.trim_end_matches('/')
+    );
+    let body = json!({
+        "body": body,
+        "quote": quote,
+        "parent_comment_id": parent_comment_id,
+        "mention_user_ids": mention_user_ids,
+    });
+    let (status, value) = http_json("POST", &url, Some(token), Some(&body))?;
+    if status != 200 && status != 201 {
+        return Err(api_error(status, &value, "Couldn't post comment"));
+    }
+    serde_json::from_value(value).map_err(|e| format!("Unexpected comment response: {e}"))
+}
+
+pub fn update_comment_request(
+    base_url: &str,
+    token: &str,
+    id: i64,
+    body: &str,
+) -> Result<CommentRecord, String> {
+    let url = format!("{}/api/comments/{id}", base_url.trim_end_matches('/'));
+    let (status, value) = http_json("PATCH", &url, Some(token), Some(&json!({ "body": body })))?;
+    if status != 200 {
+        return Err(api_error(status, &value, "Couldn't edit comment"));
+    }
+    serde_json::from_value(value).map_err(|e| format!("Unexpected comment response: {e}"))
+}
+
+pub fn delete_comment_request(base_url: &str, token: &str, id: i64) -> Result<(), String> {
+    let url = format!("{}/api/comments/{id}", base_url.trim_end_matches('/'));
+    let (status, value) = http_json("DELETE", &url, Some(token), None)?;
+    if status == 200 || status == 204 || status == 404 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't delete comment"))
+    }
+}
+
+pub fn resolve_comment_request(
+    base_url: &str,
+    token: &str,
+    id: i64,
+    resolved: bool,
+) -> Result<CommentRecord, String> {
+    let url = format!(
+        "{}/api/comments/{id}/resolve",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json(
+        "POST",
+        &url,
+        Some(token),
+        Some(&json!({ "resolved": resolved })),
+    )?;
+    if status != 200 {
+        return Err(api_error(status, &value, "Couldn't update comment"));
+    }
+    serde_json::from_value(value).map_err(|e| format!("Unexpected comment response: {e}"))
+}
+
+pub fn fetch_collaborators_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    page_id: &str,
+) -> Result<Vec<Collaborator>, String> {
+    let url = format!(
+        "{}/api/pages/{owner_user_id}/{page_id}/collaborators",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("GET", &url, Some(token), None)?;
+    if status != 200 {
+        return Err(api_error(status, &value, "Couldn't load collaborators"));
+    }
+    let list = value
+        .get("collaborators")
+        .cloned()
+        .ok_or_else(|| "Couldn't read collaborators.".to_string())?;
+    serde_json::from_value::<Vec<Collaborator>>(list)
+        .map_err(|e| format!("Couldn't read collaborators: {e}"))
+}
+
+pub fn fetch_notifications_request(
+    base_url: &str,
+    token: &str,
+    before: Option<i64>,
+) -> Result<NotificationPage, String> {
+    let mut url = format!(
+        "{}/api/notifications?limit=30",
+        base_url.trim_end_matches('/')
+    );
+    if let Some(before) = before {
+        url.push_str(&format!("&before={before}"));
+    }
+    let (status, value) = http_json("GET", &url, Some(token), None)?;
+    if status != 200 {
+        return Err(api_error(status, &value, "Couldn't load notifications"));
+    }
+    serde_json::from_value(value).map_err(|e| format!("Couldn't read notifications: {e}"))
+}
+
+pub fn mark_notification_read_request(base_url: &str, token: &str, id: i64) -> Result<(), String> {
+    let url = format!(
+        "{}/api/notifications/{id}/read",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("POST", &url, Some(token), Some(&json!({})))?;
+    if status == 200 || status == 204 || status == 404 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't update notification"))
+    }
+}
+
+pub fn mark_all_notifications_read_request(base_url: &str, token: &str) -> Result<(), String> {
+    let url = format!(
+        "{}/api/notifications/read-all",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("POST", &url, Some(token), Some(&json!({})))?;
+    if status == 200 || status == 204 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't update notifications"))
+    }
+}
+
+#[cfg(test)]
+mod recurrence_sync_tests {
+    use super::*;
+
+    #[test]
+    fn pulled_repeating_occurrence_dedupes_against_existing_series_due() {
+        let mut store = Store::empty();
+        let existing = store.add_todo("Water plants", 1);
+        {
+            let todo = store.todo_mut(existing).unwrap();
+            todo.series_id = Some("series-1".into());
+            todo.occurrence_due_ms = Some(1_000);
+            todo.due_ms = Some(1_000);
+            todo.repeat = Some(crate::model::TodoRepeat::Daily);
+        }
+        let mut ws = WorkspaceSync {
+            initialized: true,
+            ..WorkspaceSync::default()
+        };
+        let remote = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+        let change = WireChange {
+            kind: SyncKind::Todo,
+            id: remote.into(),
+            rev: 5,
+            updated_at: 100,
+            deleted: false,
+            deleted_at: None,
+            device_id: "other-device".into(),
+            data: Some(json!({
+                "title": "Water plants",
+                "done": false,
+                "priority": "medium",
+                "created_ms": 1,
+                "completed_ms": null,
+                "group_id": null,
+                "order": 0,
+                "due_ms": 1_000,
+                "occurrence_due_ms": 1_000,
+                "series_id": "series-1",
+                "repeat": "daily",
+            })),
+        };
+        assert!(apply_store_record(&mut store, &mut ws, &change));
+        assert_eq!(store.todos.len(), 1, "duplicate occurrence skipped");
+        assert_eq!(
+            ws.mappings
+                .get(&mapping_key(SyncKind::Todo, remote))
+                .copied(),
+            Some(existing),
+            "remote id maps to the surviving local to-do"
+        );
+        // The same remote change with a distinct due date does insert.
+        let remote2 = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+        let mut change2 = change.clone();
+        change2.id = remote2.into();
+        change2.data = Some(json!({
+            "title": "Water plants",
+            "done": false,
+            "priority": "medium",
+            "created_ms": 1,
+            "completed_ms": null,
+            "group_id": null,
+            "order": 0,
+            "due_ms": 2_000,
+            "occurrence_due_ms": 2_000,
+            "series_id": "series-1",
+            "repeat": "daily",
+        }));
+        assert!(apply_store_record(&mut store, &mut ws, &change2));
+        assert_eq!(store.todos.len(), 2);
     }
 }

@@ -42,6 +42,12 @@ pub enum Icon {
     ListNumbered,
     Quote,
     Keyboard,
+    History,
+    Comment,
+    Paperclip,
+    File,
+    Image,
+    Upload,
 }
 
 impl Icon {
@@ -121,6 +127,18 @@ impl Icon {
             Icon::Keyboard => {
                 "M2.8 5.8 H17.2 V14.2 H2.8 Z M5.2 8.4 H6.2 M8.2 8.4 H9.2 M11.2 8.4 H12.2 M14.2 8.4 H15.2 M5.6 11.3 H14.4"
             }
+            Icon::History => "M4 6.5 A7 7 0 1 1 3.6 12.4 M3.2 3.8 V7 H6.4 M10 6.2 V10.2 L12.8 11.8",
+            Icon::Comment => {
+                "M3.5 4.5 H16.5 V13.5 H9 L5.2 16.5 V13.5 H3.5 Z M6.5 8 H13.5 M6.5 10.5 H11.5"
+            }
+            Icon::Paperclip => {
+                "M14.8 9.2 L8.7 15.3 A3 3 0 0 1 4.5 11.1 L11.8 3.8 A2.1 2.1 0 0 1 14.8 6.8 L8.4 13.2 A1.2 1.2 0 0 1 6.7 11.5 L12.5 5.7"
+            }
+            Icon::File => "M5 2.5 H11.5 L15.5 6.5 V17.5 H5 Z M11.5 2.5 V6.5 H15.5",
+            Icon::Image => {
+                "M3.5 4.5 H16.5 V15.5 H3.5 Z M3.8 13.2 L7.6 9.4 L10.6 12.4 L12.8 10.2 L16.2 13.6 M12.6 7.6 A1 1 0 1 0 14.6 7.6 A1 1 0 1 0 12.6 7.6"
+            }
+            Icon::Upload => "M10 13 V3.4 M6.2 7.2 L10 3.4 L13.8 7.2 M4 16 H16",
         }
     }
 }
@@ -179,6 +197,12 @@ mod tests {
             Icon::ListNumbered,
             Icon::Quote,
             Icon::Keyboard,
+            Icon::History,
+            Icon::Comment,
+            Icon::Paperclip,
+            Icon::File,
+            Icon::Image,
+            Icon::Upload,
         ];
         for kind in all {
             let path = kind.path();

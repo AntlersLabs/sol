@@ -4,19 +4,26 @@
 
 pub mod alarm;
 pub mod app;
+pub mod attachments;
 pub mod autostart;
 pub mod entry;
 pub mod format;
+pub mod history_store;
 pub mod icons;
 pub mod markdown;
 pub mod model;
+pub mod pdf;
 pub mod releases;
+pub mod reminders;
 pub mod sharing;
+pub mod social;
 pub mod sound;
 pub mod storage;
 pub mod sync;
 pub mod theme;
+pub mod transfer;
 pub mod tray;
+pub mod undo;
 pub mod updater;
 pub mod views;
 pub mod widgets;

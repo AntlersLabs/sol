@@ -757,9 +757,123 @@ check_node(t, "empty", "new-note-empty", role="button", label="New page")
 ok(any_a11y_contains(t, "No pages yet"), "empty: empty-state copy should be present")
 ok(by_key(t, "page-1") is None, "empty: no pages should be listed")
 
+# ----- Trash view ---------------------------------------------------------------------------
+t = load("trash")
+require_keys(t, "trash", ["trash-view", "trash-scroll", "trash-row", "trash-list", "trash-back",
+                          "trash-empty", "trash-page-2", "trash-restore-2", "trash-delete-2"])
+check_node(t, "trash", "trash-row", role="button", label="Trash (1)", state="selected")
+check_node(t, "trash", "nav-notes", role="button", label="Notes (4)")
+check_node(t, "trash", "trash-restore-2", role="button", label="Restore")
+check_node(t, "trash", "trash-delete-2", role="button", label="Delete forever")
+check_node(t, "trash", "trash-empty", role="button", label="Empty trash")
+ok(any_a11y_contains(t, "Deleted Dec 25"), "trash: row should show when the page was deleted")
+ok(any_a11y_contains(t, "pages are permanently removed after 30 days"),
+   "trash: retention hint should be visible")
+ok("page-2" not in el_keys(t), "trash: trashed pages disappear from the active sidebar list")
+
+# ----- Page history drawer ------------------------------------------------------------------
+t = load("history")
+require_keys(t, "history", ["history-layer", "history-panel", "history-list", "history-preview",
+                            "history-restore", "history-close", "history-rev-0", "history-rev-1",
+                            "history-rev-2"])
+check_node(t, "history", "history-panel", role="dialog", label="Page history")
+check_node(t, "history", "history-close", role="button", label="Close page history")
+check_node(t, "history", "history-restore", role="button", label="Restore this version")
+ok(any_a11y_contains(t, "Auto save"), "history: revision source labels should render")
+ok(any_a11y_contains(t, "Imported"), "history: imported snapshot should be labelled")
+ok(any_a11y_contains(t, "20 min ago"), "history: relative timestamps should render")
+ok(any_a11y_contains(t, "Alarms with their own sounds"),
+   "history: selected revision preview should show its body")
+
+# ----- To-dos with due dates, reminders and repeat pills -------------------------------------
+t = load("todo-due")
+require_keys(t, "todo-due", ["todo-page", "todo-list", "todo-row-6", "todo-row-7", "todo-row-10",
+                             "todo-schedule-6", "todo-schedule-7", "todo-schedule-9",
+                             "todo-schedule-add"])
+check_node(t, "todo-due", "todo-schedule-6", role="button", contains="Overdue")
+check_node(t, "todo-due", "todo-schedule-7", role="button", contains="Today")
+check_node(t, "todo-due", "todo-schedule-9", role="button", contains="Tomorrow")
+ok(any_a11y_contains(t, "Every day"), "todo-due: repeating task should expose its daily repeat")
+ok(any_a11y_contains(t, "Weekdays"), "todo-due: weekday repeat should be visible in schedule labels")
+ok(any_a11y_contains(t, "reminder"), "todo-due: reminder time should be in the schedule label")
+ok(by_key(t, "todo-schedule-add") is not None, "todo-due: add row offers a schedule button")
+
+# ----- Schedule to-do dialog ----------------------------------------------------------------
+t = load("todo-schedule")
+require_keys(t, "todo-schedule", ["todo-schedule-dialog", "schedule-close", "schedule-cal-label",
+                                  "schedule-cal-prev", "schedule-cal-next", "schedule-today",
+                                  "schedule-tomorrow", "schedule-next-week", "schedule-time",
+                                  "schedule-remind-none", "schedule-remind-0", "schedule-remind-10",
+                                  "schedule-remind-60", "schedule-remind-1440",
+                                  "schedule-repeat-none", "schedule-repeat-daily",
+                                  "schedule-repeat-weekdays", "schedule-repeat-weekly",
+                                  "schedule-repeat-monthly", "schedule-repeat-yearly",
+                                  "schedule-weekday-0", "schedule-weekday-4", "schedule-clear",
+                                  "schedule-cancel", "schedule-save"])
+check_node(t, "todo-schedule", "todo-schedule-dialog", role="dialog", label="Schedule to-do")
+check_node(t, "todo-schedule", "schedule-time", role="text-input", label="Due time", value="14:30")
+check_node(t, "todo-schedule", "schedule-save", role="button", label="Save schedule")
+check_node(t, "todo-schedule", "schedule-remind-10", role="button", label="10 min before", state="selected")
+check_node(t, "todo-schedule", "schedule-repeat-weekly", role="button", label="Weekly", state="selected")
+check_node(t, "todo-schedule", "schedule-weekday-0", role="button", label="Repeat on M", state="selected")
+ok("schedule-remind-0" in el_keys(t) and "schedule-repeat-daily" in el_keys(t),
+   "todo-schedule: all reminder and repeat choices are present")
+ok(any_a11y_contains(t, "Dec 2026"), "todo-schedule: calendar should show the selected month")
+
+# ----- Image attachment preview -------------------------------------------------------------
+t = load("image-preview")
+require_keys(t, "image-preview", ["note-preview", "notes-toolbar",
+                                  "note-image-11111111-2222-4333-8444-555555555555"])
+check_node(t, "image-preview", "note-image-11111111-2222-4333-8444-555555555555",
+           role="image", label="Sol mark")
+ok(any_a11y_contains(t, "A local image stays inside the page"), "image-preview: surrounding text renders")
+ok(any_a11y_contains(t, "Files and screenshots dropped"), "image-preview: following paragraph renders")
+
+# ----- Comments drawer with reply thread and mention-capable composer ------------------------
+t = load("comments")
+require_keys(t, "comments", ["comments-layer", "comments-panel", "comments-body", "comments-list",
+                             "comments-filters", "comments-filter-open", "comments-filter-resolved",
+                             "comment-thread-1", "comment-thread-3", "comment-replies-1",
+                             "comment-reply-2", "comment-body-1", "comment-input", "comment-submit",
+                             "comments-close", "note-comments"])
+check_node(t, "comments", "comments-panel", role="dialog", label="Comments")
+check_node(t, "comments", "comments-close", role="button", label="Close comments")
+check_node(t, "comments", "comments-filter-open", role="button", label="Open (2)")
+check_node(t, "comments", "comments-filter-resolved", role="button", label="Resolved (1)")
+check_node(t, "comments", "comment-reply-1", role="button", label="Reply")
+check_node(t, "comments", "comment-edit-2", role="button", label="Edit")
+check_node(t, "comments", "comment-delete-2", role="button", label="Delete")
+ok(any_a11y_contains(t, "Can we move the launch review to Thursday?"),
+   "comments: first thread body should render")
+ok(any_a11y_contains(t, "Thursday works for me"), "comments: reply body should render")
+ok(any_a11y_contains(t, "Review notes together"), "comments: quoted anchor should render")
+ok(any_a11y_contains(t, "Sam Rivera"), "comments: second thread author should render")
+check_node(t, "comments", "comment-input", role="multiline-text-input", label="Write a comment",
+           value_contains="Thursday works")
+ok("comment-resolve-1" not in el_keys(t),
+   "comments: a recipient who isn't the owner has no resolve control")
+ok(by_key(t, "comment-thread-4") is None, "comments: resolved threads are hidden under the Open filter")
+
+# ----- Notifications inbox popover -----------------------------------------------------------
+t = load("notifications")
+require_keys(t, "notifications", ["notifications-backdrop", "notifications-popover",
+                                  "notifications-close", "notifications-unread",
+                                  "notifications-filter-all", "notifications-filter-unread",
+                                  "notifications-list", "notifications-read-all",
+                                  "notification-5", "notification-4", "notification-3",
+                                  "notification-2", "notification-1", "notifications-open"])
+check_node(t, "notifications", "notifications-popover", role="dialog", label="Notifications")
+check_node(t, "notifications", "notifications-close", role="button", label="Close notifications")
+check_node(t, "notifications", "notifications-read-all", role="button", label="Mark all read")
+check_node(t, "notifications", "notifications-open", role="button", label="Notifications (3 unread)")
+ok(any_a11y_contains(t, "3 unread"), "notifications: unread count should be visible")
+ok(any_a11y_contains(t, "Alex Morgan mentioned you"), "notifications: mention row should render")
+ok(any_a11y_contains(t, "Alex Morgan invited you to Team Plan"), "notifications: invite row should render")
+ok(any_a11y_contains(t, "Jordan Lee accepted your invitation"), "notifications: accepted row should render")
+
 if failures:
     print(f"FAILED {len(failures)} of {checks} tree checks:")
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 30 scenes")
+print(f"OK: {checks} headless tree assertions passed across 37 scenes")

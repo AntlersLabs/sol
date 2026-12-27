@@ -1,6 +1,8 @@
 //! Pure data model for Sol: notes, to-dos, alarms, settings and the store that owns them.
 //! No UI, filesystem or audio code lives here, so everything is cheap to unit-test.
 
+use std::collections::BTreeMap;
+
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike, Weekday};
 use serde::{Deserialize, Serialize};
 
@@ -225,6 +227,69 @@ pub struct Note {
     /// pinned-first, most-recently-edited ordering until the user reorders pages.
     #[serde(default)]
     pub order: i64,
+    /// When set, the page sits in Trash instead of the sidebar/search/shared pages.
+    #[serde(default)]
+    pub trashed_ms: Option<i64>,
+    /// Display name of who moved the page to Trash (owner or a shared recipient).
+    #[serde(default)]
+    pub trashed_by: Option<String>,
+}
+
+impl Note {
+    pub fn is_trashed(&self) -> bool {
+        self.trashed_ms.is_some()
+    }
+}
+
+/// How a repeating to-do advances when completed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TodoRepeat {
+    Daily,
+    Weekdays,
+    /// Bitmask of weekdays (Monday = bit 0 .. Sunday = bit 6).
+    Weekly {
+        #[serde(default = "default_weekly_days")]
+        days: u8,
+    },
+    Monthly,
+    Yearly,
+}
+
+fn default_weekly_days() -> u8 {
+    1 << 0
+}
+
+impl TodoRepeat {
+    pub fn label(&self) -> String {
+        match self {
+            TodoRepeat::Daily => "Every day".into(),
+            TodoRepeat::Weekdays => "Weekdays".into(),
+            TodoRepeat::Weekly { days } => {
+                let names: Vec<&str> = (0..7u8)
+                    .filter(|d| days & (1 << d) != 0)
+                    .map(|d| {
+                        short_day(match d {
+                            0 => Weekday::Mon,
+                            1 => Weekday::Tue,
+                            2 => Weekday::Wed,
+                            3 => Weekday::Thu,
+                            4 => Weekday::Fri,
+                            5 => Weekday::Sat,
+                            _ => Weekday::Sun,
+                        })
+                    })
+                    .collect();
+                if names.is_empty() {
+                    "Weekly".into()
+                } else {
+                    format!("Weekly · {}", names.join(", "))
+                }
+            }
+            TodoRepeat::Monthly => "Every month".into(),
+            TodoRepeat::Yearly => "Every year".into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +305,27 @@ pub struct Todo {
     /// Optional to-do group id; None = ungrouped. Missing in older files defaults to None.
     #[serde(default)]
     pub group_id: Option<u64>,
+    /// Optional due date/time in Unix milliseconds.
+    #[serde(default)]
+    pub due_ms: Option<i64>,
+    /// Next reminder instant in Unix milliseconds (derived from due_ms + offset).
+    #[serde(default)]
+    pub remind_ms: Option<i64>,
+    /// Minutes before due_ms to remind; None = no reminder, 0 = at due time.
+    #[serde(default)]
+    pub reminder_offset_min: Option<i32>,
+    /// Dedupe key: the remind instant already announced for this to-do.
+    #[serde(default)]
+    pub reminded_for_ms: Option<i64>,
+    /// Recurrence pattern for repeating tasks.
+    #[serde(default)]
+    pub repeat: Option<TodoRepeat>,
+    /// Stable id shared by all occurrences spawned from one repeating task.
+    #[serde(default)]
+    pub series_id: Option<String>,
+    /// The due instant of the occurrence this to-do represents.
+    #[serde(default)]
+    pub occurrence_due_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +418,12 @@ pub struct Settings {
     /// Ordering of the To-dos list.
     #[serde(default)]
     pub todo_sort: TodoSort,
+    /// Send reminders and desktop notifications for to-dos with a due time.
+    #[serde(default = "default_true")]
+    pub todo_reminders: bool,
+    /// Desktop notifications for new comments, mentions and invitations while hidden.
+    #[serde(default = "default_true")]
+    pub desktop_social_notifications: bool,
 }
 
 fn default_true() -> bool {
@@ -347,8 +439,29 @@ impl Default for Settings {
             open_at_startup: true,
             close_to_tray: true,
             todo_sort: TodoSort::Priority,
+            todo_reminders: true,
+            desktop_social_notifications: true,
         }
     }
+}
+
+/// A local file/image inserted into a page. Content lives in the attachment store under its
+/// sha256; remote fields track the backend copy once uploaded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentMeta {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+    #[serde(default)]
+    pub created_ms: i64,
+    #[serde(default)]
+    pub remote_id: Option<String>,
+    #[serde(default)]
+    pub remote_owner_user_id: Option<i64>,
+    #[serde(default)]
+    pub remote_page_id: Option<String>,
 }
 
 /// The whole persisted application state.
@@ -367,6 +480,9 @@ pub struct Store {
     #[serde(default)]
     pub alarm_groups: Vec<Group>,
     pub settings: Settings,
+    /// Local attachment metadata keyed by attachment id. Missing in older files → empty.
+    #[serde(default)]
+    pub attachments: BTreeMap<String, AttachmentMeta>,
 }
 
 impl Store {
@@ -382,6 +498,7 @@ impl Store {
             alarms: Vec::new(),
             alarm_groups: Vec::new(),
             settings: Settings::default(),
+            attachments: BTreeMap::new(),
         }
     }
 
@@ -410,6 +527,8 @@ impl Store {
             updated_ms: now_ms,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         });
         s.next_id = 2;
         s
@@ -445,6 +564,8 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             updated_ms: now_ms - 4 * min,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         });
         s.notes.push(Note {
             id: 2,
@@ -462,6 +583,8 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             updated_ms: now_ms - 3 * hour,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         });
         s.notes.push(Note {
             id: 3,
@@ -476,6 +599,8 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             updated_ms: now_ms - 2 * day,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         });
         s.notes.push(Note {
             id: 4,
@@ -494,6 +619,8 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             updated_ms: now_ms - 5 * day,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         });
         s.notes.push(Note {
             id: 5,
@@ -504,6 +631,8 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             updated_ms: now_ms - 16 * day,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         });
         s.next_id = 6;
 
@@ -537,6 +666,13 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
                 created_ms: now_ms - age_h * hour,
                 completed_ms: done.then_some(now_ms - done_age_h * hour),
                 group_id: None,
+                due_ms: None,
+                remind_ms: None,
+                reminder_offset_min: None,
+                reminded_for_ms: None,
+                repeat: None,
+                series_id: None,
+                occurrence_due_ms: None,
             });
         }
 
@@ -691,6 +827,8 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             updated_ms: now_ms,
             group_id: None,
             order: 0,
+            trashed_ms: None,
+            trashed_by: None,
         });
         id
     }
@@ -703,7 +841,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
     /// Pinned notes first, then manual order (default 0), then most recently edited. Ties keep
     /// creation order.
     pub fn notes_in_sidebar_order(&self) -> Vec<&Note> {
-        let mut out: Vec<&Note> = self.notes.iter().collect();
+        let mut out: Vec<&Note> = self.notes.iter().filter(|n| !n.is_trashed()).collect();
         out.sort_by(|a, b| {
             b.pinned
                 .cmp(&a.pinned)
@@ -1057,7 +1195,190 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
     }
 
     pub fn pinned_count(&self) -> usize {
-        self.notes.iter().filter(|n| n.pinned).count()
+        self.notes
+            .iter()
+            .filter(|n| n.pinned && !n.is_trashed())
+            .count()
+    }
+
+    pub fn trashed_notes(&self) -> Vec<&Note> {
+        let mut out: Vec<&Note> = self.notes.iter().filter(|n| n.is_trashed()).collect();
+        out.sort_by(|a, b| {
+            b.trashed_ms
+                .cmp(&a.trashed_ms)
+                .then(b.updated_ms.cmp(&a.updated_ms))
+                .then(a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn trashed_count(&self) -> usize {
+        self.notes.iter().filter(|n| n.is_trashed()).count()
+    }
+
+    /// Moves a page to Trash without destroying it. Returns the updated page when it changed.
+    pub fn trash_note(&mut self, id: u64, now_ms: i64, by: Option<&str>) -> Option<Note> {
+        let note = self.note_mut(id)?;
+        if note.trashed_ms.is_some() {
+            return None;
+        }
+        note.trashed_ms = Some(now_ms);
+        note.trashed_by = by.map(str::to_string).filter(|s| !s.trim().is_empty());
+        note.updated_ms = now_ms;
+        Some(note.clone())
+    }
+
+    /// Restores a page from Trash, preserving its group (or moving to Ungrouped if gone).
+    pub fn restore_note(&mut self, id: u64, now_ms: i64) -> bool {
+        let Some(current) = self.note(id) else {
+            return false;
+        };
+        if current.trashed_ms.is_none() {
+            return false;
+        }
+        let group = current
+            .group_id
+            .filter(|gid| self.page_group(*gid).is_some());
+        if let Some(note) = self.note_mut(id) {
+            note.trashed_ms = None;
+            note.trashed_by = None;
+            note.group_id = group;
+            note.updated_ms = now_ms;
+        }
+        true
+    }
+
+    /// Permanently removes every trashed page; returns how many were removed.
+    pub fn empty_trash(&mut self) -> usize {
+        let before = self.notes.len();
+        self.notes.retain(|n| !n.is_trashed());
+        before - self.notes.len()
+    }
+
+    /// Permanently removes trashed pages older than the retention window; returns their ids.
+    pub fn purge_trash_older_than(&mut self, cutoff_ms: i64) -> Vec<u64> {
+        let removed: Vec<u64> = self
+            .notes
+            .iter()
+            .filter(|n| n.trashed_ms.is_some_and(|at| at <= cutoff_ms))
+            .map(|n| n.id)
+            .collect();
+        if !removed.is_empty() {
+            self.notes.retain(|n| !removed.contains(&n.id));
+        }
+        removed
+    }
+
+    /// Computes the next due instant for a repeating task, preserving local time-of-day.
+    pub fn next_repeat_due(repeat: &TodoRepeat, due_ms: i64) -> i64 {
+        use chrono::{Duration as ChronoDuration, Local, NaiveDateTime, TimeZone};
+        let local = Local
+            .timestamp_millis_opt(due_ms)
+            .earliest()
+            .unwrap_or_else(|| Local.timestamp_millis_opt(0).earliest().unwrap());
+        let naive = local.naive_local();
+        let date = naive.date();
+        let time = naive.time();
+        let next_date = match repeat {
+            TodoRepeat::Daily => date + ChronoDuration::days(1),
+            TodoRepeat::Weekdays => {
+                let mut d = date + ChronoDuration::days(1);
+                while matches!(d.weekday(), Weekday::Sat | Weekday::Sun) {
+                    d += ChronoDuration::days(1);
+                }
+                d
+            }
+            TodoRepeat::Weekly { days } => {
+                let mask = days & 0x7f;
+                let mut d = date + ChronoDuration::days(1);
+                if mask == 0 {
+                    date + ChronoDuration::days(7)
+                } else {
+                    for _ in 0..7 {
+                        let idx = d.weekday().num_days_from_monday() as u8;
+                        if mask & (1 << idx) != 0 {
+                            break;
+                        }
+                        d += ChronoDuration::days(1);
+                    }
+                    d
+                }
+            }
+            TodoRepeat::Monthly => add_months_clamped(date, 1),
+            TodoRepeat::Yearly => add_months_clamped(date, 12),
+        };
+        let next_naive = NaiveDateTime::new(next_date, time);
+        Local
+            .from_local_datetime(&next_naive)
+            .earliest()
+            .or_else(|| {
+                Local
+                    .from_local_datetime(&(next_naive + ChronoDuration::hours(1)))
+                    .earliest()
+            })
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(due_ms + 86_400_000)
+    }
+
+    /// Marks a to-do complete or active. Completing a repeating task spawns one next occurrence;
+    /// returns the spawned to-do id when one was created.
+    pub fn set_todo_done(&mut self, id: u64, done: bool, now_ms: i64) -> Option<u64> {
+        let snapshot = self.todo(id)?.clone();
+        let was_done = snapshot.done;
+        if was_done == done {
+            return None;
+        }
+        if let Some(todo) = self.todo_mut(id) {
+            todo.done = done;
+            todo.completed_ms = done.then_some(now_ms);
+            if done {
+                crate::reminders::clear_on_complete(todo);
+            }
+        }
+        if !done || snapshot.repeat.is_none() {
+            return None;
+        }
+        let repeat = snapshot.repeat.clone().unwrap();
+        let base_due = snapshot
+            .due_ms
+            .or(snapshot.occurrence_due_ms)
+            .unwrap_or(now_ms);
+        let next_due = Store::next_repeat_due(&repeat, base_due);
+        let series_id = snapshot
+            .series_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        if let Some(todo) = self.todo_mut(id) {
+            todo.series_id = Some(series_id.clone());
+            if todo.occurrence_due_ms.is_none() {
+                todo.occurrence_due_ms = Some(base_due);
+            }
+        }
+        let next_remind = snapshot.reminder_offset_min.and_then(|offset| {
+            if snapshot.remind_ms.is_some() {
+                Some(next_due - offset as i64 * 60_000)
+            } else {
+                None
+            }
+        });
+        let new_id = self.alloc_id();
+        self.todos.push(Todo {
+            id: new_id,
+            title: snapshot.title,
+            done: false,
+            priority: snapshot.priority,
+            created_ms: now_ms,
+            completed_ms: None,
+            group_id: snapshot.group_id,
+            due_ms: Some(next_due),
+            remind_ms: next_remind,
+            reminder_offset_min: snapshot.reminder_offset_min,
+            reminded_for_ms: None,
+            repeat: Some(repeat),
+            series_id: Some(series_id),
+            occurrence_due_ms: Some(next_due),
+        });
+        Some(new_id)
     }
 
     // ----- to-dos ----------------------------------------------------------
@@ -1091,6 +1412,13 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             created_ms: now_ms,
             completed_ms: None,
             group_id: None,
+            due_ms: None,
+            remind_ms: None,
+            reminder_offset_min: None,
+            reminded_for_ms: None,
+            repeat: None,
+            series_id: None,
+            occurrence_due_ms: None,
         });
         id
     }
@@ -1108,12 +1436,11 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
     }
 
     pub fn toggle_todo(&mut self, id: u64, now_ms: i64) -> bool {
-        let Some(todo) = self.todo_mut(id) else {
+        let Some(done) = self.todo(id).map(|t| !t.done) else {
             return false;
         };
-        todo.done = !todo.done;
-        todo.completed_ms = todo.done.then_some(now_ms);
-        todo.done
+        self.set_todo_done(id, done, now_ms);
+        done
     }
 
     /// Removes every completed to-do; returns how many were removed.
@@ -1226,6 +1553,27 @@ impl TodoFilter {
 }
 
 // ----- formatting helpers ----------------------------------------------------
+
+fn add_months_clamped(date: NaiveDate, months: i32) -> NaiveDate {
+    let total = date.year() * 12 + (date.month0() as i32) + months;
+    let year = total.div_euclid(12);
+    let month0 = total.rem_euclid(12) as u32;
+    let month = month0 + 1;
+    let last = days_in_month(year, month);
+    NaiveDate::from_ymd_opt(year, month, date.day().min(last)).unwrap_or(date)
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    NaiveDate::from_ymd_opt(next_year, next_month, 1)
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(28)
+}
 
 pub fn format_time_hm(hour: u8, minute: u8) -> String {
     format!("{:02}:{:02}", hour.min(23), minute.min(59))
@@ -2066,5 +2414,158 @@ mod tests {
             vec![work, personal, archive]
         );
         assert!(!s.reorder_page_group_relative(archive, archive, true));
+    }
+    #[cfg(test)]
+    mod new_feature_tests {
+        use super::*;
+        use chrono::{Datelike, TimeZone, Timelike};
+
+        fn local_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> i64 {
+            Local
+                .with_ymd_and_hms(y, mo, d, h, mi, 0)
+                .single()
+                .expect("unambiguous local time")
+                .timestamp_millis()
+        }
+
+        fn local_parts(ms: i64) -> (i32, u32, u32, u32, u32) {
+            let dt = Local.timestamp_millis_opt(ms).earliest().unwrap();
+            (dt.year(), dt.month(), dt.day(), dt.hour(), dt.minute())
+        }
+
+        #[test]
+        fn trash_hides_restores_and_purges_pages() {
+            let now = 1_767_000_000_000i64;
+            let mut s = Store::seeded(now);
+            let gid = s.add_page_group(now, "Work");
+            s.move_note_to_group(2, Some(gid));
+            assert_eq!(s.notes_in_group(Some(gid)).len(), 1);
+            assert!(s.trash_note(2, now + 10, Some("Jane")).is_some());
+            assert!(s.note(2).unwrap().is_trashed());
+            assert_eq!(s.note(2).unwrap().trashed_by.as_deref(), Some("Jane"));
+            assert!(s.notes_in_sidebar_order().iter().all(|n| n.id != 2));
+            assert!(s.notes_in_group(Some(gid)).is_empty());
+            assert_eq!(s.trashed_count(), 1);
+            assert_eq!(s.trashed_notes()[0].id, 2);
+            assert_eq!(s.notes.len(), 5, "trashed page still stored");
+
+            // Restoring to a missing group moves the page to Ungrouped.
+            s.delete_group(GroupKind::Pages, gid);
+            assert!(s.restore_note(2, now + 20));
+            let restored = s.note(2).unwrap();
+            assert!(!restored.is_trashed());
+            assert_eq!(restored.trashed_by, None);
+            assert_eq!(restored.group_id, None);
+            assert!(s.notes_in_sidebar_order().iter().any(|n| n.id == 2));
+
+            // Trash again, verify retention purge keeps recent and drops old pages.
+            s.trash_note(2, now + 100, None);
+            s.trash_note(3, now + 200, None);
+            let removed = s.purge_trash_older_than(now + 150);
+            assert_eq!(removed, vec![2]);
+            assert!(s.note(2).is_none());
+            assert!(s.note(3).unwrap().is_trashed());
+            assert_eq!(s.empty_trash(), 1);
+            assert!(s.note(3).is_none());
+            assert_eq!(s.trashed_count(), 0);
+        }
+
+        #[test]
+        fn todo_repeat_math_handles_month_end_leap_weekdays_and_dst_time() {
+            let jan31 = local_ms(2024, 1, 31, 9, 30);
+            assert_eq!(
+                local_parts(Store::next_repeat_due(&TodoRepeat::Monthly, jan31)),
+                (2024, 2, 29, 9, 30),
+                "Jan 31 monthly clamps to leap Feb 29"
+            );
+            let feb29 = local_ms(2024, 2, 29, 8, 15);
+            assert_eq!(
+                local_parts(Store::next_repeat_due(&TodoRepeat::Yearly, feb29)),
+                (2025, 2, 28, 8, 15)
+            );
+            // 2026-12-25 is a Friday; weekdays jumps to Monday.
+            let friday = local_ms(2026, 12, 25, 7, 45);
+            assert_eq!(
+                local_parts(Store::next_repeat_due(&TodoRepeat::Weekdays, friday)),
+                (2026, 12, 28, 7, 45)
+            );
+            // Weekly mask Mon + Wed from Friday -> Monday.
+            let next = Store::next_repeat_due(&TodoRepeat::Weekly { days: 0b0000_0101 }, friday);
+            assert_eq!(local_parts(next), (2026, 12, 28, 7, 45));
+            // Daily preserves local clock time across the spring DST change.
+            let before_dst = local_ms(2026, 3, 28, 9, 30);
+            assert_eq!(
+                local_parts(Store::next_repeat_due(&TodoRepeat::Daily, before_dst)),
+                (2026, 3, 29, 9, 30)
+            );
+            // Empty weekly mask falls back to the same weekday next week.
+            assert_eq!(
+                local_parts(Store::next_repeat_due(
+                    &TodoRepeat::Weekly { days: 0 },
+                    friday
+                )),
+                (2027, 1, 1, 7, 45)
+            );
+        }
+
+        #[test]
+        fn completing_a_repeating_todo_spawns_one_next_occurrence() {
+            let mut s = Store::empty();
+            let due = local_ms(2026, 12, 21, 9, 0); // Monday
+            let id = s.add_todo_with_priority("Water plants", Priority::Medium, 1);
+            {
+                let t = s.todo_mut(id).unwrap();
+                t.due_ms = Some(due);
+                t.repeat = Some(TodoRepeat::Weekly {
+                    days: (1 << 0) | (1 << 2),
+                });
+                t.reminder_offset_min = Some(15);
+                t.remind_ms = Some(due - 15 * 60_000);
+            }
+            let now = due + 60_000;
+            let spawned = s.set_todo_done(id, true, now).expect("spawns next");
+            let done = s.todo(id).unwrap();
+            assert!(done.done);
+            assert_eq!(done.occurrence_due_ms, Some(due));
+            assert!(done.series_id.is_some());
+            assert_eq!(
+                done.remind_ms, None,
+                "completed occurrence clears pending reminder"
+            );
+            let next = s.todo(spawned).unwrap();
+            assert!(!next.done);
+            assert_eq!(next.completed_ms, None);
+            assert_eq!(next.series_id, done.series_id);
+            assert_eq!(
+                local_parts(next.due_ms.unwrap()),
+                (2026, 12, 23, 9, 0),
+                "Mon/Wed repeat advances to Wednesday 9:00"
+            );
+            assert_eq!(next.occurrence_due_ms, next.due_ms);
+            assert_eq!(next.reminder_offset_min, Some(15));
+            assert_eq!(next.remind_ms, Some(next.due_ms.unwrap() - 15 * 60_000));
+            assert_eq!(next.repeat, done.repeat);
+
+            // Un-completing does not spawn another task.
+            assert_eq!(s.set_todo_done(id, false, now + 10), None);
+            assert_eq!(s.todos.len(), 2);
+            // Completing a non-repeating task spawns nothing.
+            let plain = s.add_todo("Plain", now);
+            assert_eq!(s.set_todo_done(plain, true, now), None);
+        }
+
+        #[test]
+        fn old_json_defaults_new_todo_trash_and_settings_fields() {
+            let old = r#"{"schema":1,"next_id":4,"notes":[{"id":1,"title":"Old","body":"Body","pinned":false,"created_ms":1,"updated_ms":2}],"todos":[{"id":2,"title":"Old todo","done":false,"priority":"High","created_ms":1,"completed_ms":null}],"alarms":[],"settings":{"theme":"dark","volume":70,"muted":false,"open_at_startup":true,"close_to_tray":true,"todo_sort":"priority"}}"#;
+            let mut store: Store = serde_json::from_str(old).expect("old store parses");
+            assert_eq!(store.notes[0].trashed_ms, None);
+            assert_eq!(store.notes[0].trashed_by, None);
+            assert_eq!(store.todos[0].due_ms, None);
+            assert!(store.todos[0].repeat.is_none());
+            assert!(store.attachments.is_empty());
+            assert!(store.settings.todo_reminders);
+            assert!(store.settings.desktop_social_notifications);
+            assert!(!store.repair());
+        }
     }
 }

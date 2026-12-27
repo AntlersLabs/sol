@@ -398,6 +398,8 @@ impl State {
             if let Some(body) = body {
                 replace_preserving_caret(&mut draft.body, body);
             }
+            self.shared_last_draft = Some((draft.title.text.clone(), draft.body.text.clone()));
+            self.shared_undo_pending = None;
         }
     }
 
@@ -1323,7 +1325,7 @@ impl State {
                                     .map(|note| note.id);
                             }
                         }
-                        self.toast("Page deleted");
+                        self.toast("Page moved to Trash");
                         self.refresh_shared_workspace();
                     }
                     Err(message) => {

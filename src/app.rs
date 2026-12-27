@@ -10,14 +10,21 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike, Weekday};
 use rune::{AppHandle, CloseResponse, Image, ImageCache, LiveRegion, TextEdit, Tx, WakeKey, Waker};
 
 use crate::alarm;
+use crate::attachments;
 use crate::format::{self, FormatAction};
+use crate::history_store::{HistoryStore, PageRevision};
 use crate::model::*;
+use crate::pdf;
+use crate::reminders;
 use crate::sharing::{SharedKey, SharedUi};
+use crate::social::SocialUi;
 use crate::sound::SoundEngine;
 use crate::storage::Storage;
 use crate::sync::{self, SyncFailure, SyncFetch, SyncPlan, SyncState, SyncStore, WorkspaceSync};
 use crate::theme::resolve_dark;
+use crate::transfer;
 use crate::tray::{self, TrayCommand};
+use crate::undo::UndoStack;
 use crate::updater::{self, UpdateInfo};
 
 const WAKE_ALARM: WakeKey = WakeKey::new(1);
@@ -26,6 +33,7 @@ const WAKE_RING_PUMP: WakeKey = WakeKey::new(3);
 const WAKE_AUTOSAVE: WakeKey = WakeKey::new(4);
 const WAKE_UPDATE: WakeKey = WakeKey::new(5);
 const WAKE_SYNC: WakeKey = WakeKey::new(6);
+const WAKE_REMINDER: WakeKey = WakeKey::new(8);
 /// Seconds without edits before the store is written to disk.
 const AUTOSAVE_DELAY: f64 = 0.5;
 /// Real sessions re-check GitHub for a newer release every six hours (plus once at startup).
@@ -62,6 +70,49 @@ pub struct SidebarDrop {
     pub drag: SidebarDrag,
     pub target: SidebarDrag,
     pub after: bool,
+}
+
+/// A destructive Trash action waiting for confirmation in a small modal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrashConfirm {
+    Note(u64),
+    Empty,
+}
+
+/// Values chosen in the to-do schedule dialog and stored on a to-do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TodoScheduleValue {
+    pub due_ms: Option<i64>,
+    pub reminder_offset_min: Option<i32>,
+    pub remind_ms: Option<i64>,
+    pub repeat: Option<TodoRepeat>,
+}
+
+/// Which to-do a schedule dialog edits (None = the next added to-do).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TodoScheduleTarget {
+    New,
+    Todo(u64),
+}
+
+/// Inline schedule dialog for a due date/time, reminder and repeat pattern.
+pub struct TodoScheduleEditor {
+    pub target: TodoScheduleTarget,
+    pub due_date: Option<NaiveDate>,
+    pub time_buf: TextEdit,
+    pub reminder_offset_min: Option<i32>,
+    pub repeat: Option<TodoRepeat>,
+    pub weekly_days: u8,
+    pub calendar_year: i32,
+    pub calendar_month: u32,
+    pub error: Option<String>,
+}
+
+/// Coalesced text edit waiting to be pushed onto the undo stack.
+pub struct PendingUndo {
+    pub label: String,
+    pub before: Store,
+    pub due_clock: f64,
 }
 
 impl Section {
@@ -254,6 +305,26 @@ pub enum SessionEvent {
     },
 }
 
+pub enum AttachmentEvent {
+    Uploaded {
+        attachment_id: String,
+        result: Result<String, String>,
+    },
+    Downloaded {
+        attachment_id: String,
+        result: Result<sync::RemoteAttachment, String>,
+    },
+}
+
+/// Export formats offered from a page menu and Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    Markdown,
+    BundleZip,
+    Pdf,
+    AllZip,
+}
+
 pub enum AvatarEvent {
     Loaded {
         generation: u64,
@@ -338,6 +409,36 @@ pub struct State {
     pub note_drafts: HashMap<u64, NoteDraft>,
     pub note_search: TextEdit,
     pub note_preview: bool,
+    /// Page export menu popover.
+    pub note_menu_open: bool,
+    /// Decoded local attachment images keyed by attachment id.
+    pub attachment_images: HashMap<String, Image>,
+    /// Attachments whose decode was already attempted (prevents retry loops).
+    pub attempted_images: std::collections::HashSet<String>,
+    /// Demo/headless attachment bytes when no data directory exists.
+    pub memory_attachments: HashMap<String, Vec<u8>>,
+    /// Background attachment upload/download worker channel and in-flight ids.
+    pub attachment_rx: Option<Receiver<AttachmentEvent>>,
+    pub attachment_uploading: std::collections::HashSet<String>,
+    pub attachment_downloading: std::collections::HashSet<String>,
+    /// Whether the main Notes pane is showing Trash.
+    pub trash_open: bool,
+    /// Pending confirmation for Delete forever / Empty trash.
+    pub trash_confirm: Option<TrashConfirm>,
+    /// Inline page history drawer.
+    pub history_open: bool,
+    /// Selected revision index in the history drawer.
+    pub history_selected: usize,
+    /// Undo/redo stack and coalesced text edit wait.
+    pub undo: UndoStack,
+    pub undo_pending: Option<PendingUndo>,
+    /// Undo snapshots for the open shared page's draft (local edits only).
+    pub shared_undo: Vec<(String, String)>,
+    pub shared_redo: Vec<(String, String)>,
+    pub shared_undo_pending: Option<((String, String), f64)>,
+    pub shared_last_draft: Option<(String, String)>,
+    pub shared_undo_key: Option<SharedKey>,
+    pub history: HistoryStore,
     /// The editor's on-demand "Formatting shortcuts" popover.
     pub format_shortcuts_open: bool,
     /// Group create/rename dialog (None when closed).
@@ -353,6 +454,10 @@ pub struct State {
     pub todo_new_group: Option<u64>,
     pub todo_edit: Option<(u64, TextEdit)>,
     pub todo_filter: TodoFilter,
+    /// Schedule chosen for the next to-do added from the add row.
+    pub todo_new_schedule: TodoScheduleValue,
+    /// Open schedule dialog, if any.
+    pub todo_schedule: Option<TodoScheduleEditor>,
 
     // Alarms
     pub alarm_editor: Option<AlarmEditor>,
@@ -375,6 +480,8 @@ pub struct State {
     pub sync: SyncUi,
     /// Page sharing and live collaboration state.
     pub shared: SharedUi,
+    /// Comments, notifications and remote history state.
+    pub social: SocialUi,
     /// Waker from `AppSpec::setup`, used by update worker threads to trigger a poll.
     pub waker: Option<Waker>,
     /// Logical-clock deadline of the next periodic update check (real sessions).
@@ -516,6 +623,11 @@ impl State {
         notice: Option<String>,
     ) -> Self {
         let now = fixture_now_ms.unwrap_or_else(current_unix_ms);
+        let mut store = store;
+        let cutoff = now.saturating_sub(30 * 24 * 60 * 60 * 1000);
+        store.purge_trash_older_than(cutoff);
+        let attachment_dir = storage.as_ref().map(|st| st.data_dir().to_path_buf());
+        attachments::gc_unreferenced(&mut store, attachment_dir.as_deref(), now);
         let drafts = store
             .notes
             .iter()
@@ -547,6 +659,28 @@ impl State {
             note_drafts: drafts,
             note_search: TextEdit::default(),
             note_preview: true,
+            note_menu_open: false,
+            attachment_images: HashMap::new(),
+            attempted_images: std::collections::HashSet::new(),
+            memory_attachments: HashMap::new(),
+            attachment_rx: None,
+            attachment_uploading: std::collections::HashSet::new(),
+            attachment_downloading: std::collections::HashSet::new(),
+            trash_open: false,
+            trash_confirm: None,
+            history_open: false,
+            history_selected: 0,
+            undo: UndoStack::new(),
+            undo_pending: None,
+            shared_undo: Vec::new(),
+            shared_redo: Vec::new(),
+            shared_undo_pending: None,
+            shared_last_draft: None,
+            shared_undo_key: None,
+            history: match &storage {
+                Some(st) => HistoryStore::in_dir(st.data_dir()),
+                None => HistoryStore::memory(),
+            },
             format_shortcuts_open: false,
             group_editor: None,
             group_picker: None,
@@ -555,6 +689,8 @@ impl State {
             todo_new_group: None,
             todo_edit: None,
             todo_filter: TodoFilter::Active,
+            todo_new_schedule: TodoScheduleValue::default(),
+            todo_schedule: None,
             alarm_editor: None,
             ring: None,
             engine: SoundEngine::new(),
@@ -567,6 +703,7 @@ impl State {
             update: UpdateUi::default(),
             sync: sync_ui,
             shared: SharedUi::new(),
+            social: SocialUi::new(),
             waker: None,
             next_update_check: None,
             tray: None,
@@ -750,6 +887,27 @@ impl State {
     /// Executes a click on a system notification. Snooze / Dismiss buttons control the ringing
     /// alarm without opening the window; clicking the notification body brings Sol forward.
     pub fn handle_notification_click(&mut self, click: &rune_notify::Click) -> bool {
+        if let Some(raw_id) = click.id.strip_prefix(tray::TODO_NOTIFICATION_PREFIX) {
+            let Ok(todo_id) = raw_id.parse::<u64>() else {
+                return false;
+            };
+            match click.action() {
+                Some(tray::ACTION_COMPLETE) => {
+                    self.complete_todo_reminder(todo_id);
+                    return true;
+                }
+                Some(tray::ACTION_SNOOZE) => {
+                    self.snooze_todo_reminder(todo_id);
+                    return true;
+                }
+                _ => {
+                    self.open_window(None);
+                    self.section = Section::Todos;
+                    self.todo_filter = TodoFilter::Active;
+                    return true;
+                }
+            }
+        }
         match click.action() {
             Some(tray::ACTION_SNOOZE) => {
                 if self.ring.is_some() {
@@ -1198,6 +1356,13 @@ impl State {
         self.sync.sessions_rx = None;
         self.sync.sessions_generation += 1;
         self.sync.data.last_sync_ms = None;
+        self.undo.clear();
+        self.undo_pending = None;
+        self.shared_undo.clear();
+        self.shared_redo.clear();
+        self.shared_undo_pending = None;
+        self.history_open = false;
+        self.social.reset();
         self.reset_shared_state();
         if self.section == Section::Notes && self.selected_note.is_none() {
             self.selected_note = self.store.notes_in_sidebar_order().first().map(|n| n.id);
@@ -1620,8 +1785,8 @@ impl State {
     /// Called after remote changes touched the local store: refresh drafts/selection and schedule save.
     fn after_remote_sync(&mut self) {
         self.note_drafts
-            .retain(|id, _| self.store.note(*id).is_some());
-        for note in &self.store.notes {
+            .retain(|id, _| self.store.note(*id).is_some_and(|note| !note.is_trashed()));
+        for note in self.store.notes.iter().filter(|n| !n.is_trashed()) {
             match self.note_drafts.get_mut(&note.id) {
                 Some(draft) => {
                     if draft.title.text != note.title {
@@ -1638,10 +1803,14 @@ impl State {
         }
         let selected_missing = self
             .selected_note
-            .is_some_and(|id| self.store.note(id).is_none());
+            .is_some_and(|id| self.store.note(id).is_none_or(|note| note.is_trashed()));
         if self.selected_note.is_none() || selected_missing {
             self.selected_note = self.store.notes_in_sidebar_order().first().map(|n| n.id);
             self.note_preview = true;
+            self.history_open = false;
+        }
+        if self.trash_open && self.store.trashed_notes().is_empty() {
+            self.trash_open = false;
         }
         if self
             .todo_edit
@@ -1666,7 +1835,7 @@ impl State {
         }
         if let Some(pick) = self.group_picker {
             let missing = match pick {
-                GroupPick::Page(id) => self.store.note(id).is_none(),
+                GroupPick::Page(id) => self.store.note(id).is_none_or(|note| note.is_trashed()),
                 GroupPick::Todo(id) => self.store.todo(id).is_none(),
                 GroupPick::Alarm(id) => self.store.alarm(id).is_none(),
                 GroupPick::NewTodo => false,
@@ -1702,6 +1871,338 @@ impl State {
         self.save_error = None;
     }
 
+    // ----- undo/redo & history helpers ---------------------------------------
+
+    pub(crate) fn begin_change(&mut self) -> Store {
+        self.flush_undo_pending();
+        self.store.clone()
+    }
+
+    pub(crate) fn commit_change(&mut self, label: &str, before: Store) {
+        self.undo.record(label, &before, &self.store);
+    }
+
+    fn mark_text_undo(&mut self, before: Store, clock: f64) {
+        match &mut self.undo_pending {
+            Some(pending) => {
+                pending.due_clock = clock + 0.8;
+            }
+            None => {
+                self.undo_pending = Some(PendingUndo {
+                    label: "edit".to_string(),
+                    before,
+                    due_clock: clock + 0.8,
+                });
+            }
+        }
+    }
+
+    fn flush_undo_pending(&mut self) {
+        if let Some(pending) = self.undo_pending.take() {
+            self.undo
+                .record(pending.label, &pending.before, &self.store);
+        }
+    }
+
+    fn track_shared_undo(&mut self, clock: f64) {
+        let key = self.selected_shared.clone();
+        if key != self.shared_undo_key {
+            self.shared_undo.clear();
+            self.shared_redo.clear();
+            self.shared_undo_pending = None;
+            self.shared_last_draft = None;
+            self.shared_undo_key = key.clone();
+        }
+        let Some(current) = self
+            .shared
+            .draft
+            .as_ref()
+            .map(|d| (d.title.text.clone(), d.body.text.clone()))
+        else {
+            self.shared_last_draft = None;
+            self.shared_undo_pending = None;
+            return;
+        };
+        if let Some(last) = &self.shared_last_draft {
+            if last != &current {
+                if self.shared_page_can_edit() {
+                    if let Some((_, due)) = self.shared_undo_pending.as_mut() {
+                        *due = clock + 0.8;
+                    } else {
+                        self.shared_undo_pending = Some((last.clone(), clock + 0.8));
+                    }
+                }
+                self.shared_last_draft = Some(current);
+            }
+        } else {
+            self.shared_last_draft = Some(current);
+        }
+        if let Some((_, due)) = &self.shared_undo_pending
+            && clock >= *due
+        {
+            self.flush_shared_undo();
+        }
+    }
+
+    fn flush_shared_undo(&mut self) {
+        let Some((before, _)) = self.shared_undo_pending.take() else {
+            return;
+        };
+        let Some(current) = self
+            .shared
+            .draft
+            .as_ref()
+            .map(|d| (d.title.text.clone(), d.body.text.clone()))
+        else {
+            return;
+        };
+        if before != current {
+            self.shared_undo.push(before);
+            if self.shared_undo.len() > 40 {
+                self.shared_undo.remove(0);
+            }
+            self.shared_redo.clear();
+        }
+    }
+
+    fn apply_shared_draft_text(&mut self, title: &str, body: &str) {
+        if let Some(draft) = self.shared.draft.as_mut() {
+            if draft.title.text != title {
+                draft.title.replace_text(title.to_string());
+            }
+            if draft.body.text != body {
+                draft.body.replace_text(body.to_string());
+            }
+            let end = draft.body.text.len();
+            draft.body.set_selection(end, end);
+        }
+        self.shared_last_draft = Some((title.to_string(), body.to_string()));
+    }
+
+    /// Refreshes drafts and selection after undo/redo or a remote change replaced records.
+    fn refresh_after_store_change(&mut self) {
+        self.note_drafts
+            .retain(|id, _| self.store.note(*id).is_some_and(|note| !note.is_trashed()));
+        for note in self.store.notes.iter().filter(|n| !n.is_trashed()) {
+            match self.note_drafts.get_mut(&note.id) {
+                Some(draft) => {
+                    if draft.title.text != note.title {
+                        draft.title.replace_text(note.title.clone());
+                    }
+                    if draft.body.text != note.body {
+                        draft.body.replace_text(note.body.clone());
+                    }
+                }
+                None => {
+                    self.note_drafts.insert(note.id, NoteDraft::from_note(note));
+                }
+            }
+        }
+        if self
+            .selected_note
+            .is_some_and(|id| self.store.note(id).is_none_or(|note| note.is_trashed()))
+        {
+            self.selected_note = self.store.notes_in_sidebar_order().first().map(|n| n.id);
+            self.note_preview = true;
+            self.history_open = false;
+        }
+        if self.trash_open && self.store.trashed_notes().is_empty() {
+            self.trash_open = false;
+        }
+        if self
+            .todo_edit
+            .as_ref()
+            .is_some_and(|(id, _)| self.store.todo(*id).is_none())
+        {
+            self.todo_edit = None;
+        }
+        if self
+            .alarm_editor
+            .as_ref()
+            .and_then(|ed| ed.id)
+            .is_some_and(|id| self.store.alarm(id).is_none())
+        {
+            self.alarm_editor = None;
+        }
+        if let Some(editor) = &self.group_editor
+            && let Some(id) = editor.id
+            && self.store.group(editor.kind, id).is_none()
+        {
+            self.group_editor = None;
+        }
+        if self.group_picker.is_some_and(|pick| match pick {
+            GroupPick::Page(id) => self.store.note(id).is_none_or(|n| n.is_trashed()),
+            GroupPick::Todo(id) => self.store.todo(id).is_none(),
+            GroupPick::Alarm(id) => self.store.alarm(id).is_none(),
+            GroupPick::NewTodo => false,
+        }) {
+            self.group_picker = None;
+        }
+    }
+
+    pub fn undo_action(&mut self) {
+        if self.selected_shared.is_some() {
+            if !self.shared_page_can_edit() {
+                self.toast("This page is view-only");
+                return;
+            }
+            self.flush_shared_undo();
+            let Some(before) = self.shared_undo.pop() else {
+                self.toast("Nothing to undo");
+                return;
+            };
+            if let Some(current) = self
+                .shared
+                .draft
+                .as_ref()
+                .map(|d| (d.title.text.clone(), d.body.text.clone()))
+            {
+                self.shared_redo.push(current);
+            }
+            self.apply_shared_draft_text(&before.0, &before.1);
+            self.shared_undo_pending = None;
+            self.toast("Undid edit");
+            return;
+        }
+        self.flush_undo_pending();
+        match self.undo.undo(&mut self.store) {
+            Some(label) => {
+                self.refresh_after_store_change();
+                self.touch();
+                self.nudge_sync();
+                self.toast(format!("Undid {label}"));
+            }
+            None => self.toast("Nothing to undo"),
+        }
+    }
+
+    pub fn redo_action(&mut self) {
+        if self.selected_shared.is_some() {
+            if !self.shared_page_can_edit() {
+                self.toast("This page is view-only");
+                return;
+            }
+            self.flush_shared_undo();
+            let Some(after) = self.shared_redo.pop() else {
+                self.toast("Nothing to redo");
+                return;
+            };
+            if let Some(current) = self
+                .shared
+                .draft
+                .as_ref()
+                .map(|d| (d.title.text.clone(), d.body.text.clone()))
+            {
+                self.shared_undo.push(current);
+            }
+            self.apply_shared_draft_text(&after.0, &after.1);
+            self.shared_undo_pending = None;
+            self.toast("Redid edit");
+            return;
+        }
+        self.flush_undo_pending();
+        match self.undo.redo(&mut self.store) {
+            Some(label) => {
+                self.refresh_after_store_change();
+                self.touch();
+                self.nudge_sync();
+                self.toast(format!("Redid {label}"));
+            }
+            None => self.toast("Nothing to redo"),
+        }
+    }
+
+    /// Handles Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z and Ctrl+Y. Returns true when consumed.
+    pub fn handle_history_key(&mut self, ev: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+        if ev.mods.alt {
+            return false;
+        }
+        if ev.is_command('z') {
+            if ev.mods.shift {
+                self.redo_action();
+            } else {
+                self.undo_action();
+            }
+            return true;
+        }
+        if ev.is_command('y') && !ev.mods.shift {
+            self.redo_action();
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn record_history_note(
+        &mut self,
+        note: &Note,
+        now_ms: i64,
+        reason: &str,
+        force: bool,
+    ) {
+        if note.is_trashed() {
+            return;
+        }
+        let key = note.id.to_string();
+        let title = note.title.clone();
+        let body = note.body.clone();
+        self.history
+            .record(&key, &title, &body, now_ms, reason, force);
+    }
+
+    pub fn history_revisions(&self) -> Vec<PageRevision> {
+        let Some(id) = self.selected_note else {
+            return Vec::new();
+        };
+        self.history.revisions(&id.to_string())
+    }
+
+    pub fn restore_history_revision(&mut self, index: usize) {
+        let Some(id) = self.selected_note else {
+            return;
+        };
+        let Some(note) = self.store.note(id).cloned() else {
+            return;
+        };
+        let Some(revision) = self.history_revisions().get(index).cloned() else {
+            return;
+        };
+        let before = self.begin_change();
+        let now = self.now_ms();
+        self.record_history_note(&note, now, "restore", true);
+        if let Some(current) = self.store.note_mut(id) {
+            current.title = revision.title.clone();
+            current.body = revision.body.clone();
+            current.updated_ms = now;
+        }
+        if let Some(draft) = self.note_drafts.get_mut(&id) {
+            draft.title.replace_text(revision.title.clone());
+            draft.body.replace_text(revision.body.clone());
+        }
+        self.commit_change("restore version", before);
+        self.touch();
+        self.nudge_sync();
+        self.history_open = false;
+        if revision.reason == "trash" || revision.reason == "delete" {
+            // Restoring a pre-delete revision also brings a trashed page back.
+        }
+        self.toast("Version restored");
+    }
+
+    pub fn open_history(&mut self) {
+        if self.selected_note.is_some() || self.selected_shared.is_some() {
+            self.history_open = true;
+            self.history_selected = 0;
+        }
+    }
+
+    pub fn select_history_revision(&mut self, index: usize) {
+        self.history_selected = index;
+    }
+
+    pub fn close_history(&mut self) {
+        self.history_open = false;
+    }
+
     /// Writes the store immediately. Returns true on success.
     pub fn save_now(&mut self) -> bool {
         let Some(storage) = &self.storage else {
@@ -1732,7 +2233,12 @@ impl State {
         let now = self.fixture_now_ms.unwrap_or_else(|| tx.unix_ms());
         let mut changed = false;
 
-        if self.sync_drafts(now) {
+        if let Some(pending) = &self.undo_pending
+            && clock >= pending.due_clock
+        {
+            self.flush_undo_pending();
+        }
+        if self.sync_drafts(now, clock) {
             self.touch();
         }
         if self.sync_todo_edit() {
@@ -1754,6 +2260,16 @@ impl State {
             changed = true;
         }
         if self.poll_shared(clock, now, tx) {
+            changed = true;
+        }
+        self.track_shared_undo(clock);
+        if self.poll_todo_reminders(now, tx) {
+            changed = true;
+        }
+        if self.poll_attachments() {
+            changed = true;
+        }
+        if self.poll_social(clock, now, tx) {
             changed = true;
         }
         let tray_commands: Vec<TrayCommand> = self
@@ -1928,8 +2444,18 @@ impl State {
     }
 
     /// Copies draft edits into the store. Returns true when anything changed.
-    fn sync_drafts(&mut self, now: i64) -> bool {
+    fn sync_drafts(&mut self, now: i64, clock: f64) -> bool {
         let mut changed = false;
+        let any_diff = self.note_drafts.iter().any(|(id, draft)| {
+            self.store
+                .note(*id)
+                .is_some_and(|n| n.title != draft.title.text || n.body != draft.body.text)
+        });
+        let undo_before = if any_diff {
+            Some(self.store.clone())
+        } else {
+            None
+        };
         let ids: Vec<u64> = self.note_drafts.keys().copied().collect();
         for id in ids {
             let Some(note) = self.store.note_mut(id) else {
@@ -1950,6 +2476,40 @@ impl State {
                 }
                 note.updated_ms = now;
                 changed = true;
+            }
+        }
+        if changed {
+            if let Some(before) = undo_before.as_ref() {
+                if let Some(pending) = self.undo_pending.as_mut() {
+                    pending.due_clock = clock + 0.8;
+                } else {
+                    self.mark_text_undo(before.clone(), clock);
+                }
+            }
+            // Capture the pre-change text as an automatic history revision (throttled per page).
+            let now_ms = now;
+            let snapshots: Vec<(u64, String, String)> = self
+                .note_drafts
+                .keys()
+                .filter_map(|id| {
+                    let id = *id;
+                    let note = self.store.note(id)?;
+                    if note.is_trashed() {
+                        return None;
+                    }
+                    let after = self.store.note(id)?.clone();
+                    let before = undo_before.as_ref()?.note(id)?.clone();
+                    if before.title != after.title || before.body != after.body {
+                        Some((id, before.title, before.body))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (id, title, body) in snapshots {
+                let key = id.to_string();
+                self.history
+                    .record(&key, &title, &body, now_ms, "auto", false);
             }
         }
         changed
@@ -1983,7 +2543,11 @@ impl State {
             self.sidebar_drop = None;
             self.shared.people_open = false;
             self.format_shortcuts_open = false;
+            self.note_menu_open = false;
+            self.social.comments_open = false;
+            self.social.notifications_open = false;
             self.todo_edit = None;
+            self.todo_schedule = None;
             self.alarm_editor = None;
             self.group_editor = None;
             self.group_picker = None;
@@ -2001,6 +2565,10 @@ impl State {
     }
 
     // ----- notes -------------------------------------------------------------
+
+    pub fn active_note_count(&self) -> usize {
+        self.store.notes.iter().filter(|n| !n.is_trashed()).count()
+    }
 
     pub fn visible_notes(&self) -> Vec<&Note> {
         let needle = self.note_search.text.trim().to_lowercase();
@@ -2040,6 +2608,9 @@ impl State {
         self.format_shortcuts_open = false;
         self.selected_note = Some(id);
         self.section = Section::Notes;
+        self.trash_open = false;
+        self.history_open = false;
+        self.note_menu_open = false;
         // Existing pages open in the formatted Preview; Edit is one click (or Ctrl+Shift+P) away.
         self.note_preview = true;
         self.alarm_editor = None;
@@ -2050,6 +2621,7 @@ impl State {
     }
 
     pub fn new_note(&mut self, tx: &mut Tx) {
+        let before = self.begin_change();
         let now = self.now_ms();
         let id = self.store.add_note(now, "", "");
         self.note_drafts.insert(
@@ -2067,6 +2639,8 @@ impl State {
         self.alarm_editor = None;
         self.group_editor = None;
         self.group_picker = None;
+        self.trash_open = false;
+        self.commit_change("create page", before);
         self.touch();
         tx.focus("note-title", false);
         tx.announce("New page created", LiveRegion::Polite);
@@ -2079,6 +2653,7 @@ impl State {
         let Some(group_name) = self.store.page_group(group_id).map(|g| g.name.clone()) else {
             return;
         };
+        let before = self.begin_change();
         let now = self.now_ms();
         let id = self.store.add_note(now, "", "");
         self.store.move_note_to_group(id, Some(group_id));
@@ -2098,6 +2673,8 @@ impl State {
         self.alarm_editor = None;
         self.group_editor = None;
         self.group_picker = None;
+        self.trash_open = false;
+        self.commit_change("create page", before);
         self.touch();
         tx.focus("note-title", false);
         tx.announce(
@@ -2108,7 +2685,9 @@ impl State {
 
     /// Moves a page up (-1) or down (+1) within its group's visible order.
     pub fn move_note(&mut self, id: u64, delta: i32) {
+        let before = self.begin_change();
         if self.store.move_note_in_group(id, delta) {
+            self.commit_change("move page", before);
             self.touch();
         }
     }
@@ -2119,7 +2698,9 @@ impl State {
     }
 
     pub fn move_group_of(&mut self, kind: GroupKind, id: u64, delta: i32) {
+        let before = self.begin_change();
         if self.store.move_group(kind, id, delta) {
+            self.commit_change("move group", before);
             self.touch();
         }
     }
@@ -2194,16 +2775,18 @@ impl State {
     /// Commits a drag-and-drop reorder or cross-group page move.
     pub fn drop_sidebar_item(&mut self, drag: SidebarDrag, target: SidebarDrag, after: bool) {
         self.finish_sidebar_drag();
+        let before = self.begin_change();
+        let mut changed = false;
         match (drag, target) {
             (SidebarDrag::Page(note), SidebarDrag::Page(target_note)) => {
                 if self.store.reorder_note_relative(note, target_note, after) {
-                    self.touch();
+                    changed = true;
                 }
             }
             (SidebarDrag::Page(note), SidebarDrag::Group(group)) => {
                 if self.store.move_note_to_group_end(note, Some(group)) {
                     self.store.set_page_group_collapsed(group, false);
-                    self.touch();
+                    changed = true;
                 }
             }
             (SidebarDrag::Group(group), SidebarDrag::Group(target_group))
@@ -2211,9 +2794,13 @@ impl State {
                     .store
                     .reorder_page_group_relative(group, target_group, after) =>
             {
-                self.touch();
+                changed = true;
             }
             _ => {}
+        }
+        if changed {
+            self.commit_change("rearrange sidebar", before);
+            self.touch();
         }
     }
 
@@ -2288,6 +2875,7 @@ impl State {
         let editing_id = editor.id;
         let assign = editor.assign;
         let kind = editor.kind;
+        let before = self.begin_change();
         match editing_id {
             Some(id) => {
                 if self.store.rename_group(kind, id, &name) {
@@ -2317,6 +2905,14 @@ impl State {
                 self.toast(format!("Group '{name}' created"));
             }
         }
+        self.commit_change(
+            if editing_id.is_some() {
+                "rename group"
+            } else {
+                "create group"
+            },
+            before,
+        );
         self.group_editor = None;
         self.group_picker = None;
         true
@@ -2330,6 +2926,7 @@ impl State {
         let Some(name) = self.store.group(kind, id).map(|g| g.name.clone()) else {
             return;
         };
+        let before = self.begin_change();
         if self.store.delete_group(kind, id) {
             if kind == GroupKind::Pages && self.sidebar_arrange == Some(ArrangeItem::Group(id)) {
                 self.sidebar_arrange = None;
@@ -2356,6 +2953,7 @@ impl State {
                     }
                 }
             }
+            self.commit_change("delete group", before);
             self.touch();
             self.nudge_sync();
             self.toast(format!("Group '{name}' deleted · {} kept", kind.plural()));
@@ -2388,9 +2986,12 @@ impl State {
         };
         let kind = target.kind();
         let group = group.filter(|id| self.store.group(kind, *id).is_some());
+        let before = self.begin_change();
+        let mut store_changed = false;
         match target {
             GroupPick::Page(note_id) => {
                 if self.store.move_note_to_group(note_id, group) {
+                    store_changed = true;
                     self.touch();
                     let message = match group.and_then(|id| self.store.page_group(id)) {
                         Some(group) => format!("Moved to '{}'", group.name),
@@ -2401,6 +3002,7 @@ impl State {
             }
             GroupPick::Todo(todo_id) => {
                 if self.store.move_todo_to_group(todo_id, group) {
+                    store_changed = true;
                     if let Some(gid) = group {
                         self.store.set_group_collapsed(GroupKind::Todos, gid, false);
                     }
@@ -2415,6 +3017,7 @@ impl State {
             }
             GroupPick::Alarm(alarm_id) => {
                 if self.store.move_alarm_to_group(alarm_id, group) {
+                    store_changed = true;
                     if let Some(gid) = group {
                         self.store
                             .set_group_collapsed(GroupKind::Alarms, gid, false);
@@ -2430,8 +3033,10 @@ impl State {
             }
             GroupPick::NewTodo => {
                 self.todo_new_group = group;
-                if let Some(gid) = group {
-                    self.store.set_group_collapsed(GroupKind::Todos, gid, false);
+                if let Some(gid) = group
+                    && self.store.set_group_collapsed(GroupKind::Todos, gid, false)
+                {
+                    store_changed = true;
                 }
                 tx.focus("todo-input", false);
                 let message = match group.and_then(|id| self.store.group(GroupKind::Todos, id)) {
@@ -2440,6 +3045,9 @@ impl State {
                 };
                 self.toast(message);
             }
+        }
+        if store_changed {
+            self.commit_change("move to group", before);
         }
     }
 
@@ -2451,33 +3059,160 @@ impl State {
         self.open_new_group_of(target.kind(), Some(target), tx);
     }
 
+    /// Moves a page to Trash (recoverable for 30 days), with Undo support.
     pub fn delete_note(&mut self, id: u64) {
-        let Some(removed) = self.store.delete_note(id) else {
+        let Some(note) = self.store.note(id).cloned() else {
             return;
         };
+        if note.is_trashed() {
+            return;
+        }
+        let before = self.begin_change();
+        let now = self.now_ms();
+        let title = if note.title.trim().is_empty() {
+            "Untitled".to_string()
+        } else {
+            note.title.clone()
+        };
+        self.record_history_note(&note, now, "trash", true);
+        let by = self.sync.data.session.as_ref().map(|s| s.user.name.clone());
+        self.store.trash_note(id, now, by.as_deref());
         self.note_drafts.remove(&id);
         if self.sidebar_arrange == Some(ArrangeItem::Page(id)) {
             self.sidebar_arrange = None;
         }
         if self.selected_note == Some(id) {
             self.selected_note = self.store.notes_in_sidebar_order().first().map(|n| n.id);
+            self.note_preview = true;
+            self.history_open = false;
         }
+        self.commit_change("move to trash", before);
         self.touch();
         self.nudge_sync();
-        let title = if removed.title.trim().is_empty() {
-            "Untitled".to_string()
-        } else {
-            removed.title
+        self.toast(format!("Moved \"{title}\" to Trash"));
+    }
+
+    pub fn open_trash(&mut self) {
+        self.section = Section::Notes;
+        self.trash_open = true;
+        self.history_open = false;
+        self.trash_confirm = None;
+        self.leave_shared_page();
+        self.sidebar_arrange = None;
+        self.note_search.replace_text("");
+    }
+
+    pub fn close_trash(&mut self) {
+        self.trash_open = false;
+    }
+
+    pub fn restore_note(&mut self, id: u64) {
+        let Some(note) = self.store.note(id).cloned() else {
+            return;
         };
-        self.toast(format!("Deleted \"{title}\""));
+        if !note.is_trashed() {
+            return;
+        }
+        let before = self.begin_change();
+        let now = self.now_ms();
+        if self.store.restore_note(id, now) {
+            self.ensure_draft(id);
+            self.commit_change("restore from trash", before);
+            self.touch();
+            self.nudge_sync();
+            let title = if note.title.trim().is_empty() {
+                "Untitled".to_string()
+            } else {
+                note.title.clone()
+            };
+            if self.trash_open && self.store.trashed_notes().is_empty() {
+                self.trash_open = false;
+                self.selected_note = Some(id);
+            }
+            self.toast(format!("Restored \"{title}\""));
+        }
+    }
+
+    pub fn ask_delete_forever(&mut self, id: u64) {
+        if self.store.note(id).is_some_and(|note| note.is_trashed()) {
+            self.trash_confirm = Some(TrashConfirm::Note(id));
+        }
+    }
+
+    pub fn ask_empty_trash(&mut self) {
+        if self.store.trashed_count() > 0 {
+            self.trash_confirm = Some(TrashConfirm::Empty);
+        }
+    }
+
+    pub fn cancel_trash_confirm(&mut self) {
+        self.trash_confirm = None;
+    }
+
+    pub fn confirm_trash_action(&mut self) {
+        let Some(confirm) = self.trash_confirm.take() else {
+            return;
+        };
+        let before = self.begin_change();
+        let now = self.now_ms();
+        match confirm {
+            TrashConfirm::Note(id) => {
+                let title = self
+                    .store
+                    .note(id)
+                    .map(|n| {
+                        if n.title.trim().is_empty() {
+                            "Untitled".to_string()
+                        } else {
+                            n.title.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| "Untitled".to_string());
+                if self.store.delete_note(id).is_some() {
+                    self.note_drafts.remove(&id);
+                    self.commit_change("delete forever", before);
+                    self.touch();
+                    self.nudge_sync();
+                    if self.trash_open && self.store.trashed_notes().is_empty() {
+                        self.trash_open = false;
+                    }
+                    self.toast(format!("Deleted \"{title}\" forever"));
+                }
+            }
+            TrashConfirm::Empty => {
+                let count = self.store.trashed_count();
+                let removed_ids: Vec<u64> = self
+                    .store
+                    .notes
+                    .iter()
+                    .filter(|n| n.is_trashed())
+                    .map(|n| n.id)
+                    .collect();
+                self.store.empty_trash();
+                for id in removed_ids {
+                    self.note_drafts.remove(&id);
+                }
+                self.commit_change("empty trash", before);
+                self.touch();
+                self.nudge_sync();
+                self.trash_open = false;
+                let _ = now;
+                self.toast(format!(
+                    "Deleted {count} {} forever",
+                    if count == 1 { "page" } else { "pages" }
+                ));
+            }
+        }
     }
 
     pub fn toggle_pin(&mut self, id: u64) {
+        let before = self.begin_change();
         let Some(note) = self.store.note_mut(id) else {
             return;
         };
         note.pinned = !note.pinned;
         let pinned = note.pinned;
+        self.commit_change(if pinned { "pin page" } else { "unpin page" }, before);
         self.touch();
         self.toast(if pinned {
             "Page pinned"
@@ -2538,6 +3273,9 @@ impl State {
     /// Key handler mounted on the body editor: catches the formatting shortcuts before the
     /// text field treats Ctrl+B/I/E as caret movement/editing, plus Ctrl+Shift+P for Preview.
     pub fn handle_editor_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if self.handle_history_key(ev, tx) {
+            return true;
+        }
         if ev.is_command('p') && ev.mods.shift && !ev.mods.alt {
             self.set_note_preview(true, tx);
             return true;
@@ -2547,6 +3285,1006 @@ impl State {
         };
         self.apply_format(action, tx);
         true
+    }
+
+    // ----- attachments, import/export ----------------------------------------
+
+    fn attachments_dir(&self) -> Option<PathBuf> {
+        self.storage
+            .as_ref()
+            .map(|st| attachments::dir(st.data_dir()))
+    }
+
+    fn store_attachment_bytes(&mut self, meta: &AttachmentMeta, bytes: &[u8]) {
+        if let Some(dir) = self.attachments_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            let path = dir.join(&meta.sha256);
+            if !path.exists() {
+                let _ = std::fs::write(&path, bytes);
+            }
+        } else {
+            self.memory_attachments
+                .insert(meta.id.clone(), bytes.to_vec());
+        }
+    }
+
+    fn attachment_bytes(&self, meta: &AttachmentMeta) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.memory_attachments.get(&meta.id) {
+            return Some(bytes.clone());
+        }
+        let dir = self.attachments_dir()?;
+        std::fs::read(dir.join(&meta.sha256)).ok()
+    }
+
+    fn data_dir(&self) -> Option<PathBuf> {
+        self.storage.as_ref().map(|st| st.data_dir().to_path_buf())
+    }
+
+    pub fn attach_paths(&mut self, paths: &[PathBuf]) {
+        let mut inserted = 0usize;
+        let mut last_error: Option<String> = None;
+        for path in paths {
+            let Ok(bytes) = std::fs::read(path) else {
+                last_error = Some(format!("Couldn't read {}", path.display()));
+                continue;
+            };
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let mime = attachments::mime_from_name(&name);
+            match self.insert_attachment(&name, mime, &bytes) {
+                Ok(true) => inserted += 1,
+                Ok(false) => {}
+                Err(err) => last_error = Some(err),
+            }
+        }
+        if let Some(err) = last_error {
+            self.toast(err);
+        } else if inserted > 1 {
+            self.toast(format!("Inserted {inserted} attachments"));
+        }
+    }
+
+    pub fn attach_handles(&mut self, handles: &[rune::FileHandle]) {
+        let mut inserted = 0usize;
+        let mut last_error: Option<String> = None;
+        for handle in handles {
+            let name = handle.name().to_string();
+            match handle.read_bytes() {
+                Ok(bytes) => {
+                    let mime = attachments::mime_from_name(&name);
+                    match self.insert_attachment(&name, mime, &bytes) {
+                        Ok(true) => inserted += 1,
+                        Ok(false) => {}
+                        Err(err) => last_error = Some(err),
+                    }
+                }
+                Err(_) => last_error = Some(format!("Couldn't read {name}")),
+            }
+        }
+        if let Some(err) = last_error {
+            self.toast(err);
+        } else if inserted > 1 {
+            self.toast(format!("Inserted {inserted} attachments"));
+        }
+    }
+
+    /// Inserts attachment bytes into the currently open page. Returns Ok(false) when there is no
+    /// editable page (for example a read-only shared page).
+    fn insert_attachment(&mut self, name: &str, mime: &str, bytes: &[u8]) -> Result<bool, String> {
+        let has_local = self
+            .selected_note
+            .and_then(|id| self.store.note(id))
+            .is_some_and(|n| !n.is_trashed());
+        let has_shared = self.selected_shared.is_some();
+        if !has_local && !has_shared {
+            return Ok(false);
+        }
+        if has_shared && !self.shared_page_can_edit() {
+            self.toast("This page is view-only");
+            return Ok(false);
+        }
+        let data_dir = self.data_dir();
+        let now = self.now_ms();
+        let meta =
+            attachments::ingest(&mut self.store, data_dir.as_deref(), name, mime, bytes, now)?;
+        if data_dir.is_none() {
+            self.memory_attachments
+                .insert(meta.id.clone(), bytes.to_vec());
+        } else {
+            self.store_attachment_bytes(&meta, bytes);
+        }
+        let alt = attachments::alt_text(&meta);
+        let snippet = format!("![{alt}](sol-attachment://{})", meta.id);
+        if !self.insert_body_snippet(&snippet) {
+            return Ok(false);
+        }
+        self.attempted_images.remove(&meta.id);
+        let _ = self.poll_attachments();
+        self.toast(format!("Inserted \"{}\"", meta.name));
+        Ok(true)
+    }
+
+    fn insert_body_snippet(&mut self, snippet: &str) -> bool {
+        if let Some(key) = self.selected_shared.clone() {
+            if !self.shared_page_can_edit() {
+                self.toast("This page is view-only");
+                return false;
+            }
+            if self.shared.draft.is_none() {
+                return false;
+            }
+            let preview = self.note_preview;
+            let Some(draft) = self.shared.draft.as_mut() else {
+                return false;
+            };
+            let text = draft.body.text.clone();
+            let (start, end) = if preview {
+                (text.len(), text.len())
+            } else {
+                draft.body.range()
+            };
+            let prefix = if start > 0 && !text[..start].ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            let insertion = format!("{prefix}{snippet}\n");
+            let mut new_text = String::with_capacity(text.len() + insertion.len());
+            new_text.push_str(&text[..start]);
+            new_text.push_str(&insertion);
+            new_text.push_str(&text[end..]);
+            let caret = start + insertion.len();
+            draft.body.replace_text(new_text);
+            draft.body.set_selection(caret, caret);
+            let _ = key;
+            true
+        } else if let Some(id) = self.selected_note {
+            if self.store.note(id).is_none_or(|n| n.is_trashed()) {
+                return false;
+            }
+            let preview = self.note_preview;
+            let Some(draft) = self.note_drafts.get_mut(&id) else {
+                return false;
+            };
+            let text = draft.body.text.clone();
+            let (start, end) = if preview {
+                (text.len(), text.len())
+            } else {
+                draft.body.range()
+            };
+            let prefix = if start > 0 && !text[..start].ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            let insertion = format!("{prefix}{snippet}\n");
+            let mut new_text = String::with_capacity(text.len() + insertion.len());
+            new_text.push_str(&text[..start]);
+            new_text.push_str(&insertion);
+            new_text.push_str(&text[end..]);
+            let caret = start + insertion.len();
+            draft.body.replace_text(new_text);
+            draft.body.set_selection(caret, caret);
+            self.touch();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn poll_attachments(&mut self) -> bool {
+        let mut changed = false;
+        let received = self.attachment_rx.as_ref().map(|rx| match rx.try_recv() {
+            Ok(event) => Ok(event),
+            Err(TryRecvError::Empty) => Err(false),
+            Err(TryRecvError::Disconnected) => Err(true),
+        });
+        match received {
+            Some(Ok(AttachmentEvent::Uploaded {
+                attachment_id,
+                result,
+            })) => {
+                self.attachment_uploading.remove(&attachment_id);
+                match result {
+                    Ok(remote_id) => {
+                        if let Some(meta) = self.store.attachments.get_mut(&attachment_id) {
+                            meta.remote_id = Some(remote_id);
+                        }
+                        self.touch();
+                        changed = true;
+                    }
+                    Err(err) => self.toast(format!("Couldn't sync attachment: {err}")),
+                }
+            }
+            Some(Ok(AttachmentEvent::Downloaded {
+                attachment_id,
+                result,
+            })) => {
+                self.attachment_downloading.remove(&attachment_id);
+                if let Ok(remote) = result {
+                    let now = self.now_ms();
+                    let bytes = remote.bytes;
+                    let sha = attachments::sha256_hex(&bytes);
+                    let meta = AttachmentMeta {
+                        id: attachment_id.clone(),
+                        name: remote.name.unwrap_or_else(|| {
+                            format!(
+                                "attachment-{}",
+                                &attachment_id[..attachment_id.len().min(6)]
+                            )
+                        }),
+                        mime: remote.mime,
+                        size: bytes.len() as u64,
+                        sha256: sha,
+                        created_ms: now,
+                        remote_id: Some(attachment_id.clone()),
+                        remote_owner_user_id: None,
+                        remote_page_id: None,
+                    };
+                    self.store_attachment_bytes(&meta, &bytes);
+                    self.store.attachments.insert(attachment_id, meta);
+                    self.attempted_images.clear();
+                    self.touch();
+                    changed = true;
+                }
+            }
+            Some(Err(true)) => {
+                self.attachment_rx = None;
+                self.attachment_uploading.clear();
+                self.attachment_downloading.clear();
+            }
+            _ => {}
+        }
+
+        // Decode local images for Preview.
+        let mut pending_images: Vec<String> = Vec::new();
+        let referenced = attachments::referenced_ids(&self.store);
+        for id in referenced {
+            if self.attachment_images.contains_key(&id) || self.attempted_images.contains(&id) {
+                continue;
+            }
+            let Some(meta) = self.store.attachments.get(&id) else {
+                continue;
+            };
+            if !attachments::is_image_mime(&meta.mime) {
+                self.attempted_images.insert(id);
+                continue;
+            }
+            let Some(bytes) = self.attachment_bytes(meta) else {
+                continue;
+            };
+            if self.image_cache.is_none() {
+                continue;
+            }
+            let bytes_arc: std::sync::Arc<[u8]> = bytes.into();
+            if let Some(cache) = &self.image_cache {
+                let image = cache.load(bytes_arc);
+                let _ = image.wait();
+                self.attachment_images.insert(id.clone(), image);
+                self.attempted_images.insert(id);
+                changed = true;
+            } else {
+                pending_images.push(id);
+            }
+        }
+        let _ = pending_images;
+
+        // Queue uploads for local attachments referenced by synced pages.
+        let Some(session) = self.sync.data.session.clone() else {
+            return changed;
+        };
+        let base_url = self.sync_base_url();
+        let owner_id = session.user.id;
+        let token = session.token.clone();
+        let workspace = self.sync.data.workspace.clone();
+        let mut uploads: Vec<(String, String, String, String, Vec<u8>)> = Vec::new();
+        for note in self.store.notes.iter().filter(|n| !n.is_trashed()) {
+            let Some(page_remote) =
+                sync::mapped_remote_id(&workspace, sync::SyncKind::Note, note.id)
+            else {
+                continue;
+            };
+            let mut ids = std::collections::HashSet::new();
+            attachments::collect_refs(&note.body, &mut ids);
+            for id in ids {
+                if self.attachment_uploading.contains(&id) {
+                    continue;
+                }
+                let Some(meta) = self.store.attachments.get(&id) else {
+                    continue;
+                };
+                if meta.remote_id.is_some() {
+                    continue;
+                }
+                let Some(bytes) = self.attachment_bytes(meta) else {
+                    continue;
+                };
+                uploads.push((
+                    meta.id.clone(),
+                    page_remote.clone(),
+                    meta.name.clone(),
+                    meta.mime.clone(),
+                    bytes,
+                ));
+            }
+        }
+        if uploads.is_empty() {
+            return changed;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.attachment_rx = Some(receiver);
+        let waker = self.waker.clone();
+        let base_url_clone = base_url.clone();
+        let token_clone = token.clone();
+        for (id, page_id, name, mime, bytes) in uploads.into_iter().take(4) {
+            self.attachment_uploading.insert(id.clone());
+            let sender = sender.clone();
+            let base = base_url_clone.clone();
+            let tok = token_clone.clone();
+            let waker = waker.clone();
+            std::thread::spawn(move || {
+                let result = sync::upload_attachment_request(
+                    &base, &tok, &id, owner_id, &page_id, &name, &mime, &bytes,
+                );
+                let _ = sender.send(AttachmentEvent::Uploaded {
+                    attachment_id: id,
+                    result,
+                });
+                if let Some(wake) = waker {
+                    wake();
+                }
+            });
+        }
+        let _ = (base_url, token, owner_id);
+
+        // Queue downloads for images/files referenced by the open shared page.
+        if let Some(key) = self.selected_shared.clone()
+            && let Some(session) = self.sync.data.session.clone()
+        {
+            let body = self
+                .shared
+                .draft
+                .as_ref()
+                .map(|d| d.body.text.clone())
+                .unwrap_or_default();
+            let mut ids = std::collections::HashSet::new();
+            attachments::collect_refs(&body, &mut ids);
+            let mut downloads: Vec<String> = Vec::new();
+            for id in ids {
+                if self.store.attachments.contains_key(&id)
+                    || self.attachment_downloading.contains(&id)
+                {
+                    continue;
+                }
+                downloads.push(id);
+            }
+            if !downloads.is_empty() {
+                let (sender, receiver) = mpsc::channel();
+                self.attachment_rx = Some(receiver);
+                let waker = self.waker.clone();
+                for id in downloads.into_iter().take(4) {
+                    self.attachment_downloading.insert(id.clone());
+                    let sender = sender.clone();
+                    let base = self.sync_base_url();
+                    let tok = session.token.clone();
+                    let owner = key.owner_user_id;
+                    let page = key.page_id.clone();
+                    let waker = waker.clone();
+                    std::thread::spawn(move || {
+                        let result =
+                            sync::download_attachment_request(&base, &tok, &id, owner, &page);
+                        let _ = sender.send(AttachmentEvent::Downloaded {
+                            attachment_id: id,
+                            result,
+                        });
+                        if let Some(wake) = waker {
+                            wake();
+                        }
+                    });
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn open_note_menu(&mut self) {
+        self.note_menu_open = true;
+    }
+
+    pub fn close_note_menu(&mut self) {
+        self.note_menu_open = false;
+    }
+
+    pub fn copy_current_markdown(&mut self, tx: &mut Tx) {
+        let Some(note) = self.export_note_snapshot() else {
+            return;
+        };
+        let dir = self.data_dir();
+        let (md, _assets) = transfer::export_note_bundle(&self.store, dir.as_deref(), &note);
+        tx.copy(&md);
+        self.note_menu_open = false;
+        self.toast("Markdown copied");
+    }
+
+    fn export_note_snapshot(&self) -> Option<Note> {
+        if self.selected_shared.is_some() {
+            let key = self.selected_shared.as_ref()?;
+            let page = self.shared_page()?;
+            let (title, body) = self
+                .shared
+                .draft
+                .as_ref()
+                .map(|d| (d.title.text.clone(), d.body.text.clone()))
+                .unwrap_or_else(|| (page.title.clone(), page.body.clone()));
+            let _ = key;
+            return Some(Note {
+                id: 0,
+                title,
+                body,
+                pinned: page.pinned,
+                created_ms: page.created_ms,
+                updated_ms: page.updated_ms,
+                group_id: None,
+                order: page.order,
+                trashed_ms: None,
+                trashed_by: None,
+            });
+        }
+        let id = self.selected_note?;
+        let note = self.store.note(id)?;
+        (!note.is_trashed()).then(|| note.clone())
+    }
+
+    pub fn export_bytes(&self, kind: ExportKind) -> Option<(String, Vec<u8>)> {
+        let now = self.now_ms();
+        let dir = self.data_dir();
+        match kind {
+            ExportKind::AllZip => {
+                let bytes = transfer::export_all_zip(&self.store, dir.as_deref(), now);
+                let stamp = chrono::Local
+                    .timestamp_millis_opt(now)
+                    .earliest()
+                    .map(|dt| dt.format("%Y%m%d-%H%M%S").to_string())
+                    .unwrap_or_else(|| "export".into());
+                Some((format!("sol-export-{stamp}.zip"), bytes))
+            }
+            ExportKind::Markdown => {
+                let note = self.export_note_snapshot()?;
+                let (md, _assets) =
+                    transfer::export_note_bundle(&self.store, dir.as_deref(), &note);
+                let slug = transfer::slug(&note.title);
+                Some((format!("{slug}.md"), md.into_bytes()))
+            }
+            ExportKind::BundleZip => {
+                let note = self.export_note_snapshot()?;
+                let bytes = transfer::export_note_zip(&self.store, dir.as_deref(), &note);
+                Some((format!("{}.zip", transfer::slug(&note.title)), bytes))
+            }
+            ExportKind::Pdf => {
+                let note = self.export_note_snapshot()?;
+                let bytes = pdf::render_pdf(&note.title, &note.body);
+                Some((pdf::pdf_filename(&note.title), bytes))
+            }
+        }
+    }
+
+    pub fn export_current(&mut self, kind: ExportKind, tx: &mut Tx) {
+        self.note_menu_open = false;
+        let Some((filename, bytes)) = self.export_bytes(kind) else {
+            self.toast("Open a page to export");
+            return;
+        };
+        if self.realtime() {
+            let ext = filename.rsplit('.').next().unwrap_or("").to_string();
+            let label = match kind {
+                ExportKind::Markdown => "Markdown",
+                ExportKind::BundleZip => "Page bundle",
+                ExportKind::Pdf => "PDF",
+                ExportKind::AllZip => "Workspace export",
+            };
+            let opts = rune::FileDialogOptions {
+                title: "Export from Sol".into(),
+                file_name: Some(filename.clone()),
+                filters: vec![(label.to_string(), vec![ext])],
+                ..Default::default()
+            };
+            let bytes_for_cb = bytes.clone();
+            let fallback_bytes = bytes;
+            let fallback_name = filename.clone();
+            tx.pick_save_file(opts, move |s: &mut State, res, _| match res {
+                Ok(Some(handle)) => match handle.write_bytes(&bytes_for_cb) {
+                    Ok(()) => s.toast(format!("Exported {}", handle.name())),
+                    Err(err) => s.toast(format!("Couldn't save export: {err}")),
+                },
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = s.write_export_fallback(&fallback_name, &fallback_bytes);
+                }
+            });
+        } else {
+            let _ = self.write_export_fallback(&filename, &bytes);
+        }
+    }
+
+    pub fn write_export_fallback(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf, String> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        let dir = home
+            .map(|h| h.join("Documents").join("Sol Exports"))
+            .unwrap_or_else(|| std::env::temp_dir().join("Sol Exports"));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create export folder: {e}"))?;
+        let path = dir.join(filename);
+        std::fs::write(&path, bytes).map_err(|e| format!("Couldn't write export: {e}"))?;
+        self.toast(format!("Exported to {}", path.display()));
+        Ok(path)
+    }
+
+    pub fn export_current_to_path(
+        &mut self,
+        kind: ExportKind,
+        path: &PathBuf,
+    ) -> Result<(), String> {
+        let (_, bytes) = self
+            .export_bytes(kind)
+            .ok_or_else(|| "Open a page to export".to_string())?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, bytes).map_err(|e| format!("Couldn't write export: {e}"))
+    }
+
+    pub fn import_markdown_sources(
+        &mut self,
+        sources: Vec<transfer::ImportSource>,
+    ) -> transfer::ImportResult {
+        if sources.is_empty() {
+            return transfer::ImportResult::default();
+        }
+        let before = self.begin_change();
+        let before_ids: std::collections::HashSet<u64> =
+            self.store.notes.iter().map(|n| n.id).collect();
+        let now = self.now_ms();
+        let data_dir = self.data_dir();
+        let result = transfer::import_sources(&mut self.store, data_dir.as_deref(), now, sources);
+        if result.imported > 0 {
+            self.commit_change("import markdown", before);
+            let new_ids: Vec<u64> = self
+                .store
+                .notes
+                .iter()
+                .filter(|n| !before_ids.contains(&n.id))
+                .map(|n| n.id)
+                .collect();
+            for note in self.store.notes.iter().filter(|n| new_ids.contains(&n.id)) {
+                let key = note.id.to_string();
+                let title = note.title.clone();
+                let body = note.body.clone();
+                self.history
+                    .record(&key, &title, &body, now, "import", true);
+                self.note_drafts
+                    .entry(note.id)
+                    .or_insert_with(|| NoteDraft::from_note(note));
+            }
+            if let Some(id) = result.first_note_id {
+                self.selected_note = Some(id);
+                self.selected_shared = None;
+                self.section = Section::Notes;
+                self.trash_open = false;
+                self.note_preview = true;
+                self.history_open = false;
+            }
+            self.touch();
+            self.nudge_sync();
+            self.toast(format!(
+                "Imported {} {}{}",
+                result.imported,
+                if result.imported == 1 {
+                    "page"
+                } else {
+                    "pages"
+                },
+                if result.attachments > 0 {
+                    format!(" and {} images", result.attachments)
+                } else {
+                    String::new()
+                }
+            ));
+        } else {
+            self.toast("Nothing to import — choose Markdown or a Sol export ZIP");
+        }
+        result
+    }
+
+    pub fn import_markdown_handles(&mut self, handles: &[rune::FileHandle]) {
+        let mut sources = Vec::new();
+        for handle in handles {
+            let name = handle.name().to_string();
+            let base_dir = handle
+                .path()
+                .and_then(|p| p.parent().map(|parent| parent.to_path_buf()));
+            if let Ok(bytes) = handle.read_bytes() {
+                sources.push(transfer::ImportSource {
+                    name,
+                    base_dir,
+                    bytes,
+                });
+            }
+        }
+        self.import_markdown_sources(sources);
+    }
+
+    // ----- to-do scheduling & reminders --------------------------------------
+
+    fn poll_todo_reminders(&mut self, now: i64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if self.store.settings.todo_reminders {
+            let due: Vec<(u64, i64)> = reminders::due_reminders(&self.store.todos, now)
+                .into_iter()
+                .filter_map(|todo| todo.remind_ms.map(|at| (todo.id, at)))
+                .collect();
+            if !due.is_empty() {
+                let mut first: Option<(u64, String, Priority)> = None;
+                for (id, at) in &due {
+                    if let Some(todo) = self.store.todo_mut(*id) {
+                        todo.reminded_for_ms = Some(*at);
+                    }
+                    if first.is_none()
+                        && let Some(todo) = self.store.todo(*id)
+                    {
+                        first = Some((todo.id, todo.title.clone(), todo.priority));
+                    }
+                }
+                changed = true;
+                self.touch();
+                if due.len() == 1
+                    && let Some((id, title, priority)) = first
+                {
+                    let title_label = if title.trim().is_empty() {
+                        "To-do".to_string()
+                    } else {
+                        title.clone()
+                    };
+                    let when = self
+                        .store
+                        .todo(id)
+                        .and_then(|todo| todo.due_ms)
+                        .map(|due_ms| format_due(due_ms, now))
+                        .unwrap_or_else(|| "now".to_string());
+                    self.toast(format!("Reminder: {title_label}"));
+                    if self.realtime() {
+                        tray::show_todo_notification(
+                            id,
+                            &format!("To-do reminder · {title_label}"),
+                            &format!("{} priority · due {when}", priority.label()),
+                        );
+                    }
+                } else {
+                    let count = due.len();
+                    self.toast(format!("{count} to-do reminders are due"));
+                    if self.realtime() {
+                        tray::notify_info(
+                            "To-dos are due",
+                            &format!("{count} reminders are waiting in Sol."),
+                        );
+                    }
+                }
+            }
+            if self.realtime() {
+                match reminders::next_reminder_ms(&self.store.todos, now) {
+                    Some(at) => tx.wake_at_unix_key(WAKE_REMINDER, at),
+                    None => tx.cancel_wake(WAKE_REMINDER),
+                }
+            }
+        } else if self.realtime() {
+            tx.cancel_wake(WAKE_REMINDER);
+        }
+        changed
+    }
+
+    pub fn toggle_todo_reminders(&mut self) {
+        self.store.settings.todo_reminders = !self.store.settings.todo_reminders;
+        self.touch();
+        self.toast(if self.store.settings.todo_reminders {
+            "To-do reminders on"
+        } else {
+            "To-do reminders off"
+        });
+    }
+
+    pub fn complete_todo_reminder(&mut self, id: u64) {
+        tray::close_todo_notification(id);
+        if let Some(todo) = self.store.todo(id)
+            && !todo.done
+        {
+            self.toggle_todo(id);
+        }
+    }
+
+    pub fn snooze_todo_reminder(&mut self, id: u64) {
+        let now = self.now_ms();
+        if let Some(todo) = self.store.todo_mut(id)
+            && !todo.done
+        {
+            todo.remind_ms = Some(now + reminders::SNOOZE_TODO_MS);
+            todo.reminded_for_ms = None;
+            self.touch();
+            tray::close_todo_notification(id);
+            self.toast("Reminder snoozed 10 minutes");
+        }
+    }
+
+    pub fn open_todo_schedule_for(&mut self, id: Option<u64>, tx: &mut Tx) {
+        let now = self.now_ms();
+        let (target, due_ms, reminder_offset_min, repeat) = match id {
+            Some(id) => {
+                let Some(todo) = self.store.todo(id) else {
+                    return;
+                };
+                (
+                    TodoScheduleTarget::Todo(id),
+                    todo.due_ms,
+                    todo.reminder_offset_min,
+                    todo.repeat.clone(),
+                )
+            }
+            None => (
+                TodoScheduleTarget::New,
+                self.todo_new_schedule.due_ms,
+                self.todo_new_schedule.reminder_offset_min,
+                self.todo_new_schedule.repeat.clone(),
+            ),
+        };
+        let local_due = due_ms.and_then(|ms| Local.timestamp_millis_opt(ms).earliest());
+        let due_date = local_due.map(|dt| dt.date_naive());
+        let time_buf = match local_due {
+            Some(dt) => format_time_hm(dt.hour() as u8, dt.minute() as u8),
+            None => String::new(),
+        };
+        let weekly_days = match &repeat {
+            Some(TodoRepeat::Weekly { days }) => *days,
+            _ => 0b0001_1111,
+        };
+        let (calendar_year, calendar_month) = match due_date {
+            Some(date) => (date.year(), date.month()),
+            None => {
+                let today = today_local(now);
+                (today.year(), today.month())
+            }
+        };
+        self.group_picker = None;
+        self.group_editor = None;
+        self.todo_edit = None;
+        self.todo_schedule = Some(TodoScheduleEditor {
+            target,
+            due_date,
+            time_buf: TextEdit::new(time_buf),
+            reminder_offset_min,
+            repeat,
+            weekly_days,
+            calendar_year,
+            calendar_month,
+            error: None,
+        });
+        tx.instant();
+    }
+
+    pub fn close_todo_schedule(&mut self) {
+        self.todo_schedule = None;
+    }
+
+    pub fn todo_schedule_step_month(&mut self, delta: i32) {
+        let Some(ed) = self.todo_schedule.as_mut() else {
+            return;
+        };
+        let (year, month) = shift_month(ed.calendar_year, ed.calendar_month, delta);
+        ed.calendar_year = year;
+        ed.calendar_month = month;
+    }
+
+    pub fn todo_schedule_pick_day(&mut self, day: u32) {
+        let Some(ed) = self.todo_schedule.as_mut() else {
+            return;
+        };
+        if let Some(date) = NaiveDate::from_ymd_opt(ed.calendar_year, ed.calendar_month, day) {
+            ed.due_date = Some(date);
+            ed.error = None;
+        }
+    }
+
+    pub fn todo_schedule_quick_date(&mut self, offset_days: i64) {
+        let today = today_local(self.now_ms());
+        let date = today + chrono::Duration::days(offset_days);
+        let Some(ed) = self.todo_schedule.as_mut() else {
+            return;
+        };
+        ed.due_date = Some(date);
+        ed.calendar_year = date.year();
+        ed.calendar_month = date.month();
+        ed.error = None;
+    }
+
+    pub fn todo_schedule_clear_due(&mut self) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            ed.due_date = None;
+            ed.time_buf.replace_text("");
+            ed.error = None;
+        }
+    }
+
+    pub fn todo_schedule_set_time_buf(&mut self, text: &str) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            ed.time_buf.replace_text(text.to_string());
+        }
+    }
+
+    pub fn todo_schedule_set_reminder(&mut self, offset: Option<i32>) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            ed.reminder_offset_min = offset;
+            if offset.is_some() && ed.due_date.is_some() && ed.time_buf.text.trim().is_empty() {
+                ed.time_buf.replace_text("09:00".to_string());
+            }
+            ed.error = None;
+        }
+    }
+
+    pub fn todo_schedule_set_repeat(&mut self, repeat: Option<TodoRepeat>) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            ed.repeat = match repeat {
+                Some(TodoRepeat::Weekly { .. }) => {
+                    let days = if ed.weekly_days == 0 {
+                        0b0001_1111
+                    } else {
+                        ed.weekly_days
+                    };
+                    ed.weekly_days = days;
+                    Some(TodoRepeat::Weekly { days })
+                }
+                other => other,
+            };
+            ed.error = None;
+        }
+    }
+
+    pub fn todo_schedule_toggle_weekday(&mut self, index: u8) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            let mask = ed.weekly_days ^ (1 << (index % 7));
+            ed.weekly_days = mask;
+            if matches!(ed.repeat, Some(TodoRepeat::Weekly { .. })) {
+                ed.repeat = Some(TodoRepeat::Weekly { days: mask });
+            }
+        }
+    }
+
+    pub fn todo_schedule_clear(&mut self) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            ed.due_date = None;
+            ed.time_buf.replace_text("");
+            ed.reminder_offset_min = None;
+            ed.repeat = None;
+            ed.error = None;
+        }
+    }
+
+    pub fn save_todo_schedule(&mut self) -> bool {
+        let now = self.now_ms();
+        let Some(ed) = self.todo_schedule.as_ref() else {
+            return false;
+        };
+        let target = ed.target;
+        let due_date = ed.due_date;
+        let mut time_text = ed.time_buf.text.trim().to_string();
+        let reminder_offset_min = ed.reminder_offset_min;
+        let repeat = ed.repeat.clone();
+        let mut error: Option<String> = None;
+        if due_date.is_none() && (!time_text.is_empty() || reminder_offset_min.is_some()) {
+            error = Some("Pick a date for the schedule.".into());
+        }
+        if error.is_none() && reminder_offset_min.is_some() && time_text.is_empty() {
+            time_text = "09:00".to_string();
+        }
+        let mut due_ms = None;
+        if error.is_none()
+            && let Some(date) = due_date
+        {
+            let (hour, minute) = if time_text.is_empty() {
+                (9, 0)
+            } else {
+                match parse_time_hm(&time_text) {
+                    Some(hm) => hm,
+                    None => {
+                        error = Some("Enter a time like 09:30.".into());
+                        (9, 0)
+                    }
+                }
+            };
+            if error.is_none() {
+                let naive = date.and_hms_opt(hour as u32, minute as u32, 0);
+                match naive.and_then(|n| Local.from_local_datetime(&n).earliest()) {
+                    Some(dt) => due_ms = Some(dt.timestamp_millis()),
+                    None => error = Some("That time doesn't exist on this date.".into()),
+                }
+            }
+        }
+        if let Some(err) = error {
+            if let Some(ed) = self.todo_schedule.as_mut() {
+                ed.error = Some(err);
+            }
+            return false;
+        }
+        let remind_ms = match (due_ms, reminder_offset_min) {
+            (Some(due), Some(offset)) => Some(due - offset as i64 * 60_000),
+            _ => None,
+        };
+        let value = TodoScheduleValue {
+            due_ms,
+            reminder_offset_min: if due_ms.is_some() {
+                reminder_offset_min
+            } else {
+                None
+            },
+            remind_ms,
+            repeat,
+        };
+        match target {
+            TodoScheduleTarget::New => {
+                let message = if value.due_ms.is_some() {
+                    "Schedule set for the next to-do"
+                } else if value.repeat.is_some() {
+                    "Repeat set for the next to-do"
+                } else {
+                    "Schedule cleared"
+                };
+                self.todo_new_schedule = value;
+                self.todo_schedule = None;
+                self.toast(message);
+            }
+            TodoScheduleTarget::Todo(id) => {
+                let before = self.begin_change();
+                if let Some(todo) = self.store.todo_mut(id) {
+                    todo.due_ms = value.due_ms;
+                    todo.reminder_offset_min = value.reminder_offset_min;
+                    todo.remind_ms = value.remind_ms;
+                    todo.reminded_for_ms = None;
+                    todo.repeat = value.repeat.clone();
+                    if value.repeat.is_some() {
+                        todo.occurrence_due_ms = value.due_ms;
+                    } else {
+                        todo.series_id = None;
+                        todo.occurrence_due_ms = None;
+                    }
+                    // A fresh occurrence of a repeating task starts at its scheduled due date.
+                    if value.repeat.is_some() && todo.series_id.is_none() {
+                        todo.occurrence_due_ms = value.due_ms;
+                    }
+                    self.commit_change("schedule to-do", before);
+                    self.touch();
+                    self.toast(if value.due_ms.is_some() || value.repeat.is_some() {
+                        "Schedule saved"
+                    } else {
+                        "Schedule cleared"
+                    });
+                }
+                self.todo_schedule = None;
+                let _ = now;
+            }
+        }
+        true
+    }
+
+    pub fn set_todo_schedule_time_edit(&mut self, text: String) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            ed.time_buf.replace_text(text);
+        }
     }
 
     // ----- to-dos ------------------------------------------------------------
@@ -2600,6 +4338,7 @@ impl State {
         if title.is_empty() {
             return;
         }
+        let before = self.begin_change();
         let now = self.now_ms();
         let target = self
             .todo_new_group
@@ -2616,10 +4355,22 @@ impl State {
                 self.store.set_group_collapsed(GroupKind::Todos, gid, false);
             }
         }
+        let schedule = self.todo_new_schedule.clone();
+        if let Some(todo) = self.store.todo_mut(id) {
+            todo.due_ms = schedule.due_ms;
+            todo.reminder_offset_min = schedule.reminder_offset_min;
+            todo.remind_ms = schedule.remind_ms;
+            todo.repeat = schedule.repeat.clone();
+            if schedule.repeat.is_some() {
+                todo.occurrence_due_ms = schedule.due_ms;
+            }
+        }
+        self.todo_new_schedule = TodoScheduleValue::default();
         self.todo_new.replace_text("");
         if self.todo_filter == TodoFilter::Completed {
             self.todo_filter = TodoFilter::Active;
         }
+        self.commit_change("add to-do", before);
         self.touch();
         tx.focus("todo-input", false);
     }
@@ -2627,9 +4378,23 @@ impl State {
     /// Ticking an active to-do moves it to Completed (it leaves the Active list); un-ticking a
     /// completed to-do sends it back to Active.
     pub fn toggle_todo(&mut self, id: u64) {
+        let before = self.begin_change();
         let now = self.now_ms();
-        self.store.toggle_todo(id, now);
+        let was_done = self.store.todo(id).is_some_and(|t| t.done);
+        let spawned = self.store.set_todo_done(id, !was_done, now);
+        self.commit_change(
+            if was_done {
+                "reopen to-do"
+            } else {
+                "complete to-do"
+            },
+            before,
+        );
         self.touch();
+        if let Some(next_id) = spawned {
+            let _ = next_id;
+            self.toast("Completed · next repeat scheduled");
+        }
     }
 
     /// Cycles the priority used for the next added to-do: Medium → High → Critical → Low → …
@@ -2639,7 +4404,9 @@ impl State {
 
     /// Cycles an existing to-do's priority; Priority sort reorders the list immediately.
     pub fn cycle_todo_priority(&mut self, id: u64) {
+        let before = self.begin_change();
         if let Some(priority) = self.store.cycle_todo_priority(id) {
+            self.commit_change("change priority", before);
             self.touch();
             self.toast(format!("Priority: {}", priority.label()));
         }
@@ -2657,6 +4424,7 @@ impl State {
         let Some(group) = self.store.todo(id).map(|t| t.group_id) else {
             return;
         };
+        let before = self.begin_change();
         let ids: Vec<u64> = self
             .visible_todos_in_group(group)
             .iter()
@@ -2677,11 +4445,14 @@ impl State {
             return;
         };
         self.store.todos.swap(a, b);
+        self.commit_change("move to-do", before);
         self.touch();
     }
 
     pub fn delete_todo(&mut self, id: u64) {
+        let before = self.begin_change();
         if self.store.delete_todo(id).is_some() {
+            self.commit_change("delete to-do", before);
             if self
                 .todo_edit
                 .as_ref()
@@ -2706,22 +4477,30 @@ impl State {
         let Some((id, edit)) = self.todo_edit.take() else {
             return;
         };
+        let before = self.begin_change();
         let title = edit.text.trim().to_string();
+        let mut changed = false;
         if title.is_empty() {
             if self.store.delete_todo(id).is_some() {
-                self.touch();
+                changed = true;
             }
         } else if let Some(todo) = self.store.todo_mut(id)
             && todo.title != title
         {
             todo.title = title;
+            changed = true;
+        }
+        if changed {
+            self.commit_change("edit to-do", before);
             self.touch();
         }
     }
 
     pub fn clear_completed(&mut self) {
+        let before = self.begin_change();
         let removed = self.store.clear_completed();
         if removed > 0 {
+            self.commit_change("clear completed", before);
             if let Some((id, _)) = &self.todo_edit
                 && self.store.todo(*id).is_none()
             {
@@ -2938,6 +4717,7 @@ impl State {
             .group_id
             .filter(|gid| self.store.group(GroupKind::Alarms, *gid).is_some());
         let id = ed.id;
+        let before = self.begin_change();
         match id {
             Some(id) => {
                 if let Some(alarm) = self.store.alarm_mut(id) {
@@ -2951,6 +4731,7 @@ impl State {
                     alarm.group_id = group_id;
                     self.handled.insert(id, now);
                 }
+                self.commit_change("edit alarm", before);
                 self.alarm_editor = None;
                 self.touch();
                 self.toast("Alarm saved");
@@ -2977,6 +4758,7 @@ impl State {
                         .set_group_collapsed(GroupKind::Alarms, gid, false);
                 }
                 self.handled.insert(new_id, now);
+                self.commit_change("add alarm", before);
                 self.alarm_editor = None;
                 self.touch();
                 let when = match alarm::next_ring_ms(
@@ -2994,14 +4776,18 @@ impl State {
     }
 
     pub fn toggle_alarm(&mut self, id: u64, on: bool) {
+        let before = self.begin_change();
         let now = self.now_ms();
         self.store.set_alarm_enabled(id, on);
         self.handled.insert(id, now);
+        self.commit_change(if on { "enable alarm" } else { "disable alarm" }, before);
         self.touch();
     }
 
     pub fn delete_alarm(&mut self, id: u64) {
+        let before = self.begin_change();
         if self.store.delete_alarm(id).is_some() {
+            self.commit_change("delete alarm", before);
             self.handled.remove(&id);
             if self
                 .alarm_editor
@@ -3140,6 +4926,9 @@ impl State {
             if self.save_now() {
                 self.toast("Saved");
             }
+            return true;
+        }
+        if self.handle_history_key(ev, tx) {
             return true;
         }
         // Navigation and creation shortcuts stay behind modals and a ringing alarm.
@@ -3357,12 +5146,15 @@ mod tests {
             .unwrap()
             .body
             .replace_text("- milk\n- eggs");
-        assert!(s.sync_drafts(s.now_ms()));
+        assert!(s.sync_drafts(s.now_ms(), 0.0));
         let note = s.store.note(id).unwrap();
         assert_eq!(note.title, "Groceries");
         assert_eq!(note.body, "- milk\n- eggs");
         assert_eq!(s.store.notes.len(), before + 1);
-        assert!(!s.sync_drafts(s.now_ms()), "second sync changes nothing");
+        assert!(
+            !s.sync_drafts(s.now_ms(), 0.0),
+            "second sync changes nothing"
+        );
     }
 
     #[test]
@@ -3376,7 +5168,7 @@ mod tests {
             .find(|n| n.id != selected)
             .map(|n| n.id);
         s.delete_note(selected);
-        assert!(s.store.note(selected).is_none());
+        assert!(s.store.note(selected).unwrap().is_trashed());
         assert!(!s.note_drafts.contains_key(&selected));
         assert_eq!(s.selected_note, expected);
         assert!(s.dirty && s.storage.is_none());

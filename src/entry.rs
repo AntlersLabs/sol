@@ -1,9 +1,12 @@
 //! App wiring: the Rune `AppSpec`, scenes for headless snapshots, shortcuts and lifecycle hooks.
 
 use chrono::{NaiveDate, Weekday};
-use rune::{App, AppSpec, CloseResponse, KeyEvent, Tx};
+use rune::{App, AppSpec, CloseResponse, KeyEvent, TextEdit, Tx};
 
-use crate::app::{PendingAuth, Ring, Section, State, SyncPhase, UpdatePhase};
+use crate::app::{
+    PendingAuth, Ring, Section, State, SyncPhase, TodoScheduleEditor, TodoScheduleTarget,
+    UpdatePhase,
+};
 use crate::model::{GroupKind, Priority, Store, ThemePref};
 use crate::views;
 
@@ -590,6 +593,333 @@ fn scene_drag_reorder(s: &mut State) {
     s.toast = None;
 }
 
+fn scene_trash(s: &mut State) {
+    page(s, Section::Notes);
+    s.selected_note = Some(2);
+    s.delete_note(2);
+    s.selected_note = Some(1);
+    s.open_trash();
+    s.toast = None;
+}
+
+fn scene_history(s: &mut State) {
+    page(s, Section::Notes);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    let now = s.now_ms();
+    let key = "1".to_string();
+    s.history.record(
+        &key,
+        "Welcome to Sol",
+        "Sol is a quiet place to think, plan and remember.\n\n## Why Sol\n- Notes that open as a clean formatted page.",
+        now - 3 * 86_400_000,
+        "import",
+        true,
+    );
+    s.history.record(
+        &key,
+        "Welcome to Sol",
+        "Sol is a quiet place to think, plan and remember.\n\n## Why Sol\n- **Notes** that open as a clean formatted page, with **Edit** one click away\n- A tiny checklist",
+        now - 2 * 3_600_000,
+        "auto",
+        true,
+    );
+    s.history.record(
+        &key,
+        "Welcome to Sol",
+        "Sol is a quiet place to think, plan and remember.\n\n## Why Sol\n- **Notes** that open as a clean formatted page, with **Edit** one click away\n- A tiny checklist\n- Alarms with their own sounds",
+        now - 20 * 60_000,
+        "auto",
+        true,
+    );
+    s.history_open = true;
+    s.history_selected = 0;
+    s.toast = None;
+}
+
+fn scene_todo_due(s: &mut State) {
+    page(s, Section::Todos);
+    let now = s.now_ms();
+    let hour = 3_600_000i64;
+    let active: Vec<u64> = s
+        .store
+        .todos
+        .iter()
+        .filter(|t| !t.done)
+        .map(|t| t.id)
+        .collect();
+    if let Some(todo) = active.first().and_then(|id| s.store.todo_mut(*id)) {
+        todo.due_ms = Some(now - 2 * 24 * hour);
+        todo.reminder_offset_min = Some(60);
+        todo.remind_ms = Some(now - 2 * 24 * hour - hour);
+        todo.repeat = Some(crate::model::TodoRepeat::Daily);
+        todo.series_id = Some("series-launch".into());
+        todo.occurrence_due_ms = todo.due_ms;
+    }
+    if let Some(todo) = active.get(1).and_then(|id| s.store.todo_mut(*id)) {
+        todo.due_ms = Some(now + 2 * hour);
+        todo.reminder_offset_min = Some(10);
+        todo.remind_ms = Some(now + 2 * hour - 10 * 60_000);
+    }
+    if let Some(todo) = active.get(2).and_then(|id| s.store.todo_mut(*id)) {
+        todo.due_ms = Some(now + 26 * hour);
+        todo.repeat = Some(crate::model::TodoRepeat::Weekdays);
+        todo.series_id = Some("series-review".into());
+        todo.occurrence_due_ms = todo.due_ms;
+    }
+    s.toast = None;
+}
+
+fn scene_todo_schedule(s: &mut State) {
+    page(s, Section::Todos);
+    let now = s.now_ms();
+    let today = crate::app::today_local(now);
+    let id = s
+        .store
+        .todos
+        .iter()
+        .filter(|t| !t.done)
+        .map(|t| t.id)
+        .next();
+    s.todo_schedule = Some(TodoScheduleEditor {
+        target: id
+            .map(TodoScheduleTarget::Todo)
+            .unwrap_or(TodoScheduleTarget::New),
+        due_date: Some(today),
+        time_buf: TextEdit::new("14:30"),
+        reminder_offset_min: Some(10),
+        repeat: Some(crate::model::TodoRepeat::Weekly { days: 0b0001_1111 }),
+        weekly_days: 0b0001_1111,
+        calendar_year: chrono::Datelike::year(&today),
+        calendar_month: chrono::Datelike::month(&today),
+        error: None,
+    });
+    s.toast = None;
+}
+
+fn scene_image_preview(s: &mut State) {
+    page(s, Section::Notes);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    let bytes: &[u8] = include_bytes!("../assets/icons/sol-128.png");
+    let id = "11111111-2222-4333-8444-555555555555".to_string();
+    let sha = crate::attachments::sha256_hex(bytes);
+    s.store.attachments.insert(
+        id.clone(),
+        crate::model::AttachmentMeta {
+            id: id.clone(),
+            name: "sol-mark.png".into(),
+            mime: "image/png".into(),
+            size: bytes.len() as u64,
+            sha256: sha,
+            created_ms: s.now_ms(),
+            remote_id: None,
+            remote_owner_user_id: None,
+            remote_page_id: None,
+        },
+    );
+    s.memory_attachments.insert(id.clone(), bytes.to_vec());
+    let mut body =
+        "## Sol mark\n\nA local image stays inside the page and exports with it.\n\n".to_string();
+    body.push_str(&format!("![Sol mark](sol-attachment://{id})\n\n"));
+    body.push_str("Files and screenshots dropped onto a page land right here too.");
+    if let Some(note) = s.store.note_mut(1) {
+        note.body = body.clone();
+    }
+    if let Some(draft) = s.note_drafts.get_mut(&1) {
+        draft.body.replace_text(body);
+    }
+    s.toast = None;
+}
+
+fn scene_comments(s: &mut State) {
+    scene_shared_page(s);
+    let now = s.now_ms();
+    let key = "7:55555555-5555-4555-8555-555555555555".to_string();
+    s.social.comments_key = Some(key);
+    s.social.comments_loaded = true;
+    s.social.comments = vec![
+        crate::sync::CommentRecord {
+            id: 1,
+            owner_user_id: 7,
+            page_id: "55555555-5555-4555-8555-555555555555".into(),
+            author_user_id: 7,
+            author_name: "Alex Morgan".into(),
+            author_email: "alex@ocean.dev".into(),
+            body: "Can we move the launch review to Thursday? The checklist needs one more pass."
+                .into(),
+            quote: Some("Review notes together".into()),
+            parent_comment_id: None,
+            resolved: false,
+            resolved_by: None,
+            resolved_by_name: None,
+            resolved_at_ms: None,
+            mention_user_ids: vec![],
+            created_at_ms: now - 12 * 60_000,
+            updated_at_ms: now - 12 * 60_000,
+        },
+        crate::sync::CommentRecord {
+            id: 2,
+            owner_user_id: 7,
+            page_id: "55555555-5555-4555-8555-555555555555".into(),
+            author_user_id: 1,
+            author_name: "Jane Doe".into(),
+            author_email: "jane@example.com".into(),
+            body: "Thursday works for me — I'll update the checklist and ping Sam.".into(),
+            quote: None,
+            parent_comment_id: Some(1),
+            resolved: false,
+            resolved_by: None,
+            resolved_by_name: None,
+            resolved_at_ms: None,
+            mention_user_ids: vec![],
+            created_at_ms: now - 8 * 60_000,
+            updated_at_ms: now - 8 * 60_000,
+        },
+        crate::sync::CommentRecord {
+            id: 3,
+            owner_user_id: 7,
+            page_id: "55555555-5555-4555-8555-555555555555".into(),
+            author_user_id: 9,
+            author_name: "Sam Rivera".into(),
+            author_email: "sam@ocean.dev".into(),
+            body: "Final copy checks are done. Ready when you are.".into(),
+            quote: None,
+            parent_comment_id: None,
+            resolved: false,
+            resolved_by: None,
+            resolved_by_name: None,
+            resolved_at_ms: None,
+            mention_user_ids: vec![],
+            created_at_ms: now - 4 * 60_000,
+            updated_at_ms: now - 4 * 60_000,
+        },
+        crate::sync::CommentRecord {
+            id: 4,
+            owner_user_id: 7,
+            page_id: "55555555-5555-4555-8555-555555555555".into(),
+            author_user_id: 7,
+            author_name: "Alex Morgan".into(),
+            author_email: "alex@ocean.dev".into(),
+            body: "Screenshots are attached to the checklist page.".into(),
+            quote: None,
+            parent_comment_id: None,
+            resolved: true,
+            resolved_by: Some(7),
+            resolved_by_name: Some("Alex Morgan".into()),
+            resolved_at_ms: Some(now - 30 * 60_000),
+            mention_user_ids: vec![],
+            created_at_ms: now - 45 * 60_000,
+            updated_at_ms: now - 30 * 60_000,
+        },
+    ];
+    s.social.collaborators = vec![
+        crate::sync::Collaborator {
+            id: 7,
+            name: "Alex Morgan".into(),
+            email: "alex@ocean.dev".into(),
+            avatar_url: None,
+        },
+        crate::sync::Collaborator {
+            id: 9,
+            name: "Sam Rivera".into(),
+            email: "sam@ocean.dev".into(),
+            avatar_url: None,
+        },
+        crate::sync::Collaborator {
+            id: 1,
+            name: "Jane Doe".into(),
+            email: "jane@example.com".into(),
+            avatar_url: None,
+        },
+    ];
+    s.social.collaborators_key = Some("7:55555555-5555-4555-8555-555555555555".into());
+    s.social
+        .comment_draft
+        .replace_text("Thursday works — I'll share the updated checklist.");
+    s.social.comments_open = true;
+    s.toast = None;
+}
+
+fn scene_notifications(s: &mut State) {
+    page(s, Section::Notes);
+    seed_demo_account(s);
+    let now = s.now_ms();
+    s.social.notifications_loaded = true;
+    s.social.unread_count = 3;
+    s.social.notifications = vec![
+        crate::sync::NotificationRecord {
+            id: 5,
+            kind: "mention".into(),
+            actor_name: Some("Alex Morgan".into()),
+            title: "Alex Morgan mentioned you".into(),
+            body: "Thursday works for me — can you update the checklist?".into(),
+            owner_user_id: Some(7),
+            page_id: Some("55555555-5555-4555-8555-555555555555".into()),
+            comment_id: Some(2),
+            share_id: None,
+            created_at_ms: now - 3 * 60_000,
+            read: false,
+        },
+        crate::sync::NotificationRecord {
+            id: 4,
+            kind: "comment".into(),
+            actor_name: Some("Sam Rivera".into()),
+            title: "Sam Rivera commented on Launch checklist".into(),
+            body: "Final copy checks are done. Ready when you are.".into(),
+            owner_user_id: Some(1),
+            page_id: Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into()),
+            comment_id: Some(7),
+            share_id: None,
+            created_at_ms: now - 28 * 60_000,
+            read: false,
+        },
+        crate::sync::NotificationRecord {
+            id: 3,
+            kind: "invitation".into(),
+            actor_name: Some("Alex Morgan".into()),
+            title: "Alex Morgan invited you to Team Plan".into(),
+            body: "Accept or decline in your sidebar invitations.".into(),
+            owner_user_id: Some(7),
+            page_id: None,
+            comment_id: None,
+            share_id: Some(12),
+            created_at_ms: now - 2 * 3_600_000,
+            read: false,
+        },
+        crate::sync::NotificationRecord {
+            id: 2,
+            kind: "invite_accepted".into(),
+            actor_name: Some("Jordan Lee".into()),
+            title: "Jordan Lee accepted your invitation".into(),
+            body: "They can now open Roadmap.".into(),
+            owner_user_id: Some(1),
+            page_id: Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into()),
+            comment_id: None,
+            share_id: Some(9),
+            created_at_ms: now - 26 * 3_600_000,
+            read: true,
+        },
+        crate::sync::NotificationRecord {
+            id: 1,
+            kind: "share_revoked".into(),
+            actor_name: Some("Alex Morgan".into()),
+            title: "Access to Launch checklist was removed".into(),
+            body: "You can no longer open this shared page.".into(),
+            owner_user_id: Some(7),
+            page_id: Some("55555555-5555-4555-8555-555555555555".into()),
+            comment_id: None,
+            share_id: Some(4),
+            created_at_ms: now - 3 * 86_400_000,
+            read: true,
+        },
+    ];
+    s.social.last_notification_id = 5;
+    s.social.notifications_fetched_once = true;
+    s.social.notifications_open = true;
+    s.toast = None;
+}
+
 fn scene_empty(s: &mut State) {
     s.store = Store::empty();
     s.note_drafts.clear();
@@ -784,6 +1114,13 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("settings-update", scene_settings_update),
     ("releases", scene_releases),
     ("groups", scene_groups),
+    ("trash", scene_trash),
+    ("history", scene_history),
+    ("todo-due", scene_todo_due),
+    ("todo-schedule", scene_todo_schedule),
+    ("image-preview", scene_image_preview),
+    ("comments", scene_comments),
+    ("notifications", scene_notifications),
     ("empty", scene_empty),
 ];
 

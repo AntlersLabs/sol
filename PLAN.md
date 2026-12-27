@@ -1551,3 +1551,42 @@ used for live presence.
 | 5 | Mobile companion PWA → Rune native | M (PWA) / L (native) | After APIs/content/safety land; PWA reuses web auth + same sync writer; native depends on Rune mobile spike and core extraction |
 
 **Per-workstream finish line:** implement in small local commits on the frozen current version; run `cargo fmt --check`, clippy, unit/headless tests, `scripts/verify.sh` (scenes/trees updated), Windows cross-check when applicable; visually inspect new snapshots; update relevant docs/README/PLAN (without version bumps or release-note entries); report exact results and wait for user go-ahead before the next workstream. **No push, version bump, tag or release until explicitly told.**
+
+## 38. Addendum — five workstreams implemented locally (version frozen; not pushed)
+
+- [x] **Workstream 1 — Undo/redo + Trash + Page history.** Bounded typed record-slice undo/redo
+  (`src/undo.rs`) with coalesced draft typing, structural actions, shared-draft undo and view-only
+  refusal; `Note.trashed_ms`/`trashed_by` with Trash view, restore, confirmed delete forever/empty
+  trash, 30-day purge, recipient delete-to-owner-trash; local `history.json` snapshots +
+  `GET /api/history/...` synced revisions and restore in a side drawer. Backend migration `000008`,
+  trash filtering, soft/permanent delete and history tests.
+- [x] **Workstream 2 — To-do due dates, reminders and recurring tasks.** Optional due/reminder/
+  repeat/series fields in model + sync payloads; calendar/time/reminder/repeat schedule dialog;
+  inline due/repeat/reminder pills; reminder scheduler and actionable desktop notifications
+  (Complete / Snooze 10 min), Settings toggle; local-date repeat math (month ends, leap years,
+  DST, weekdays/weekly) with series/occurrence sync dedupe; completing spawns one next occurrence
+  and undo removes it.
+- [x] **Workstream 3 — Images/attachments + Markdown import/export/PDF.** Local content-addressed
+  attachment store with dedupe/limits/GC, picker + file drop + inline Preview images/attachment
+  cards, backend upload/download with client UUID (`attachments.client_id`, numeric or UUID lookup),
+  quota/dedupe/GC; Markdown/frontmatter import (files + ZIP, relative assets, duplicate suffix),
+  page Markdown/zip export, Export all ZIP with `workspace.json`, pure-Rust A4 PDF export.
+- [x] **Workstream 4 — Comments/@mentions + notification inbox.** Backend migration `000009`
+  comments/mentions/notifications with full read/edit/delete enforcement, owner resolve, mention
+  validation and share-lifecycle notifications; Sol comments drawer with Open/Resolved filters,
+  threaded replies, quotes, edit/delete/resolve, @mention collaborator popup, composer and
+  read-only view; notification popover with unread count, All/Unread, mark one/all read,
+  navigation and optional hidden-tray desktop alerts.
+- [x] **Workstream 5 — Mobile PWA companion.** Backend `/app` installable responsive PWA (manifest,
+  shell-only service worker, safe-area/touch layout, notes/todos/capture/inbox, IndexedDB queue
+  with offline sync states, share target/shortcuts), browser Ocean auth via
+  `/auth/ocean/web/start?return_to=/app/`, HttpOnly session cookie + CSRF for `/api/web/*`, quick
+  capture/note/todo mutations written to normal sync records so desktop `/api/sync` pulls them.
+  Native Rune iOS/Android shell remains a later spike (documented in roadmap).
+- [x] **Verification:** Sol `scripts/verify.sh` green — fmt, clippy, **131 unit + 38 integration =
+  169 tests**, **49 scene snapshots + 4 flows = 53 PNGs**, **1638 tree assertions across 37
+  scenes**, SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --lib --tests`). Backend `cargo fmt --check`, clippy clean,
+  **30 feature tests** green; `npm run build` and `/app` serving verified by backend tests.
+- [x] **Docs:** Sol README, docs/SYNC.md, docs/index.html, docs/llms.txt, backend README updated.
+- [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
+  deploy or Sol release performed. Local commits only; awaiting explicit push approval.

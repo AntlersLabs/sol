@@ -22,7 +22,13 @@
 - System tray background operation with Snooze 5 min / Dismiss alarm actions in notifications and tray.
 - In-app updater from GitHub Releases, What's New release notes, dark and light themes, spring transitions, ringing glow and rolling digits.
 - Local-first JSON store: works fully offline with no account required and no telemetry. Optional Ocean accounts unlock interval sync and page/group sharing through a self-hosted Laravel + Rust backend (PostgreSQL): invite other internal Sol accounts to a page or whole group by name/email search, choose View only, Can edit, or Can edit & delete per person (delete off by default), let invitees accept or decline in Sol, change or revoke access anytime, see live presence (who is viewing, editing or typing where, with cursor/selection quotes), edit shared pages together, and let only the owner or someone explicitly given delete access remove a page.
-- The optional GitHub Releases update check is the only other network access.
+- Safe editing: Ctrl/Cmd+Z undo / Ctrl+Cmd+Shift+Z or Ctrl+Y redo (coalesced typing, structural changes and editable shared drafts), recoverable Trash for 30 days with restore and confirmed permanent delete, and local + synced page history with actor names and restore.
+- To-dos with optional due date/time, reminders (at due time / 10 min / 1 hour / 1 day before) with actionable Complete and Snooze 10 min desktop notifications, and repeating tasks (daily, weekdays, weekly masks, monthly, yearly) that spawn one next occurrence and dedupe across sync.
+- Images (PNG/JPEG/GIF/WebP up to 10 MB) and files up to 25 MB via paperclip picker or file drop, stored by SHA-256, uploaded for signed-in pages and downloaded for shared pages, with inline image previews and attachment cards.
+- Markdown import (multi-file or ZIP, frontmatter, relative images, duplicate-title suffix), Markdown/zip page export, PDF export (pure Rust, A4) and Export all ZIP with grouped Markdown, assets and workspace.json.
+- Threaded page comments with @mention suggestions, Open/Resolved filters, author edit/delete, owner resolve/reopen, and a notification inbox (mentions, comments, invitations, accept/decline, revoked access) with unread count, mark-read and optional desktop alerts while hidden in the tray.
+- Installable mobile-first PWA companion served by the sync backend at /app for quick capture, reading notes, ticking to-dos, offline queueing and an inbox; signs in with Ocean through a browser cookie session. Native iOS/Android apps are not built yet.
+- The optional GitHub Releases update check and optional Ocean sync/sharing/PWA are the only network access.
 
 ## Platforms and downloads
 

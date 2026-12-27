@@ -1,15 +1,19 @@
 //! To-dos: priority, sorting (priority or manual), quick add, inline editing, and Active /
 //! Completed lists where completing a to-do fades it out of Active and into Completed.
 
+use chrono::{Datelike, Local, TimeZone, Timelike};
 use rune::tok::motion;
 use rune::{
-    Align, Cursor, Curve, Easing, El, Key, KeyEvent, ScrollSpec, Transition, Tx, col, el, row,
-    text, text_input,
+    Align, Color, Cursor, Curve, Easing, El, Key, KeyEvent, ScrollSpec, Transition, Tx, col, el,
+    row, text, text_input,
 };
 
-use crate::app::{GroupPick, State};
+use crate::app::{GroupPick, State, TodoScheduleTarget, today_local};
 use crate::icons::{Icon, icon};
-use crate::model::{Group, GroupKind, Todo, TodoFilter, TodoSort};
+use crate::model::{
+    Group, GroupKind, Todo, TodoFilter, TodoRepeat, TodoSort, format_date_medium, format_due,
+    format_time_hm, month_name,
+};
 use crate::theme::*;
 use crate::widgets::*;
 use rune_kit::{Kit, RollingText};
@@ -233,6 +237,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .on_submit(|s: &mut State, tx: &mut Tx| s.add_todo(tx)),
         )
         .child(group_button)
+        .child(add_schedule_button(s, p))
         .child(priority_button)
         .child(
             button("todo-add", "Add", None, true, p)
@@ -599,6 +604,10 @@ fn todo_row(s: &State, todo: &Todo, index: usize, count: usize, manual: bool, p:
             .wrap(),
     );
 
+    // Due / repeat / reminder pill: click to edit the schedule.
+    let schedule = todo_schedule_pill(s, todo, p);
+    item = item.child(schedule);
+
     // Priority pill: click to cycle Low → Medium → High → Critical → Low.
     let color = p.priority(todo.priority);
     let priority = row()
@@ -674,4 +683,728 @@ fn todo_row(s: &State, todo: &Todo, index: usize, count: usize, manual: bool, p:
                 .on_press(move |s: &mut State| s.delete_todo(id)),
         );
     item
+}
+
+// ----- schedule controls & dialog ---------------------------------------------------------
+
+fn repeat_short(repeat: &TodoRepeat) -> String {
+    match repeat {
+        TodoRepeat::Daily => "Daily".into(),
+        TodoRepeat::Weekdays => "Weekdays".into(),
+        TodoRepeat::Weekly { .. } => "Weekly".into(),
+        TodoRepeat::Monthly => "Monthly".into(),
+        TodoRepeat::Yearly => "Yearly".into(),
+    }
+}
+
+fn repeat_full(repeat: &TodoRepeat) -> String {
+    repeat.label()
+}
+
+fn due_text_color(due_ms: i64, done: bool, now: i64, p: &Palette) -> Color {
+    if done {
+        return p.text_tertiary;
+    }
+    let Some(due) = Local.timestamp_millis_opt(due_ms).earliest() else {
+        return p.text_secondary;
+    };
+    let today = today_local(now);
+    let days = (due.date_naive() - today).num_days();
+    if days < 0 {
+        p.danger
+    } else if days == 0 {
+        p.accent
+    } else {
+        p.text_secondary
+    }
+}
+
+fn due_label(due_ms: i64, done: bool, now: i64) -> String {
+    let Some(due) = Local.timestamp_millis_opt(due_ms).earliest() else {
+        return "Scheduled".into();
+    };
+    let today = today_local(now);
+    let days = (due.date_naive() - today).num_days();
+    if days < 0 && !done {
+        let date = due.format("%b %-d").to_string();
+        format!("Overdue · {date}")
+    } else {
+        format_due(due_ms, now)
+    }
+}
+
+fn schedule_pill_base(key: String, label: String, tint: Color, fill: Color, p: &Palette) -> El {
+    el().key(key)
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .h(26.0)
+        .px(8.0)
+        .gap(5.0)
+        .center_y()
+        .radius(999.0)
+        .fill(fill)
+        .border(1.0, p.border)
+        .hover_fill(p.panel_hover)
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .child(icon(Icon::Calendar, 12.5, tint))
+}
+
+fn todo_schedule_pill(s: &State, todo: &Todo, p: &Palette) -> El {
+    let id = todo.id;
+    let now = s.now_ms();
+    let schedule_open = s
+        .todo_schedule
+        .as_ref()
+        .is_some_and(|ed| ed.target == TodoScheduleTarget::Todo(id));
+    let has_schedule = todo.due_ms.is_some() || todo.repeat.is_some() || todo.remind_ms.is_some();
+    if !has_schedule {
+        let mut btn = compact_icon_button(
+            format!("todo-schedule-{id}"),
+            "Schedule to-do",
+            Icon::Calendar,
+            p,
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_todo_schedule_for(Some(id), tx));
+        if schedule_open {
+            btn = btn.fill(p.accent_soft);
+        }
+        return btn;
+    }
+    let tint = todo
+        .due_ms
+        .map(|due| due_text_color(due, todo.done, now, p))
+        .unwrap_or(if todo.remind_ms.is_some() {
+            p.accent
+        } else {
+            p.text_secondary
+        });
+    let mut label = todo
+        .due_ms
+        .map(|due| due_label(due, todo.done, now))
+        .unwrap_or_else(|| {
+            todo.repeat
+                .as_ref()
+                .map(repeat_short)
+                .unwrap_or_else(|| "Scheduled".into())
+        });
+    let mut tooltip = if todo.due_ms.is_some() {
+        if label.starts_with("Overdue") {
+            label.clone()
+        } else {
+            format!("Due {label}")
+        }
+    } else {
+        "Scheduled".to_string()
+    };
+    if let Some(repeat) = &todo.repeat {
+        tooltip.push_str(&format!(" · {}", repeat_full(repeat)));
+        if todo.due_ms.is_none() {
+            label = repeat_short(repeat);
+        }
+    }
+    if let Some(remind) = todo.remind_ms {
+        let when = Local
+            .timestamp_millis_opt(remind)
+            .earliest()
+            .map(|dt| format_time_hm(dt.hour() as u8, dt.minute() as u8))
+            .unwrap_or_default();
+        tooltip.push_str(&format!(" · reminder {when}"));
+    }
+    let fill = if schedule_open {
+        p.accent_soft
+    } else if todo.due_ms.is_some()
+        && todo_text_is_overdue(todo.due_ms.unwrap_or(0), todo.done, now)
+    {
+        p.danger_soft
+    } else {
+        p.subtle
+    };
+    let mut pill = schedule_pill_base(
+        format!("todo-schedule-{id}"),
+        format!("Schedule: {tooltip}"),
+        tint,
+        fill,
+        p,
+    )
+    .on_press(move |s: &mut State, tx: &mut Tx| s.open_todo_schedule_for(Some(id), tx))
+    .child(
+        text(label)
+            .font(CAPTION)
+            .color(if tint == p.text_secondary {
+                p.text_secondary
+            } else {
+                tint
+            })
+            .max_w(130.0)
+            .truncate(),
+    );
+    if todo.repeat.is_some() {
+        pill = pill.child(icon(Icon::Sync, 11.0, p.text_tertiary));
+    }
+    if todo.remind_ms.is_some() {
+        pill = pill.child(icon(Icon::Bell, 11.0, p.accent));
+    }
+    pill
+}
+
+fn todo_text_is_overdue(due_ms: i64, done: bool, now: i64) -> bool {
+    if done {
+        return false;
+    }
+    let Some(due) = Local.timestamp_millis_opt(due_ms).earliest() else {
+        return false;
+    };
+    due.date_naive() < today_local(now)
+}
+
+fn add_schedule_button(s: &State, p: &Palette) -> El {
+    let value = &s.todo_new_schedule;
+    let now = s.now_ms();
+    let active = value.due_ms.is_some() || value.repeat.is_some() || value.remind_ms.is_some();
+    let open = s
+        .todo_schedule
+        .as_ref()
+        .is_some_and(|ed| ed.target == TodoScheduleTarget::New);
+    let label = value
+        .due_ms
+        .map(|due| due_label(due, false, now))
+        .or_else(|| value.repeat.as_ref().map(repeat_short))
+        .unwrap_or_else(|| "Schedule".into());
+    let tint = if active || open {
+        p.accent
+    } else {
+        p.text_secondary
+    };
+    let fill = if open || active {
+        p.accent_soft
+    } else {
+        p.panel_hover
+    };
+    let mut btn = schedule_pill_base(
+        "todo-schedule-add".to_string(),
+        if active {
+            format!("Schedule for the next to-do: {label}")
+        } else {
+            "Schedule for the next to-do".to_string()
+        },
+        tint,
+        fill,
+        p,
+    )
+    .on_press(|s: &mut State, tx: &mut Tx| s.open_todo_schedule_for(None, tx))
+    .child(
+        text(label)
+            .font(CAPTION)
+            .color(tint)
+            .max_w(100.0)
+            .truncate(),
+    );
+    if value.repeat.is_some() {
+        btn = btn.child(icon(Icon::Sync, 11.0, p.text_tertiary));
+    }
+    if value.remind_ms.is_some() {
+        btn = btn.child(icon(Icon::Bell, 11.0, p.accent));
+    }
+    btn
+}
+
+fn schedule_chip(key: String, label: &str, active: bool, p: &Palette) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .a11y_selected(active)
+        .focus_selected(active)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .h(28.0)
+        .px(9.0)
+        .center_y()
+        .radius(999.0)
+        .fill(if active { p.accent_soft } else { p.panel })
+        .border(
+            1.0,
+            if active {
+                p.accent.alpha(0.55)
+            } else {
+                p.border
+            },
+        )
+        .hover_fill(if active { p.accent_soft } else { p.panel_hover })
+        .press_fill(p.panel_press)
+        .motion(motion::SNAPPY)
+        .child(
+            text(label)
+                .font(CAPTION)
+                .color(if active { p.text } else { p.text_secondary }),
+        )
+}
+
+pub fn todo_schedule_overlay(s: &State, p: &Palette) -> El {
+    let Some(ed) = &s.todo_schedule else {
+        return el();
+    };
+    let editing = match ed.target {
+        TodoScheduleTarget::New => "New to-do".to_string(),
+        TodoScheduleTarget::Todo(id) => s
+            .store
+            .todo(id)
+            .map(|t| {
+                if t.title.trim().is_empty() {
+                    "To-do".to_string()
+                } else {
+                    t.title.clone()
+                }
+            })
+            .unwrap_or_else(|| "To-do".to_string()),
+    };
+    let due_label_text = ed
+        .due_date
+        .map(format_date_medium)
+        .unwrap_or_else(|| "No due date".to_string());
+    let now = s.now_ms();
+    let today = today_local(now);
+
+    // Calendar grid for the selected month.
+    let year = ed.calendar_year;
+    let month = ed.calendar_month;
+    let first = chrono::NaiveDate::from_ymd_opt(year, month, 1);
+    let days_in_month = first
+        .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(30);
+    let lead = first
+        .map(|d| d.weekday().num_days_from_monday() as usize)
+        .unwrap_or(0);
+    let mut calendar = col().key("schedule-calendar").w_full().gap(4.0);
+    calendar = calendar
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    icon_button(
+                        "schedule-cal-prev",
+                        "Previous month",
+                        Icon::ChevronLeft,
+                        26.0,
+                        13.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.todo_schedule_step_month(-1)),
+                )
+                .child(
+                    text(format!("{} {}", month_name(month), year))
+                        .key("schedule-cal-label")
+                        .font(LABEL)
+                        .color(p.text),
+                )
+                .child(
+                    icon_button(
+                        "schedule-cal-next",
+                        "Next month",
+                        Icon::ChevronRight,
+                        26.0,
+                        13.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.todo_schedule_step_month(1)),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(3.0)
+                .children(["M", "T", "W", "T", "F", "S", "S"].map(|d| {
+                    el().grow(1.0)
+                        .center()
+                        .child(text(d).font(CAPTION).color(p.text_tertiary))
+                })),
+        );
+    let mut cell = 0usize;
+    let total = lead + days_in_month as usize;
+    let weeks = total.div_ceil(7);
+    for _ in 0..weeks {
+        let mut week = row().w_full().gap(3.0);
+        for _ in 0..7 {
+            if cell < lead || cell >= total {
+                week = week.child(el().grow(1.0).h(30.0));
+            } else {
+                let day = (cell - lead + 1) as u32;
+                let date = chrono::NaiveDate::from_ymd_opt(year, month, day);
+                let selected = ed.due_date.is_some() && ed.due_date == date;
+                let is_today = date == Some(today);
+                let mut day_el = el()
+                    .key(format!("schedule-day-{day}"))
+                    .role("button")
+                    .label(format!("{} {}", month_name(month), day))
+                    .a11y_selected(selected)
+                    .focus_selected(selected)
+                    .focusable(true)
+                    .focus_on_press()
+                    .press_on_return()
+                    .cursor(Cursor::Pointer)
+                    .grow(1.0)
+                    .h(30.0)
+                    .center_y()
+                    .justify_center()
+                    .radius(7.0)
+                    .fill(if selected {
+                        p.accent_soft
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .border(
+                        1.0,
+                        if selected {
+                            p.accent
+                        } else if is_today {
+                            p.border_strong
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                    )
+                    .hover_fill(if selected { p.accent_soft } else { p.subtle })
+                    .press_fill(p.panel_press)
+                    .motion(motion::SNAPPY)
+                    .on_press(move |s: &mut State| s.todo_schedule_pick_day(day))
+                    .child(text(day.to_string()).font(CAPTION).color(if selected {
+                        p.text
+                    } else if is_today {
+                        p.accent
+                    } else {
+                        p.text_secondary
+                    }));
+                if let Some(date) = date
+                    && selected
+                {
+                    let _ = date;
+                    day_el = day_el.border(1.5, p.accent);
+                }
+                week = week.child(day_el);
+            }
+            cell += 1;
+        }
+        calendar = calendar.child(week);
+    }
+
+    let date_col = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    col()
+                        .gap(1.0)
+                        .child(text("Due date").font(LABEL).color(p.text))
+                        .child(
+                            text(due_label_text)
+                                .key("schedule-due-label")
+                                .font(CAPTION)
+                                .color(if ed.due_date.is_some() {
+                                    p.accent
+                                } else {
+                                    p.text_tertiary
+                                }),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(4.0)
+                        .center_y()
+                        .child(
+                            ghost_button("schedule-today", "Today", None, p.accent, p)
+                                .on_press(|s: &mut State| s.todo_schedule_quick_date(0)),
+                        )
+                        .child(
+                            ghost_button(
+                                "schedule-tomorrow",
+                                "Tomorrow",
+                                None,
+                                p.text_secondary,
+                                p,
+                            )
+                            .on_press(|s: &mut State| s.todo_schedule_quick_date(1)),
+                        )
+                        .child(
+                            ghost_button(
+                                "schedule-next-week",
+                                "Next week",
+                                None,
+                                p.text_secondary,
+                                p,
+                            )
+                            .on_press(|s: &mut State| s.todo_schedule_quick_date(7)),
+                        ),
+                ),
+        )
+        .child(calendar);
+
+    let time_field = text_input(&ed.time_buf, BODY_MD)
+        .key("schedule-time")
+        .label("Due time")
+        .placeholder("09:00", p.text_tertiary)
+        .color(p.text)
+        .fill(p.panel)
+        .border(1.0, p.border_strong)
+        .focus_border(p.accent)
+        .caret(p.accent, p.accent_soft)
+        .single_line()
+        .align_y(Align::Center)
+        .h(34.0)
+        .px(10.0)
+        .radius(8.0)
+        .w(110.0)
+        .on_edit_opt(|s: &mut State| s.todo_schedule.as_mut().map(|ed| &mut ed.time_buf));
+
+    let reminder_options: [(&str, Option<i32>, &str); 5] = [
+        ("none", None, "None"),
+        ("0", Some(0), "At due time"),
+        ("10", Some(10), "10 min before"),
+        ("60", Some(60), "1 hour before"),
+        ("1440", Some(1440), "1 day before"),
+    ];
+    let mut reminders = row().w_full().gap(5.0).wrap();
+    for (key, value, label) in reminder_options {
+        reminders = reminders.child(
+            schedule_chip(
+                format!("schedule-remind-{key}"),
+                label,
+                ed.reminder_offset_min == value,
+                p,
+            )
+            .on_press(move |s: &mut State| s.todo_schedule_set_reminder(value)),
+        );
+    }
+
+    let repeat_options: [(&str, Option<TodoRepeat>, &str); 6] = [
+        ("none", None, "None"),
+        ("daily", Some(TodoRepeat::Daily), "Daily"),
+        ("weekdays", Some(TodoRepeat::Weekdays), "Weekdays"),
+        (
+            "weekly",
+            Some(TodoRepeat::Weekly {
+                days: ed.weekly_days,
+            }),
+            "Weekly",
+        ),
+        ("monthly", Some(TodoRepeat::Monthly), "Monthly"),
+        ("yearly", Some(TodoRepeat::Yearly), "Yearly"),
+    ];
+    let mut repeats = row().w_full().gap(5.0).wrap();
+    for (key, value, label) in repeat_options {
+        let active = matches!(
+            (&ed.repeat, &value),
+            (None, None)
+                | (Some(TodoRepeat::Daily), Some(TodoRepeat::Daily))
+                | (Some(TodoRepeat::Weekdays), Some(TodoRepeat::Weekdays))
+                | (
+                    Some(TodoRepeat::Weekly { .. }),
+                    Some(TodoRepeat::Weekly { .. })
+                )
+                | (Some(TodoRepeat::Monthly), Some(TodoRepeat::Monthly))
+                | (Some(TodoRepeat::Yearly), Some(TodoRepeat::Yearly))
+        );
+        repeats = repeats.child(
+            schedule_chip(format!("schedule-repeat-{key}"), label, active, p)
+                .on_press(move |s: &mut State| s.todo_schedule_set_repeat(value.clone())),
+        );
+    }
+
+    let weekly = if matches!(ed.repeat, Some(TodoRepeat::Weekly { .. })) {
+        let mut days_row = row().w_full().gap(4.0).center_y();
+        for (index, label) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() {
+            let idx = index as u8;
+            let active = ed.weekly_days & (1 << idx) != 0;
+            days_row = days_row.child(
+                el().key(format!("schedule-weekday-{index}"))
+                    .role("button")
+                    .label(format!("Repeat on {label}"))
+                    .a11y_selected(active)
+                    .focus_selected(active)
+                    .focusable(true)
+                    .focus_on_press()
+                    .press_on_return()
+                    .cursor(Cursor::Pointer)
+                    .size(30.0, 30.0)
+                    .center()
+                    .radius(8.0)
+                    .fill(if active { p.accent_soft } else { p.panel })
+                    .border(
+                        1.0,
+                        if active {
+                            p.accent.alpha(0.55)
+                        } else {
+                            p.border
+                        },
+                    )
+                    .hover_fill(if active { p.accent_soft } else { p.panel_hover })
+                    .motion(motion::SNAPPY)
+                    .on_press(move |s: &mut State| s.todo_schedule_toggle_weekday(idx))
+                    .child(text(*label).font(CAPTION).color(if active {
+                        p.text
+                    } else {
+                        p.text_secondary
+                    })),
+            );
+        }
+        Some(
+            col()
+                .w_full()
+                .gap(5.0)
+                .child(text("Repeat on").font(CAPTION).color(p.text_tertiary))
+                .child(days_row),
+        )
+    } else {
+        None
+    };
+
+    let mut card = col()
+        .key("todo-schedule-dialog")
+        .role("dialog")
+        .label("Schedule to-do")
+        .w(430.0)
+        .padding(22.0)
+        .gap(13.0)
+        .radius(18.0)
+        .fill(p.canvas)
+        .border(1.0, p.border_strong)
+        .shadow(20.0, 60.0, p.shadow)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    el().size(34.0, 34.0)
+                        .center()
+                        .radius(9.0)
+                        .fill(p.accent_soft)
+                        .child(icon(Icon::Calendar, 17.0, p.accent)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(text("Schedule to-do").font(TITLE_MD).color(p.text))
+                        .child(
+                            text(editing)
+                                .font(CAPTION)
+                                .color(p.text_tertiary)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    icon_button(
+                        "schedule-close",
+                        "Close schedule",
+                        Icon::Close,
+                        28.0,
+                        14.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.close_todo_schedule()),
+                ),
+        )
+        .child(date_col)
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(
+                    col().gap(2.0).grow(1.0)
+                        .child(text("Time").font(LABEL).color(p.text))
+                        .child(
+                            text("Optional — leave blank for 09:00. A reminder needs a time.")
+                                .font(CAPTION)
+                                .color(p.text_tertiary)
+                                .wrap(),
+                        ),
+                )
+                .child(time_field),
+        )
+        .child(divider(p))
+        .child(
+            col().w_full().gap(6.0)
+                .child(text("Remind me").font(LABEL).color(p.text))
+                .child(reminders)
+                .child(
+                    text("Reminders appear in Sol and as desktop notifications while Sol is running.")
+                        .font(CAPTION)
+                        .color(p.text_tertiary)
+                        .wrap(),
+                ),
+        )
+        .child(
+            col().w_full().gap(6.0)
+                .child(text("Repeat").font(LABEL).color(p.text))
+                .child(repeats),
+        );
+    if let Some(days) = weekly {
+        card = card.child(days);
+    }
+    if let Some(err) = &ed.error {
+        card = card.child(
+            text(err.clone())
+                .key("schedule-error")
+                .role("alert")
+                .font(CAPTION)
+                .color(p.danger)
+                .wrap(),
+        );
+    }
+    card = card.child(divider(p)).child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                ghost_button(
+                    "schedule-clear",
+                    "Clear schedule",
+                    Some(Icon::Close),
+                    p.text_secondary,
+                    p,
+                )
+                .on_press(|s: &mut State| s.todo_schedule_clear()),
+            )
+            .child(el().grow(1.0))
+            .child(
+                button("schedule-cancel", "Cancel", None, false, p)
+                    .on_press(|s: &mut State| s.close_todo_schedule()),
+            )
+            .child(
+                button("schedule-save", "Save schedule", None, true, p).on_press(
+                    |s: &mut State| {
+                        s.save_todo_schedule();
+                    },
+                ),
+            ),
+    );
+
+    modal_backdrop("todo-schedule-backdrop", p)
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.close_todo_schedule();
+            tx.instant();
+        })
+        .on_press(|s: &mut State| s.close_todo_schedule())
+        .child(modal_card(card))
 }

@@ -235,7 +235,7 @@ fn notes_create_type_preview_pin_delete_search_and_edit() {
     // Delete the selected page: selection falls back to another page and its draft is gone.
     rt.click("note-delete");
     rt.frame(DT);
-    assert!(rt.state.store.note(id).is_none());
+    assert!(rt.state.store.note(id).unwrap().is_trashed());
     assert!(!rt.state.note_drafts.contains_key(&id));
     assert!(rt.state.selected_note.is_some());
     assert_ne!(rt.state.selected_note, Some(id));
@@ -287,7 +287,7 @@ fn notes_create_type_preview_pin_delete_search_and_edit() {
         tx.instant();
     });
     rt.frame(DT);
-    assert_eq!(rt.state.visible_notes().len(), rt.state.store.notes.len());
+    assert_eq!(rt.state.visible_notes().len(), rt.state.active_note_count());
 }
 
 #[test]
