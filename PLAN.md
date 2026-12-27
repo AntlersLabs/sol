@@ -1754,3 +1754,21 @@ used for live presence.
   five assets (`Sol-0.6.4-x86_64.AppImage`, `Sol-0.6.4-x86_64-linux`,
   `Sol-0.6.4-Windows-x64-Setup.exe`, `Sol-0.6.4-Windows-x64.exe`, `Sol-0.6.4-Windows-x64.zip`).
   Windows jobs used the unsigned path (SignPath variables not configured).
+
+## 44. Addendum — Keyline Icons duotone icon set (version stays v0.6.4; local commit only)
+
+- [x] **Offline extraction:** used `@keyline-icons/mcp` 4.1.0 / Keyline Icons 4.1.0 (MIT) to map
+  all 43 Sol `Icon` variants to rounded `duotone` SVGs and generated static path layers in
+  `src/icons.rs` (24×24 grid; keyline strokes, muted 0.4 fills/strokes, miter joins and even-odd
+  fill rules preserved). No JavaScript, npm dependency, icon font or runtime package in Sol.
+- [x] **Two-tone renderer:** `icons::icon` composes each icon's layers with Rune
+  `Shape::stroke_svg_styled` / `fill_svg_with`; stroke width scales as `2/24` of icon size with
+  round caps/joins and 0.4 alpha on muted layers/fills, using the caller's palette color.
+- [x] **Attribution/docs:** added `THIRD_PARTY.md` with the Keyline Icons MIT license; README
+  architecture, file tree and license sections updated.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **142 unit + 41 integration = 183
+  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1758 tree assertions across 40 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+  Refreshed dark-theme snapshots (`notes`, `todos`, `alarms`, `settings`, `comments`) visually
+  inspected with the duotone set.
+- [ ] **Push/release approval:** local only; no version bump, tag, push or GitHub Release.

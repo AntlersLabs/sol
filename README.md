@@ -640,6 +640,8 @@ Everything is plain Rust. The app depends on the `rune` crate pinned to a `dev` 
 (`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), plus `rune-notify` and `rune-kit` (same pinned Rune revision; RollingText), `serde`, `serde_json`, `chrono`, `ureq` (HTTPS for update checks/downloads; rustls on
 Linux/macOS, native Windows Schannel on Windows), `sha2` (checksum verification and PKCE),
 `uuid` (sync entity ids/device ids), `url` (OAuth redirect/callback parsing) and `winresource` (Windows icon/version resources).
+UI icons are static Keyline Icons (MIT, rounded `duotone` paths) embedded in `src/icons.rs` and drawn
+with Rune shapes — no icon font, JavaScript or runtime icon package.
 
 The cloud account/sync backend lives in the sibling directory `../sol-backend`
 (`/home/exeis10/Work/Code/rust/sol-backend`), intentionally outside this repository:
@@ -648,6 +650,7 @@ The cloud account/sync backend lives in the sibling directory `../sol-backend`
 sol/
 ├── Cargo.toml / Cargo.lock      pinned dependencies
 ├── build.rs                     Windows resource embedding (SOL icon, version info via winresource)
+├── THIRD_PARTY.md               third-party attribution (Keyline Icons, MIT)
 ├── src/
 │   ├── main.rs                  calls sol::entry::run()
 │   ├── lib.rs                   module exports
@@ -674,7 +677,7 @@ sol/
 │   ├── social.rs                comments, mentions, notifications and remote history state/workers
 │   ├── theme.rs                 two Notion-like palettes + typographic scale
 │   ├── tray.rs                  system tray + actionable alarm notifications (rune-notify)
-│   ├── icons.rs                 inline vector icons drawn with Rune shapes (no image assets)
+│   ├── icons.rs                 Keyline Icons (MIT) rounded duotone paths drawn with Rune shapes
 │   ├── widgets.rs               buttons, switches, checkboxes, pills, chips, empty states
 │   └── views/
 │       ├── mod.rs               window shell, sidebar, settings modal, toast
@@ -897,7 +900,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 182 tests, 52 scene snapshots, 4 scripted flows, 1758 tree assertions
+# one-shot full check: fmt, clippy, 183 tests, 52 scene snapshots, 4 scripted flows, 1758 tree assertions
 scripts/verify.sh
 ```
 
@@ -908,7 +911,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 141 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 142 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
@@ -1138,4 +1141,5 @@ session is available there to click through setup/uninstall).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). UI icons from [Keyline Icons](https://keylineicons.com) (MIT) — see
+[THIRD_PARTY.md](THIRD_PARTY.md).
