@@ -240,6 +240,7 @@ fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {
 
 fn update_banner(s: &State, p: &Palette) -> Option<El> {
     let info = s.update.info.as_ref()?;
+    let auto_ready = s.update.phase == UpdatePhase::Ready && s.store.settings.auto_update;
     let (title, subtitle) = match s.update.phase {
         UpdatePhase::Available => (
             format!("Update {} available", info.tag),
@@ -249,50 +250,75 @@ fn update_banner(s: &State, p: &Palette) -> Option<El> {
             format!("Downloading {}…", info.tag),
             "Fetching in the background.".to_string(),
         ),
+        UpdatePhase::Ready if auto_ready => (
+            format!("Update {} ready", info.tag),
+            "Installs when Sol quits or restarts.".to_string(),
+        ),
         UpdatePhase::Ready => (
             format!("Update {} ready", info.tag),
             "Restart to finish updating.".to_string(),
         ),
         _ => return None,
     };
-    let mut card = col()
-        .key("update-banner")
-        .w_full()
-        .px(11.0)
-        .py(10.0)
-        .gap(8.0)
-        .radius(10.0)
-        .fill(p.accent_soft)
-        .border(1.0, p.accent.alpha(0.4))
-        .radial_gradient(
-            [0.0, 0.0],
-            230.0,
-            [
-                (0.0, p.accent.alpha(if p.dark { 0.24 } else { 0.16 })),
-                (1.0, Color::TRANSPARENT),
-            ],
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(icon(Icon::Download, 16.0, p.accent))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(text(title).font(LABEL).color(p.text).truncate())
-                        .child(
-                            text(subtitle)
-                                .font(CAPTION)
-                                .color(p.text_secondary)
-                                .truncate(),
-                        ),
-                ),
-        );
+    let mut card = if auto_ready {
+        // Automatic updates stay quiet: no call to action needed, just a calm ready state.
+        col()
+            .key("update-banner")
+            .w_full()
+            .px(11.0)
+            .py(10.0)
+            .gap(8.0)
+            .radius(10.0)
+            .fill(p.panel)
+            .border(1.0, p.border)
+    } else {
+        col()
+            .key("update-banner")
+            .w_full()
+            .px(11.0)
+            .py(10.0)
+            .gap(8.0)
+            .radius(10.0)
+            .fill(p.accent_soft)
+            .border(1.0, p.accent.alpha(0.4))
+            .radial_gradient(
+                [0.0, 0.0],
+                230.0,
+                [
+                    (0.0, p.accent.alpha(if p.dark { 0.24 } else { 0.16 })),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            )
+    }
+    .child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(icon(
+                Icon::Download,
+                16.0,
+                if auto_ready {
+                    p.text_secondary
+                } else {
+                    p.accent
+                },
+            ))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(text(title).font(LABEL).color(p.text).truncate())
+                    .child(
+                        text(subtitle)
+                            .font(CAPTION)
+                            .color(p.text_secondary)
+                            .truncate(),
+                    ),
+            ),
+    );
     card = match s.update.phase {
         UpdatePhase::Available => card.child(
             button(
@@ -312,6 +338,11 @@ fn update_banner(s: &State, p: &Palette) -> Option<El> {
                 .h(24.0)
                 .child(text("Downloading…").font(CAPTION).color(p.accent)),
         ),
+        UpdatePhase::Ready if auto_ready => card.child(
+            button("update-restart-banner", "Restart now", None, false, p)
+                .h(30.0)
+                .on_press(|s: &mut State| s.apply_update_and_restart()),
+        ),
         UpdatePhase::Ready => card.child(
             button("update-restart-banner", "Restart & update", None, true, p)
                 .h(30.0)
@@ -324,6 +355,7 @@ fn update_banner(s: &State, p: &Palette) -> Option<El> {
 
 fn updates_block(s: &State, p: &Palette) -> El {
     let phase = s.update.phase;
+    let auto_on = s.store.settings.auto_update;
     let tag = s
         .update
         .info
@@ -339,6 +371,10 @@ fn updates_block(s: &State, p: &Palette) -> El {
         UpdatePhase::UpToDate => ("You're on the latest version.".to_string(), p.success),
         UpdatePhase::Available => (format!("Sol {tag} is available."), p.accent),
         UpdatePhase::Downloading => (format!("Downloading Sol {tag}…"), p.accent),
+        UpdatePhase::Ready if auto_on => (
+            format!("Sol {tag} is ready — installs when Sol quits or restarts."),
+            p.accent,
+        ),
         UpdatePhase::Ready => (
             format!("Sol {tag} is downloaded — restart to finish updating."),
             p.accent,
@@ -362,6 +398,10 @@ fn updates_block(s: &State, p: &Palette) -> El {
                 p,
             )
             .on_press(|s: &mut State| s.start_update_download()),
+        ),
+        UpdatePhase::Ready if auto_on => Some(
+            button("update-restart-settings", "Restart now", None, false, p)
+                .on_press(|s: &mut State| s.apply_update_and_restart()),
         ),
         UpdatePhase::Ready => Some(
             button("update-restart-settings", "Restart & update", None, true, p)
@@ -401,6 +441,41 @@ fn updates_block(s: &State, p: &Palette) -> El {
                         ),
                 )
                 .child(action.unwrap_or_else(el)),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    col()
+                        .gap(2.0)
+                        .grow(1.0)
+                        .shrink()
+                        .child(
+                            text("Install updates automatically")
+                                .font(BODY_STRONG)
+                                .color(p.text),
+                        )
+                        .child(
+                            text(
+                                "Download new releases quietly and install them when Sol quits or restarts.",
+                            )
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .wrap(),
+                        ),
+                )
+                .child(
+                    toggle_switch(
+                        "auto-update-switch",
+                        "Install updates automatically",
+                        auto_on,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.toggle_auto_update()),
+                ),
         );
     if phase == UpdatePhase::Failed {
         block = block.child(

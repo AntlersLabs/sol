@@ -967,6 +967,17 @@ impl State {
 
     // ----- in-app updates ----------------------------------------------------
 
+    fn update_download_dir(&self) -> std::path::PathBuf {
+        self.update
+            .download_dir
+            .clone()
+            .unwrap_or_else(updater::updates_dir)
+    }
+
+    fn update_marker_writable(&self) -> bool {
+        self.update.download_dir.is_some() || self.realtime()
+    }
+
     /// Checks the latest GitHub release on a worker thread. Manual checks work in any session
     /// (tests point `update.api_base` / `update.repo` at a local mock server).
     pub fn start_update_check(&mut self) {
@@ -1009,11 +1020,7 @@ impl State {
         let Some(info) = self.update.info.clone() else {
             return;
         };
-        let dir = self
-            .update
-            .download_dir
-            .clone()
-            .unwrap_or_else(updater::updates_dir);
+        let dir = self.update_download_dir();
         let dest = updater::download_path(&dir, &info.asset_name);
         let (sender, receiver) = mpsc::channel();
         let waker = self.waker.clone();
@@ -1040,6 +1047,11 @@ impl State {
                     UpdateEvent::Checked(Ok(Some(info))) => {
                         self.update.info = Some(info);
                         self.update.phase = UpdatePhase::Available;
+                        if self.store.settings.auto_update {
+                            // Automatically stage the verified download; installing still waits for
+                            // a normal quit/restart so active work is never interrupted.
+                            self.start_update_download();
+                        }
                     }
                     UpdateEvent::Checked(Ok(None)) => {
                         self.update.info = None;
@@ -1050,8 +1062,23 @@ impl State {
                         self.update.error = Some(err);
                     }
                     UpdateEvent::Downloaded(Ok(path)) => {
-                        self.update.downloaded = Some(path);
-                        self.update.phase = UpdatePhase::Ready;
+                        let mut pending_error = None;
+                        if self.store.settings.auto_update
+                            && self.update_marker_writable()
+                            && let Some(info) = self.update.info.clone()
+                        {
+                            let dir = self.update_download_dir();
+                            if let Err(err) = updater::write_pending(&dir, &info, &path) {
+                                pending_error = Some(err);
+                            }
+                        }
+                        if let Some(err) = pending_error {
+                            self.update.phase = UpdatePhase::Failed;
+                            self.update.error = Some(err);
+                        } else {
+                            self.update.downloaded = Some(path);
+                            self.update.phase = UpdatePhase::Ready;
+                        }
                     }
                     UpdateEvent::Downloaded(Err(err)) => {
                         self.update.phase = UpdatePhase::Failed;
@@ -1070,6 +1097,59 @@ impl State {
         }
     }
 
+    /// Toggles automatic update installation. Turning it on while a release is available starts the
+    /// background download right away; turning it on after a manual download stages the pending
+    /// install; turning it off waits for **Restart & update** instead.
+    pub fn toggle_auto_update(&mut self) {
+        let on = !self.store.settings.auto_update;
+        self.store.settings.auto_update = on;
+        self.touch();
+        if self.update_marker_writable() {
+            let dir = self.update_download_dir();
+            if on {
+                match self.update.phase {
+                    UpdatePhase::Available => self.start_update_download(),
+                    UpdatePhase::Ready => {
+                        if let (Some(info), Some(source)) =
+                            (self.update.info.clone(), self.update.downloaded.clone())
+                        {
+                            let _ = updater::write_pending(&dir, &info, &source);
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                updater::remove_pending(&dir);
+            }
+        } else if on && self.update.phase == UpdatePhase::Available {
+            self.start_update_download();
+        }
+        self.toast(if on {
+            "Updates install automatically when Sol quits"
+        } else {
+            "Updates wait for Restart & update"
+        });
+    }
+
+    /// Installs a downloaded automatic update on normal quit (real sessions only): the helper
+    /// replaces the binary without relaunching, so the next launch opens the new version.
+    pub fn install_ready_update_on_quit(&mut self) {
+        if !self.realtime() || !self.store.settings.auto_update {
+            return;
+        }
+        if self.update.phase != UpdatePhase::Ready {
+            return;
+        }
+        let (Some(info), Some(source)) = (self.update.info.clone(), self.update.downloaded.clone())
+        else {
+            return;
+        };
+        if !updater::can_replace_install(&info.install_target) {
+            return;
+        }
+        let _ = updater::spawn_helper_with_launch(&info, &source, false);
+    }
+
     /// Hands the downloaded update to the new binary's helper mode and exits so it can replace
     /// this installation and relaunch Sol. Disabled in demo/headless sessions so tests and
     /// screenshots can never replace running binaries.
@@ -1083,6 +1163,15 @@ impl State {
             return;
         };
         if self.update.phase != UpdatePhase::Ready {
+            return;
+        }
+        if !updater::can_replace_install(&info.install_target) {
+            self.update.phase = UpdatePhase::Failed;
+            self.update.error = Some(
+                "Sol can't replace itself in this folder. Download the installer from GitHub Releases."
+                    .into(),
+            );
+            self.toast("Couldn't update this install folder");
             return;
         }
         let _ = self.save_now();

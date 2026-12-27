@@ -10,7 +10,13 @@
 //! ```
 //!
 //! The helper waits (retrying) until it can atomically replace the install target, relaunches it
-//! and exits; the old process exits right after spawning the helper. No uninstall/reinstall.
+//! (when requested) and exits; the old process exits right after spawning the helper. No
+//! uninstall/reinstall.
+//!
+//! With automatic updates enabled, a verified download is also recorded in
+//! `<updates dir>/pending-update.json`. On a normal quit (and before opening the window on the next
+//! launch) the staged helper replaces the binary without relaunching, so the next start opens the
+//! new version.
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -20,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version of the running binary.
@@ -66,7 +72,7 @@ pub fn updates_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("sol-updates"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Platform {
     LinuxAppImage,
     LinuxBinary,
@@ -164,7 +170,7 @@ impl PartialOrd for Version {
 }
 
 /// A newer release of Sol with the asset that matches this installation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateInfo {
     /// Release tag, e.g. `v0.2.0`.
     pub tag: String,
@@ -180,6 +186,13 @@ pub struct UpdateInfo {
     pub platform: Platform,
     /// File replaced by the helper when installing: the AppImage, current exe, etc.
     pub install_target: PathBuf,
+}
+
+/// A verified download staged for automatic installation on quit or next launch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingUpdate {
+    pub info: UpdateInfo,
+    pub source: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -225,6 +238,17 @@ fn http_agent(timeout: Duration) -> ureq::Agent {
         Err(_) => builder,
     };
     builder.build()
+}
+
+fn current_install_target(platform: Platform) -> Result<PathBuf, String> {
+    match platform {
+        Platform::LinuxAppImage => {
+            appimage_path().ok_or_else(|| "Sol is not running from an AppImage file.".to_string())
+        }
+        _ => {
+            std::env::current_exe().map_err(|e| format!("Couldn't locate the Sol executable: {e}"))
+        }
+    }
 }
 
 /// Checks the latest GitHub release. `Ok(None)` means Sol is up to date; `Ok(Some(info))` means a
@@ -288,12 +312,7 @@ pub fn check_latest(
             platform.label()
         ));
     };
-    let install_target = match platform {
-        Platform::LinuxAppImage => appimage_path()
-            .ok_or_else(|| "Sol is not running from an AppImage file.".to_string())?,
-        _ => std::env::current_exe()
-            .map_err(|e| format!("Couldn't locate the Sol executable: {e}"))?,
-    };
+    let install_target = current_install_target(platform)?;
     Ok(Some(UpdateInfo {
         version: release.tag_name.trim_start_matches(['v', 'V']).to_string(),
         tag: release.tag_name.clone(),
@@ -323,6 +342,120 @@ pub fn download_path(dir: &Path, asset_name: &str) -> PathBuf {
         safe = format!("update-{safe}");
     }
     dir.join(safe)
+}
+
+/// Marker written next to staged downloads when an automatic install is waiting for quit/launch.
+pub fn pending_path(dir: &Path) -> PathBuf {
+    dir.join("pending-update.json")
+}
+
+/// Records a verified download for automatic installation on quit or next launch.
+pub fn write_pending(dir: &Path, info: &UpdateInfo, source: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    let pending = PendingUpdate {
+        info: info.clone(),
+        source: source.to_path_buf(),
+    };
+    let bytes = serde_json::to_vec_pretty(&pending)
+        .map_err(|e| format!("Couldn't serialize pending update: {e}"))?;
+    let path = pending_path(dir);
+    let tmp = dir.join(".pending-update.json.tmp");
+    fs::write(&tmp, &bytes).map_err(|e| format!("Couldn't write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("Couldn't store {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// Reads the staged pending update marker, if present and valid JSON.
+pub fn read_pending(dir: &Path) -> Option<PendingUpdate> {
+    let bytes = fs::read(pending_path(dir)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Removes the staged pending update marker (the downloaded file is left for manual install).
+pub fn remove_pending(dir: &Path) {
+    let _ = fs::remove_file(pending_path(dir));
+}
+
+/// True when the folder holding the running binary accepts new files, i.e. the helper can
+/// replace it in place. Read-only system installs keep working without an update attempt.
+pub fn can_replace_install(target: &Path) -> bool {
+    let Some(parent) = target.parent() else {
+        return false;
+    };
+    let probe = parent.join(format!(".sol-update-write-test-{}", std::process::id()));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// True when `pending` still targets this executable/appearance and its release is newer than
+/// `current_version`.
+pub fn pending_is_current(pending: &PendingUpdate, current_version: &str) -> bool {
+    if !pending.source.is_file() {
+        return false;
+    }
+    if pending.info.platform != Platform::current() {
+        return false;
+    }
+    let Ok(target) = current_install_target(pending.info.platform) else {
+        return false;
+    };
+    if !same_path(&pending.info.install_target, &target) {
+        return false;
+    }
+    match (
+        Version::parse(&pending.info.tag),
+        Version::parse(current_version),
+    ) {
+        (Some(latest), Some(current)) => latest > current,
+        _ => false,
+    }
+}
+
+/// Reads a staged pending update and discards the marker when it no longer applies to this
+/// installation or version.
+pub fn take_pending_for_launch(dir: &Path) -> Option<PendingUpdate> {
+    let pending = read_pending(dir)?;
+    if pending_is_current(&pending, CURRENT_VERSION) {
+        Some(pending)
+    } else {
+        remove_pending(dir);
+        None
+    }
+}
+
+/// Applies a staged automatic update before opening the window. Returns true when the helper was
+/// spawned and this process should exit so the new version can replace it and relaunch.
+pub fn apply_pending_on_launch() -> bool {
+    apply_pending_on_launch_in(&updates_dir())
+}
+
+pub fn apply_pending_on_launch_in(dir: &Path) -> bool {
+    let Some(pending) = take_pending_for_launch(dir) else {
+        return false;
+    };
+    if !can_replace_install(&pending.info.install_target) {
+        return false;
+    }
+    spawn_helper_with_launch(&pending.info, &pending.source, true).is_ok()
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -454,11 +587,12 @@ pub struct HelperPlan {
 /// Command-line plan for spawning the downloaded binary as updater helper. AppImages are started
 /// with `APPIMAGE_EXTRACT_AND_RUN=1` when extraction mode is not already requested, so the helper
 /// works even without FUSE; the helper removes that helper-only variable when relaunching.
-pub fn helper_plan_for(
+pub fn helper_plan_with_launch(
     source: &Path,
     target: &Path,
     platform: Platform,
     extract_and_run_set: bool,
+    launch: bool,
 ) -> HelperPlan {
     let mut envs = Vec::new();
     if platform == Platform::LinuxAppImage && !extract_and_run_set {
@@ -467,9 +601,18 @@ pub fn helper_plan_for(
     }
     HelperPlan {
         program: source.to_path_buf(),
-        args: helper_args(target, source, true),
+        args: helper_args(target, source, launch),
         envs,
     }
+}
+
+pub fn helper_plan_for(
+    source: &Path,
+    target: &Path,
+    platform: Platform,
+    extract_and_run_set: bool,
+) -> HelperPlan {
+    helper_plan_with_launch(source, target, platform, extract_and_run_set, true)
 }
 
 pub fn helper_plan(source: &Path, target: &Path, platform: Platform) -> HelperPlan {
@@ -482,12 +625,22 @@ pub fn helper_plan(source: &Path, target: &Path, platform: Platform) -> HelperPl
 }
 
 /// Spawns the downloaded binary in helper mode. On success the caller should exit so the helper
-/// can replace the executable and relaunch Sol.
-pub fn spawn_helper(info: &UpdateInfo, source: &Path) -> Result<(), String> {
+/// can replace the executable (and relaunch Sol when `launch` is true).
+pub fn spawn_helper_with_launch(
+    info: &UpdateInfo,
+    source: &Path,
+    launch: bool,
+) -> Result<(), String> {
     if !source.is_file() {
         return Err("Downloaded update file is missing.".into());
     }
-    let plan = helper_plan(source, &info.install_target, info.platform);
+    let plan = helper_plan_with_launch(
+        source,
+        &info.install_target,
+        info.platform,
+        std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_some(),
+        launch,
+    );
     let mut cmd = Command::new(&plan.program);
     cmd.args(&plan.args)
         .stdin(Stdio::null())
@@ -499,6 +652,11 @@ pub fn spawn_helper(info: &UpdateInfo, source: &Path) -> Result<(), String> {
     cmd.spawn()
         .map_err(|e| format!("Couldn't start the update helper: {e}"))?;
     Ok(())
+}
+
+/// Spawns the downloaded binary in helper mode and relaunches the installed binary.
+pub fn spawn_helper(info: &UpdateInfo, source: &Path) -> Result<(), String> {
+    spawn_helper_with_launch(info, source, true)
 }
 
 /// Returns `Some(exit code)` when Sol was started as the updater helper.
@@ -770,6 +928,99 @@ mod tests {
             plan.program,
             PathBuf::from("/tmp/Sol-0.2.0-Windows-x64.exe")
         );
+    }
+
+    #[test]
+    fn helper_plan_without_launch_installs_quietly() {
+        let source = Path::new("/home/sam/.local/share/sol/updates/Sol-0.2.0-x86_64-linux");
+        let target = Path::new("/home/sam/.local/bin/sol");
+        let plan = helper_plan_with_launch(source, target, Platform::LinuxBinary, false, false);
+        assert_eq!(
+            plan.args.len(),
+            3,
+            "no --launch flag when installing on quit"
+        );
+        assert_eq!(plan.args[0], OsString::from(HELPER_FLAG));
+        assert_eq!(plan.args[1], OsString::from(target.as_os_str()));
+        assert_eq!(plan.args[2], OsString::from(source.as_os_str()));
+    }
+
+    #[test]
+    fn pending_update_round_trips_and_validates() {
+        let dir = std::env::temp_dir().join(format!(
+            "sol-pending-test-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("Sol-99.0.0-x86_64-linux");
+        fs::write(&source, b"new binary").unwrap();
+        let platform = Platform::current();
+        let info = UpdateInfo {
+            tag: "v99.0.0".into(),
+            version: "99.0.0".into(),
+            html_url: "https://example.invalid/v99".into(),
+            asset_name: "Sol-99.0.0-x86_64-linux".into(),
+            asset_url: "https://example.invalid/asset".into(),
+            asset_size: 10,
+            asset_digest: Some(format!("sha256:{}", sha256_hex(b"new binary"))),
+            platform,
+            install_target: current_install_target(platform).unwrap(),
+        };
+        write_pending(&dir, &info, &source).unwrap();
+        let pending = read_pending(&dir).expect("pending marker reads back");
+        assert_eq!(pending.info, info);
+        assert_eq!(pending.source, source);
+        assert!(pending_is_current(&pending, CURRENT_VERSION));
+        assert!(!pending_is_current(&pending, "99.0.0"), "already installed");
+        assert!(!pending_is_current(&pending, "100.0.0"), "older release");
+
+        let mut wrong_target = pending.clone();
+        wrong_target.info.install_target = dir.join("elsewhere");
+        assert!(!pending_is_current(&wrong_target, CURRENT_VERSION));
+
+        // take_pending_for_launch keeps applicable markers and discards stale ones.
+        assert!(take_pending_for_launch(&dir).is_some());
+        assert!(pending_path(&dir).exists());
+        remove_pending(&dir);
+        assert!(read_pending(&dir).is_none());
+        write_pending(&dir, &info, &source).unwrap();
+        let mut stale = info.clone();
+        stale.tag = format!("v{CURRENT_VERSION}");
+        write_pending(&dir, &stale, &source).unwrap();
+        assert!(take_pending_for_launch(&dir).is_none());
+        assert!(!pending_path(&dir).exists(), "stale marker is cleaned up");
+
+        // A marker whose download vanished is stale too.
+        write_pending(&dir, &info, &source).unwrap();
+        let _ = fs::remove_file(&source);
+        assert!(take_pending_for_launch(&dir).is_none());
+        fs::write(pending_path(&dir), b"not json").unwrap();
+        assert!(read_pending(&dir).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_folder_write_check_protects_read_only_installs() {
+        let dir =
+            std::env::temp_dir().join(format!("sol-write-test-{}-{}", std::process::id(), line!()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("sol");
+        fs::write(&target, b"old").unwrap();
+        assert!(can_replace_install(&target));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(
+                !can_replace_install(&target),
+                "read-only folder must not be replaced"
+            );
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

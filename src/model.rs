@@ -424,6 +424,9 @@ pub struct Settings {
     /// Desktop notifications for new comments, mentions and invitations while hidden.
     #[serde(default = "default_true")]
     pub desktop_social_notifications: bool,
+    /// Download new releases automatically and install them when Sol quits or next launches.
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
 }
 
 fn default_true() -> bool {
@@ -441,6 +444,7 @@ impl Default for Settings {
             todo_sort: TodoSort::Priority,
             todo_reminders: true,
             desktop_social_notifications: true,
+            auto_update: true,
         }
     }
 }
@@ -2128,6 +2132,7 @@ mod tests {
     fn open_at_startup_and_close_to_tray_default_to_true_and_migrate_old_settings() {
         assert!(Settings::default().open_at_startup);
         assert!(Settings::default().close_to_tray);
+        assert!(Settings::default().auto_update);
         assert!(Store::empty().settings.open_at_startup);
         assert!(Store::empty().settings.close_to_tray);
         // A store written before the startup preference existed still loads, defaulting to on.
@@ -2143,6 +2148,10 @@ mod tests {
         assert!(
             store.settings.close_to_tray,
             "missing close-to-tray field defaults to enabled"
+        );
+        assert!(
+            store.settings.auto_update,
+            "missing auto-update field defaults to enabled"
         );
         // Explicitly disabled survives a JSON round-trip.
         let mut store = Store::empty();
@@ -2565,6 +2574,7 @@ mod tests {
             assert!(store.attachments.is_empty());
             assert!(store.settings.todo_reminders);
             assert!(store.settings.desktop_social_notifications);
+            assert!(store.settings.auto_update);
             assert!(!store.repair());
         }
     }

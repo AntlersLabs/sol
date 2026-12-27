@@ -87,7 +87,12 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(authors_block(p))
         .child(divider(p));
     if let Some(info) = pending_update {
-        page = page.child(update_notice(info, s.update.phase, p));
+        page = page.child(update_notice(
+            info,
+            s.update.phase,
+            s.store.settings.auto_update,
+            p,
+        ));
     }
 
     for (index, release) in releases::RELEASES.iter().enumerate() {
@@ -141,9 +146,12 @@ pub fn view(s: &State, p: &Palette) -> El {
 
 /// When the updater knows about a newer release, point to the install button and promise the
 /// fresh notes here.
-fn update_notice(info: &UpdateInfo, phase: UpdatePhase, p: &Palette) -> El {
+fn update_notice(info: &UpdateInfo, phase: UpdatePhase, auto_update: bool, p: &Palette) -> El {
     let detail = match phase {
         UpdatePhase::Downloading => "Downloading in the background — its notes will appear here once installed.".to_string(),
+        UpdatePhase::Ready if auto_update => {
+            "Downloaded and ready — installs automatically when Sol quits or restarts.".to_string()
+        }
         UpdatePhase::Ready => "Downloaded and ready — restart from the sidebar or Settings → Updates to install it.".to_string(),
         _ => "A newer release is ready to install from the sidebar or Settings → Updates. Its notes will appear here afterwards.".to_string(),
     };

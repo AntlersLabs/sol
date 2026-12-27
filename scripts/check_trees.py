@@ -482,6 +482,8 @@ check_node(t, "settings", "tray-switch", role="switch", label="Keep alarms runni
 ok(any_a11y_contains(t, "Closing the window hides Sol in the tray so alarms keep ringing."), "settings: tray hint should explain closing to tray")
 check_node(t, "settings", "update-status", label="Not checked yet.")
 check_node(t, "settings", "update-check", role="button", label="Check for updates")
+check_node(t, "settings", "auto-update-switch", role="switch",
+           label="Install updates automatically", state="checked")
 check_node(t, "settings", "data-path", contains="Demo workspace")
 check_node(t, "settings", "account-open", role="button", label="Sign in")
 check_node(t, "settings", "settings-done", role="button", label="Done")
@@ -497,9 +499,20 @@ ok(any_a11y_contains(t, "Update v0.7.0 available"), "update-available: banner ti
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
 check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.0")
 
+# ----- update ready for automatic install on quit/restart -------------------------------------
+t = load("update-ready")
+require_keys(t, "update-ready", ["update-banner", "update-restart-banner", "sidebar", "save-status"])
+ok(any_a11y_contains(t, "Update v0.7.0 ready"), "update-ready: quiet ready title should be visible")
+ok(any_a11y_contains(t, "Installs when Sol quits or restarts."),
+   "update-ready: automatic install hint should be visible")
+check_node(t, "update-ready", "update-restart-banner", role="button", label="Restart now")
+ok(not any_a11y_contains(t, "Restart & update"),
+   "update-ready: automatic mode does not require a manual Restart & update click")
+
 # ----- settings showing an available update ---------------------------------------------------
 t = load("settings-update")
-require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings"])
+require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings",
+                                     "auto-update-switch"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
 check_node(t, "settings-update", "update-status", label="Sol v0.7.0 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
@@ -925,4 +938,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 39 scenes")
+print(f"OK: {checks} headless tree assertions passed across 40 scenes")

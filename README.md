@@ -61,7 +61,8 @@ alarm groups (`todo-groups-dark.png`, `alarms-groups-dark.png`)**, **rich Markdo
 strikethrough, nested lists and highlighted code (`markdown-dark.png`, `markdown-light.png`)**,
 **clickable links and copyable
 Preview (`links-dark.png`)**, **the What's New release-notes tab (`releases-dark.png`)**, **update
-available banner (`update-available.png`) and update settings (`settings-update.png`)**, **live
+available banner (`update-available.png`), quiet auto-update ready state (`update-ready.png`) and
+update settings (`settings-update.png`)**, **live
 collaboration on a shared page (`shared-page-dark.png`), the “Who’s here” presence popover
 (`shared-people-dark.png`), shared Edit mode (`shared-edit-dark.png`) and the group sharing dialog
 (`sharing-dark.png`)**, **Trash (`trash-dark.png`), page history (`history-dark.png`), due/repeat
@@ -312,8 +313,9 @@ Detailed install steps and building from source are in [Build and run](#build-an
   line. The `AUTHORS` / `RELEASES` lists in `src/releases.rs` are plain data so more authors or
   releases can be credited later; a unit test keeps the newest entry's version in sync with
   `Cargo.toml`.
-- If the updater knows a newer release is available, a notice at the top of the tab points to the
-  sidebar/Settings update buttons and promises its notes once installed.
+- If the updater knows a newer release is available, a notice at the top of the tab explains that
+  it is downloading/ready (installs automatically when Sol quits or restarts, or from the update
+  buttons when automatic updates are off) and promises its notes once installed.
 - The notes ship inside the binary, so the tab works offline and in demo/headless runs.
 
 #### Alarm priorities → sound
@@ -457,8 +459,9 @@ and deployment notes.
 - **Keep alarms running when closed** (on by default): closing the window hides Sol to the system tray
   instead of quitting so alarms still ring (see **Background operation** above). Toggle it in
   Settings; turning it off makes the close button quit Sol.
-- **Updates** section: shows the running version, update status, **Check for updates**, **Update now** or
-  **Restart & update** (see below).
+- **Updates** section: shows the running version, update status, **Install updates automatically**
+  (on by default), and **Check for updates**, **Update now** or **Restart now / Restart & update**
+  as appropriate (see below).
 - **Data** section shows the exact `store.json` path in real sessions.
 - Toasts confirm actions (saved, pinned, snoozed, alarm set…); sidebar footer shows save state.
 
@@ -498,29 +501,38 @@ enabled by default:
 - Windows users can review or disable it in Task Manager → Startup apps, or by turning off
   **Open Sol at startup** in Sol's Settings.
 
-### Updating from GitHub Releases (in-app update button)
+### Updating from GitHub Releases (automatic in-app updates)
 
 Sol checks GitHub Releases itself and updates in place — no uninstall/reinstall, no admin rights:
 
 1. **Check.** Every real launch starts a background check of
    `https://api.github.com/repos/<owner>/<repo>/releases/latest` (and re-checks every 6 hours while
    running). The network call never blocks the UI; headless/demo/test runs never make it.
-2. **Visible Update button.** If the latest tag is newer than the running version, a card appears at the
-   bottom of the sidebar: **Update vX.Y.Z available** with an **Update to vX.Y.Z** button. The same
-   status and an **Update now** button appear in **Settings → Updates**, together with **Check for
-   updates** for manual checks.
-3. **Verified download.** Clicking Update downloads the asset for your exact install to
-   `<data dir>/updates/`:
+2. **Automatic download (default).** With **Install updates automatically** on (the default),
+   a newer tag starts a quiet background download immediately. The sidebar card shows
+   **Downloading vX.Y.Z…** and then settles into a calm **Update vX.Y.Z ready — Installs when Sol
+   quits or restarts.** state with an optional **Restart now** button; Settings shows the same
+   status and an **Install updates automatically** switch. Turning the switch off uses the manual
+   flow instead: **Update vX.Y.Z available** / **Update to vX.Y.Z** → **Restart & update**.
+3. **Verified download.** The asset for your exact install is saved to `<data dir>/updates/`:
    - Windows: `Sol-<ver>-Windows-x64.exe`
    - Linux AppImage: `Sol-<ver>-x86_64.AppImage`
    - Linux standalone binary: `Sol-<ver>-x86_64-linux`
 
    The download is checked for expected size, executable magic (`MZ` / `ELF`) and, when GitHub supplies
    an asset digest, its SHA-256 checksum. Failures are shown in Settings and never break the app.
-4. **Restart & update.** The card changes to **Restart & update**. Clicking it saves your data, spawns
-   the newly downloaded binary with `--sol-apply-update <install target> <download> --launch`, and exits.
-   The new binary runs in helper mode: it atomically replaces the old file (retrying briefly on Windows
-   until the old `.exe` unlocks), relaunches Sol, and cleans up the staged download.
+4. **Install on quit or next launch.** When automatic updates are on, a verified download is also
+   recorded as `<data dir>/updates/pending-update.json`. On a normal quit (tray **Quit**, or closing
+   when not hiding to tray) Sol saves your data and spawns the downloaded binary in helper mode
+   without relaunching: it atomically replaces the old file (retrying briefly on Windows until the
+   old `.exe` unlocks) and exits, so the next launch opens the new version. If the app was killed or
+   the machine restarted before that, the next real launch applies the pending update before opening
+   the window. Clicking **Restart now** / **Restart & update** does the same immediately with
+   `--sol-apply-update <install target> <download> --launch`. Stale markers are discarded on launch.
+
+Sol never force-restarts mid-edit or while an alarm is ringing: automatic installs wait for a normal
+quit/restart. Read-only system installs (for example `/usr/bin/sol`) cannot replace themselves;
+manual installs from GitHub Releases always work.
 
 **TLS backends:** Linux builds use ureq's compiled-in rustls connector by default. Windows builds
 attach the native-tls Schannel connector explicitly in http_agent — without that, ureq has no
@@ -536,7 +548,8 @@ locally falls back to `anomalyco/sol`; override at runtime or build time with `S
 `v0.6.2` (or run the **Release** workflow with that tag). It builds and attaches
 `Sol-0.6.2-x86_64.AppImage`, `Sol-0.6.2-x86_64-linux`, the Windows installer
 `Sol-0.6.2-Windows-x64-Setup.exe`, the portable `Sol-0.6.2-Windows-x64.exe` and the Windows zip.
-Existing installs see the new release on their next check and show the Update button.
+Existing installs see the new release on their next check and either download it automatically or
+show the Update button when automatic updates are off; installation lands on the next quit/restart.
 
 ## Frequently asked questions (FAQ)
 
@@ -553,8 +566,9 @@ a local store, and optional Ocean sync keeps your own devices in step.
 
 ### Does Sol work offline?
 Yes. Notes, to-dos, alarms, settings and groups are stored locally in a JSON file, and the app needs
-no internet connection to run. Network access is only the optional **Check for updates** /
-download from GitHub Releases and, if you sign in, sync with the Sol backend you configure.
+no internet connection to run. Network access is only the GitHub Releases update check/download
+(automatic background downloads can be switched off, and Sol still runs fully offline) and, if you
+sign in, sync with the Sol backend you configure.
 
 ### Which platforms does Sol support?
 Sol runs on **Windows 10/11** and **Linux**. Releases include a Windows installer, portable Windows
@@ -593,9 +607,10 @@ someone explicitly given delete access) can delete a page — the backend enforc
 
 ### Is there a Windows installer, and does Sol update itself?
 Yes. The Windows release includes an Inno Setup installer (`Sol-<version>-Windows-x64-Setup.exe`)
-with a Start Menu shortcut and uninstaller, plus portable builds. On both Windows and Linux, Sol can
-check GitHub Releases from the sidebar or Settings, verify and download the update, and restart into
-the new version.
+with a Start Menu shortcut and uninstaller, plus portable builds. On both Windows and Linux, Sol
+checks GitHub Releases automatically, downloads and verifies updates in the background, and installs
+them when Sol quits or next starts (or immediately from **Restart now**); **Install updates
+automatically** can be switched off in Settings for the manual Update / Restart & update flow.
 
 ### Is my data private?
 Yes. Sol has no telemetry and keeps working data local in `store.json`; signing in with Ocean is
@@ -624,7 +639,7 @@ sol/
 │   ├── entry.rs                 AppSpec, scenes, shortcuts, poll and close hooks
 │   ├── app.rs                   State, drafts, navigation, autosave, alarm lifecycle
 │   ├── autostart.rs             Windows Run key + Linux XDG autostart (launch at sign-in)
-│   ├── updater.rs               GitHub Releases check, verified download, updater helper mode
+│   ├── updater.rs               GitHub Releases check/download, pending auto-install marker + helper
 │   ├── model.rs                 Note, Todo, Alarm, Priority, Repeat, Settings, Store + helpers
 │   ├── alarm.rs                 pure scheduling: next occurrence, snooze, dismiss, due ordering
 │   ├── sound.rs                 pure PCM synthesis per priority + SoundEngine over AudioOutput
@@ -867,26 +882,26 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 176 tests, 51 scene snapshots, 4 scripted flows, 1706 tree assertions
+# one-shot full check: fmt, clippy, 180 tests, 52 scene snapshots, 4 scripted flows, 1721 tree assertions
 scripts/verify.sh
 ```
 
 Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
-`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `settings-update`, `releases`.
+`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `update-ready`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 137 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 140 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth**) + 39 headless integration
-  tests on `App::headless_runtime` (27 in `tests/headless.rs` + 3 mock-backend account/sync tests in
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks**) + 40 headless integration
+  tests on `App::headless_runtime` (28 in `tests/headless.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
   reminders/recurrence, attachments/export/import/PDF and read-only/shared undo + 1 mock-backend
@@ -924,8 +939,10 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   the OS in headless mode), autosave + reload round-trip, corrupt-store recovery, **weekly alarm
   start-date editing via its calendar**, close-to-tray state machine (hidden window, tray commands
   drained by poll: Open/Mute/Snooze/Dismiss/Quit/HostShown, hidden alarm still rings and reveals the
-  window, setting off turns close back into quit), **update check → sidebar Update button + Settings
-  status → mock-server download with SHA-256/Digest verification → Restart & update button**, and
+  window, setting off turns close back into quit), **update check → automatic background download
+  with SHA-256/Digest verification → quiet ready state + pending marker → Settings switch off/on
+  clears/restages the pending install (and enabling it while available starts downloading) → manual
+  Update button + Restart & update flow**, and
   up-to-date / 404 error paths against a local mock GitHub API. The account/sync integration tests
   run against a local mock Sol backend: Ocean PKCE sign-in/cancel/state checks/sign-out, first
   pull-only then upload with UUID group references, 30-second interval pull, remote edit/tombstone,
@@ -941,7 +958,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   share rows. Live sessions cover presence (typing, field and selection snippets), two-way edits
   into drafts and the owner's store, popover/field flags, and revoking access while a page is open.
   All green.
-- **`scripts/verify.sh`:** renders every scene (51 snapshots + 4 scripted flows = 55 PNGs in
+- **`scripts/verify.sh`:** renders every scene (52 snapshots + 4 scripted flows = 56 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
   accepted statuses, the permission picker and per-row permission pills, name/email search
@@ -951,9 +968,10 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   popover and shared Edit mode with remote highlights, plus rich Markdown in dark and light themes
   with tables, nested lists, strikethrough and highlighted Rust/SQL code blocks), runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1706** a11y/element-tree checks
-  across 39 scenes with `scripts/check_trees.py` (including the new Trash, history, due/repeat,
-  schedule dialog, image preview, comments, notifications and Markdown/code scenes). It also validates the SEO landing page and
+  and saving an alarm; snoozing a ringing alarm) and asserts **1721** a11y/element-tree checks
+  across 40 scenes with `scripts/check_trees.py` (including the new Trash, history, due/repeat,
+  schedule dialog, image preview, comments, notifications, Markdown/code and quiet update-ready
+  scenes). It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).
@@ -1061,8 +1079,9 @@ session is available there to click through setup/uninstall).
 - Corrupt-file backups live next to them as `store.json.bak` / `sync.json.bak`.
 - The first real launch starts with just a **Welcome to Sol** page and no to-dos or alarms; the richer
   demo content (5 pages, 7 to-dos, 5 alarms) is used only by the scripted/demo showcase and tests.
-- No telemetry, and no account is needed to use Sol. Network access is limited to the optional GitHub
-  Releases update check/download and, if you enable sync, your configured Sol backend (which uses
+- No telemetry, and no account is needed to use Sol. Network access is limited to GitHub Releases
+  update checks/downloads (automatic updates can be switched off) and, if you enable sync, your
+  configured Sol backend (which uses
   Ocean for sign-in and your own external PostgreSQL database for storage).
 
 ## Limitations (by design for v1)
@@ -1097,8 +1116,10 @@ session is available there to click through setup/uninstall).
   been exercised from this Linux machine (Windows CI only builds/cross-checks the code).
 - **Open Sol at startup** launches the normal window; closing it tucks Sol into the tray. Starting
   directly hidden into the tray at login is not implemented yet.
-- Updates are user-initiated: the app checks in the background and shows the Update button, downloads
-  when clicked, and restarts when you click **Restart & update**. There is no silent background install.
+- Updates are automatic downloads plus install-on-quit/next-launch by default: Sol never
+  force-restarts mid-edit or while ringing, and **Install updates automatically** can be turned off in
+  Settings for the older click-to-download / **Restart & update** flow. Read-only system installs
+  cannot self-replace. The Windows builds are currently unsigned (see above).
 
 ## License
 

@@ -1036,6 +1036,7 @@ fn apply_settings(store: &mut Store, data: &Value) -> bool {
         todo_sort: payload.todo_sort,
         todo_reminders: before.todo_reminders,
         desktop_social_notifications: before.desktop_social_notifications,
+        auto_update: before.auto_update,
     };
     store.settings != before
 }

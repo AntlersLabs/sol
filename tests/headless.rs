@@ -1321,6 +1321,17 @@ fn theme_toggle_and_settings_dialog_update_persisted_preferences() {
     rt.frame(DT);
     assert!(rt.state.store.settings.close_to_tray);
 
+    // Automatic update installation defaults on and is exposed as a switch in Updates.
+    assert!(rt.state.store.settings.auto_update);
+    let tree = rt.accessibility_json();
+    let auto_switch = by_key(&tree, "auto-update-switch").expect("auto-update switch");
+    assert_eq!(
+        auto_switch.get("role").and_then(Value::as_str),
+        Some("switch")
+    );
+    assert_eq!(name_of(auto_switch), "Install updates automatically");
+    assert!(has_state(auto_switch, "checked"));
+
     rt.click("theme-light");
     rt.frame(DT);
     assert_eq!(rt.state.store.settings.theme, ThemePref::Light);
@@ -1551,6 +1562,15 @@ fn wait_for_update(rt: &mut Runtime<State>, done: impl Fn(UpdatePhase) -> bool) 
     );
 }
 
+fn scroll_settings_down(rt: &mut Runtime<State>) {
+    let rect = rt.presented("settings-body").expect("settings body").0;
+    let x = rect[0] + rect[2] * 0.5;
+    let y = rect[1] + rect[3] * 0.5;
+    rt.pointer_move(x, y);
+    rt.wheel(x, y, -900.0);
+    rt.frame(DT);
+}
+
 #[test]
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
@@ -1600,6 +1620,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let api_base = server.base.clone();
     let download_dir = dir.clone();
     rt.update(|s, tx| {
+        s.store.settings.auto_update = false;
         s.update.api_base = Some(api_base);
         s.update.repo = Some("test/sol".into());
         s.update.download_dir = Some(download_dir);
@@ -1686,6 +1707,176 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error.is_none(),
         "demo-mode restart is a no-op, not an error"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn automatic_updates_download_stage_on_quit_and_obey_settings() {
+    let (asset_name, payload) = if cfg!(target_os = "windows") {
+        (
+            "Sol-0.7.0-Windows-x64.exe",
+            b"MZ-sol-update-payload".to_vec(),
+        )
+    } else {
+        (
+            "Sol-0.7.0-x86_64-linux",
+            b"\x7fELF-sol-update-payload".to_vec(),
+        )
+    };
+    let digest = updater::sha256_hex(&payload);
+    let server = MockHttp::start(|base| {
+        let release = serde_json::json!({
+            "tag_name": "v0.7.0",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.7.0",
+            "assets": [{
+                "name": asset_name,
+                "browser_download_url": format!("{base}/download/{asset_name}"),
+                "size": payload.len(),
+                "digest": format!("sha256:{digest}"),
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        vec![
+            (
+                "/repos/test/sol/releases/latest".to_string(),
+                release,
+                "application/json",
+            ),
+            (
+                format!("/download/{asset_name}"),
+                payload.clone(),
+                "application/octet-stream",
+            ),
+        ]
+    });
+    let dir = std::env::temp_dir().join(format!(
+        "sol-auto-update-it-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+
+    let mut rt = demo();
+    rt.frame(0.0);
+    assert!(
+        rt.state.store.settings.auto_update,
+        "automatic updates should be on by default"
+    );
+    let api_base = server.base.clone();
+    let download_dir = dir.clone();
+    rt.update(|s, tx| {
+        s.update.api_base = Some(api_base);
+        s.update.repo = Some("test/sol".into());
+        s.update.download_dir = Some(download_dir);
+        s.start_update_check();
+        tx.instant();
+    });
+    rt.frame(DT);
+    let phase = wait_for_update(&mut rt, |p| {
+        matches!(p, UpdatePhase::Ready | UpdatePhase::Failed)
+    });
+    assert_eq!(
+        phase,
+        UpdatePhase::Ready,
+        "error: {:?}",
+        rt.state.update.error
+    );
+    let downloaded = dir.join(asset_name);
+    assert_eq!(fs::read(&downloaded).unwrap(), payload);
+    let pending = updater::read_pending(&dir).expect("pending install marker should be written");
+    assert_eq!(pending.info.tag, "v0.7.0");
+    assert_eq!(pending.source, downloaded);
+    assert!(
+        pending
+            .info
+            .asset_digest
+            .as_deref()
+            .is_some_and(|d| d.starts_with("sha256:"))
+    );
+
+    // With automatic updates on, the sidebar shows a quiet ready state and an optional Restart now.
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(contains_text(&tree, "Update v0.7.0 ready"));
+    assert!(contains_text(&tree, "Installs when Sol quits or restarts."));
+    assert_eq!(
+        name_of(by_key(&tree, "update-restart-banner").expect("quiet restart button")),
+        "Restart now"
+    );
+    // Demo/headless sessions never spawn helpers, even from the quit hook.
+    rt.state.install_ready_update_on_quit();
+    assert_eq!(fs::read(&downloaded).unwrap(), payload);
+
+    // The Settings switch defaults on; turning it off removes the pending marker and returns to
+    // the explicit Restart & update state. Turning it on again restages the pending marker.
+    rt.click("open-settings");
+    rt.frame(DT);
+    scroll_settings_down(&mut rt);
+    let tree = rt.accessibility_json();
+    assert!(has_state(
+        by_key(&tree, "auto-update-switch").expect("auto update switch"),
+        "checked"
+    ));
+    assert!(contains_text(
+        &tree,
+        "Sol v0.7.0 is ready — installs when Sol quits or restarts."
+    ));
+    rt.click("auto-update-switch");
+    rt.frame(DT);
+    assert!(!rt.state.store.settings.auto_update);
+    assert!(
+        updater::read_pending(&dir).is_none(),
+        "turning automatic updates off clears the pending install"
+    );
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "update-restart-settings").expect("manual restart button")),
+        "Restart & update"
+    );
+    assert!(contains_text(
+        &tree,
+        "Sol v0.7.0 is downloaded — restart to finish updating."
+    ));
+    scroll_settings_down(&mut rt);
+    rt.click("auto-update-switch");
+    rt.frame(DT);
+    assert!(rt.state.store.settings.auto_update);
+    assert!(
+        updater::read_pending(&dir).is_some(),
+        "turning automatic updates back on restages the pending install"
+    );
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "update-restart-settings").expect("quiet restart button")),
+        "Restart now"
+    );
+
+    // Enabling automatic updates while a release is merely available starts the download itself.
+    rt.update(|s, tx| {
+        s.store.settings.auto_update = false;
+        s.update.downloaded = None;
+        s.update.phase = UpdatePhase::Available;
+        updater::remove_pending(&dir);
+        tx.instant();
+    });
+    rt.frame(DT);
+    scroll_settings_down(&mut rt);
+    rt.click("auto-update-switch");
+    rt.frame(DT);
+    assert!(rt.state.store.settings.auto_update);
+    assert!(matches!(
+        rt.state.update.phase,
+        UpdatePhase::Downloading | UpdatePhase::Ready
+    ));
+    let phase = wait_for_update(&mut rt, |p| p != UpdatePhase::Downloading);
+    assert_eq!(
+        phase,
+        UpdatePhase::Ready,
+        "error: {:?}",
+        rt.state.update.error
+    );
+    assert!(updater::read_pending(&dir).is_some());
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -35,6 +35,13 @@ fn flush_on_close(s: &mut State, _tx: &mut Tx) {
     }
 }
 
+fn on_quit(s: &mut State, _tx: &mut Tx) {
+    if s.dirty {
+        s.save_now();
+    }
+    s.install_ready_update_on_quit();
+}
+
 /// User-initiated window close: hide into the system tray when available, otherwise close
 /// normally (the app then exits).
 fn on_close_request(s: &mut State, _tx: &mut Tx) -> CloseResponse {
@@ -1072,6 +1079,14 @@ fn scene_update_available(s: &mut State) {
     s.toast = None;
 }
 
+fn scene_update_ready(s: &mut State) {
+    scene_update_available(s);
+    s.update.phase = UpdatePhase::Ready;
+    s.update.downloaded = Some(std::path::PathBuf::from(
+        "/home/you/.local/share/sol/updates/Sol-0.7.0",
+    ));
+}
+
 fn scene_settings_update(s: &mut State) {
     scene_update_available(s);
     s.settings_open = true;
@@ -1161,6 +1176,7 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("shared-people", scene_shared_people),
     ("shared-edit", scene_shared_edit),
     ("update-available", scene_update_available),
+    ("update-ready", scene_update_ready),
     ("settings-update", scene_settings_update),
     ("releases", scene_releases),
     ("groups", scene_groups),
@@ -1192,7 +1208,7 @@ pub fn app() -> App<State> {
         .app_id("sol")
         .strict_keys(true)
         .on_close(flush_on_close)
-        .on_quit(flush_on_close)
+        .on_quit(on_quit)
         .on_close_request(on_close_request)
         .on_reopen(on_reopen)
         .on_open_url(on_open_url);
@@ -1218,6 +1234,11 @@ pub fn run() {
     // Sol runs) hands the launch to the running process. Headless CLI runs
     // (--scene/--snap/--tree/--script...) always run on their own.
     if !dev_cli && !rune::single_instance("com.antlerslabs.sol") {
+        return;
+    }
+    // A previous session may have downloaded an automatic update without finishing the install.
+    // Spawn the helper, exit, and let it replace this binary and relaunch the new version.
+    if !dev_cli && crate::updater::apply_pending_on_launch() {
         return;
     }
     if !dev_cli {

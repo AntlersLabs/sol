@@ -1632,3 +1632,42 @@ used for live presence.
   clean (`cargo check --target x86_64-pc-windows-gnu --lib --tests`).
 - [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
   deploy or Sol release performed. Local commits only; awaiting explicit push approval.
+
+## 40. Addendum — automatic updates (download automatically, install on quit/restart; version frozen)
+
+- [x] **Setting (`Settings::auto_update`, on by default):** device-local preference with serde
+  default true and migration for old `store.json`; preserved across sync `Settings` payloads so
+  devices choose independently; switch in **Settings → Updates** ("Install updates automatically").
+- [x] **Automatic download (`src/app.rs`):** when the startup/6-hour check finds a newer release and
+  automatic updates are on, the verified download starts immediately (SHA-256/digest/size/magic
+  checks unchanged). Download completion writes an atomic
+  `<updates dir>/pending-update.json` marker with the `UpdateInfo` and source path. Turning the
+  setting off removes the marker and falls back to **Update now** / **Restart & update**; turning it
+  on while a release is available starts the download; while ready it restages the marker.
+- [x] **Quiet ready UI (`src/views/mod.rs`, `src/views/releases.rs`):** ready state with automatic
+  updates on uses a calm neutral sidebar card — **Update vX ready / Installs when Sol quits or
+  restarts.** with an optional secondary **Restart now** button; Settings shows matching status and
+  button. Manual mode keeps the accent banner and **Restart & update**. What's New notice matches.
+- [x] **Install on quit or next launch (`src/entry.rs`, `src/updater.rs`):**
+  - `on_quit` saves pending edits, then spawns the downloaded binary helper without `--launch` to
+    atomically replace the target while Sol exits; next launch opens the new version.
+  - `entry::run` (real non-CLI launches only, after single-instance handoff) checks
+    `pending-update.json` before opening the window; if the download still exists, targets this exact
+    install target/appearance and is newer than the running version, it spawns the helper with
+    `--launch` and exits so the new version takes over. Stale/invalid markers are removed.
+  - `can_replace_install` probes whether the install folder is writable before applying at
+    startup/quit or manual restart, so read-only system installs never lose the app window; failures
+    leave the marker for retry and manual installs from GitHub Releases always work.
+- [x] **Tests:** updater unit tests for pending marker round-trip/validation/stale cleanup, helper
+  plan without `--launch`, and read-only folder probe; headless test for default-on automatic
+  download, pending marker, quiet banner/UI, optional quit hook guard in headless, Settings switch
+  off/on clearing/restaging marker, enabling while available starts downloading, plus existing
+  manual Update/Download/Restart flow kept with auto off.
+- [x] **Scenes/docs:** new `update-ready` scene + tree assertions; settings trees assert the new
+  switch; README/SYNC/index/llms updated.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **140 unit + 40 integration = 180
+  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1721 tree assertions across 40 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --lib --tests`).
+  `update-ready.png` visually inspected.
+- [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
+  deploy or Sol release performed. Local commits only; awaiting explicit push approval.
