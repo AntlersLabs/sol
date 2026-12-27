@@ -1722,7 +1722,31 @@ used for live presence.
   dialogs (`11564` → `11:56`, `90000` → `9:00`, `ab12cd:3x0!` → `12:30`, invalid minute tens
   ignored, save error + recovery); README updated; alarm dialog screenshots refreshed.
 - [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **141 unit + 41 integration = 182
-  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1745 tree assertions across 40 scenes**,
+  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1758 tree assertions across 40 scenes**,
   SEO checks; Windows cross-check (`cargo check --target x86_64-pc-windows-gnu --all-targets`) clean.
 - [ ] **Push/release:** local only; no version bump, tag, push or GitHub Release until explicitly
   approved.
+
+## 43. Release v0.6.4 (December 27, 2026)
+
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.6.4`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/latest references, and
+  added the **v0.6.4** entry to `src/releases.rs` (**Guarded time inputs & tactile alarm dials**)
+  covering live time shaping/range guardrails, two-digit minutes, inline hints, and the Rune Kit
+  Hour / Minute drum picker.
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (thirteen bundled
+  releases, v0.6.4 title/summary/highlights) and regenerated snapshots including
+  `releases-dark.png` with the new entry.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.6.4-x86_64.AppImage` (25 MB, SHA-256
+  `6e4dbfb8d1ee0e108f77dd4ccbdcb0909ab85b10b0bdd03d636c2c114bc60fc5`) and
+  `dist/Sol-0.6.4-x86_64-linux` (56 MB, SHA-256
+  `4a1d9001f12594766d256c90318ddee039b742767174c76a54d7a5a678285faa`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **141 unit + 41 integration = 182
+  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1758 tree assertions across 40 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+  `releases-dark.png` visually inspected with the new v0.6.4 entry.
+- [ ] **Publish v0.6.4:** push `main`, annotated tag `v0.6.4`, Release workflow, confirm all five
+  assets and green CI.

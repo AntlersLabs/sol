@@ -51,6 +51,30 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.4",
+        tag: "v0.6.4",
+        date: "December 27, 2026",
+        title: "Guarded time inputs & tactile alarm dials",
+        summary: "Alarm and to-do time fields now guard typed input with live 24-hour shaping, and the alarm editor replaces steppers with a tactile Hour / Minute drum picker.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Time-input guardrails",
+                items: &[
+                    "Typed time fields keep only digits and a colon, insert the colon automatically (11564 → 11:56, 90000 → 9:00), cap at five characters, and enforce 24-hour hour/minute limits while you type.",
+                    "Minutes require two digits; partial or invalid times mark the field and switch the schedule hint to \"Use 24-hour HH:MM, like 09:30.\" until fixed, clearing stale save errors on the next keystroke.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Tactile alarm dials",
+                items: &[
+                    "The alarm editor replaces the old Hour / 5 min steppers with Rune Kit drum dials for Hour and Minute — scroll, drag, tap a neighbour row, or use arrow keys; the dials and guarded typed field stay mirrored.",
+                    "Dial columns use Sol's accent indicator bands and fading neighbour values, expose accessible Hour/Minute spin-button roles, and the alarm time field widens so HH:MM plus the caret never clips.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.6.3",
         tag: "v0.6.3",
         date: "December 27, 2026",
