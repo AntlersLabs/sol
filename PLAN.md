@@ -1671,3 +1671,28 @@ used for live presence.
   `update-ready.png` visually inspected.
 - [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
   deploy or Sol release performed. Local commits only; awaiting explicit push approval.
+
+## 41. Release v0.6.3 (December 27, 2026)
+
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.6.3`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README examples/latest-release references, and
+  added the **v0.6.3** entry to `src/releases.rs` covering all changes since v0.6.2: undo/redo,
+  Trash and history; due dates/reminders/repeating to-dos; attachments with R2 sync and
+  Markdown/zip/PDF import-export; threaded comments, @mentions and notifications; the `/app` PWA;
+  richer Markdown with syntax-highlighted code; and automatic updates.
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (twelve bundled
+  releases, v0.6.3 title/summary/highlights) and regenerated snapshots including
+  `releases-dark.png`.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.6.3-x86_64.AppImage` (25 MB, SHA-256
+  `c46e44643765f9695c2120dda4618f34166bf8cd49e052e9eabf0e15849e45af`) and
+  `dist/Sol-0.6.3-x86_64-linux` (56 MB, SHA-256
+  `562c07c34a78d5eabaa0b910fb190276548d1c1515851447b275ee1afa9a629d`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **140 unit + 40 integration = 180
+  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1735 tree assertions across 40 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --lib --tests`).
+  `releases-dark.png` visually inspected with the new v0.6.3 entry.
+- [ ] **Publish v0.6.3:** push `main`, annotated tag `v0.6.3`, Release workflow, confirm all five
+  assets and green CI.

@@ -51,6 +51,64 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.3",
+        tag: "v0.6.3",
+        date: "December 27, 2026",
+        title: "Undo, reminders, comments, Markdown & auto-updates",
+        summary: "Sol gains undo/redo, Trash and page history, scheduled to-dos, attachments with R2 sync, threaded comments and notifications, a mobile PWA companion, richer Markdown with highlighted code, and automatic updates.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Undo, Trash & history",
+                items: &[
+                    "Undo and redo with Ctrl/Cmd+Z and Ctrl+Cmd+Shift+Z (or Ctrl+Y) cover typing, page and list changes, and editable shared drafts.",
+                    "Deleting a page moves it to Trash for 30 days, where it can be restored or deleted forever; Page history shows local and synced revisions with who made them and restores any version.",
+                ],
+            },
+            ReleaseSection {
+                heading: "To-dos that plan ahead",
+                items: &[
+                    "Set an optional due date and time, add a reminder (at due time, 10 minutes, 1 hour or 1 day before) with Complete and Snooze 10 min notifications, and repeat tasks daily, on weekdays, weekly, monthly or yearly.",
+                    "The schedule dialog keeps calendar dates, time, reminders and repeat choices in one place; overdue, today and tomorrow show inline and repeating tasks spawn their next occurrence automatically.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Attachments, import & export",
+                items: &[
+                    "Add images and files up to 2 MB with the paperclip or by dropping them on a page; images render inline in Preview and other files show as attachment cards. Synced attachments are stored in Cloudflare R2 and downloaded on demand for shared pages.",
+                    "Import Markdown files or ZIP bundles with frontmatter and relative images, export a page as Markdown, zip or PDF, or export the whole workspace with assets.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Comments, mentions & notifications",
+                items: &[
+                    "Threaded page comments appear in a side drawer with Open and Resolved filters, replies, quotes, edit/delete and owner resolve; @mentions suggest collaborators as you type.",
+                    "A notification inbox collects mentions, comments, invitations and access changes with unread counts, mark-all-read and optional desktop alerts while hidden; comment and notification cards use the same quiet name flags as live collaboration.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Mobile companion at /app",
+                items: &[
+                    "Open /app on the sync backend from a phone to install the Sol PWA: read notes, tick to-dos, quick-capture new pages and to-dos, and check invitations even offline with queued sync.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Richer Markdown & highlighted code",
+                items: &[
+                    "Preview now renders GFM tables with aligned columns, strikethrough, nested lists, Heading 4–6 and fenced code blocks with a language header, line numbers and one-click Copy.",
+                    "Code blocks are syntax-highlighted in dark and light themes for Rust, Python, JavaScript/TypeScript, JSON, Shell, HTML/XML, CSS, SQL, YAML, TOML and common C-like languages.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Automatic updates",
+                items: &[
+                    "Sol now downloads new releases automatically in the background and installs them when it quits or next starts, with a quiet \"Installs when Sol quits or restarts\" state and an optional Restart now button.",
+                    "Turn Install updates automatically off in Settings → Updates to return to the manual Update and Restart & update flow; read-only system installs are left untouched.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.6.2",
         tag: "v0.6.2",
         date: "December 26, 2026",

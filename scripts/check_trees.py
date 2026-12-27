@@ -218,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.6.2",
+                             "releases-title", "releases-meta", "release-author", "release-0.6.3",
+                             "release-tag-0.6.3", "release-title-0.6.3", "release-author-line-0.6.3",
+                             "release-0.6.2",
                              "release-tag-0.6.2", "release-title-0.6.2", "release-author-line-0.6.2",
                              "release-0.6.1", "release-tag-0.6.1", "release-title-0.6.1",
                              "release-author-line-0.6.1",
@@ -234,9 +236,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (11)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (12)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.6.3", label="v0.6.3")
+check_node(t, "releases", "release-title-0.6.3", label="Undo, reminders, comments, Markdown & auto-updates")
+check_node(t, "releases", "release-author-line-0.6.3", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.6.2", label="v0.6.2")
 check_node(t, "releases", "release-title-0.6.2", label="Drag-and-drop rearranging & sharing permissions")
 check_node(t, "releases", "release-author-line-0.6.2", label="By Fahad Bhuiyan")
@@ -264,8 +269,12 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.6.2"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.6.2"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.6.3"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.6.3"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Sol gains undo/redo, Trash and page history"), "releases: v0.6.3 summary should be listed")
+ok(any_a11y_contains(t, "Sol now downloads new releases automatically in the background"), "releases: v0.6.3 auto-update highlight should be listed")
+ok(any_a11y_contains(t, "Preview now renders GFM tables with aligned columns"), "releases: v0.6.3 Markdown highlight should be listed")
+ok(any_a11y_contains(t, "Deleting a page moves it to Trash for 30 days"), "releases: v0.6.3 Trash highlight should be listed")
 ok(any_a11y_contains(t, "Drag any sidebar page onto another page to place it before or after"), "releases: v0.6.2 drag highlight should be listed")
 ok(any_a11y_contains(t, "Double-click still opens inline up/down/done controls"), "releases: v0.6.2 double-click highlight should be listed")
 ok(any_a11y_contains(t, "Each invitation now has a permission: View only, Can edit, or Can edit & delete"), "releases: v0.6.2 permissions highlight should be listed")
