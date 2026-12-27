@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 use crate::model::{AttachmentMeta, Store};
 
 pub const DIR_NAME: &str = "attachments";
-pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
-pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
+/// Every attachment (image or file) is capped at 2 MB, matching the R2 backend limit.
+pub const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
 pub const GC_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 pub fn dir(data_dir: &Path) -> PathBuf {
@@ -68,14 +68,10 @@ pub fn is_safe_image_mime(mime: &str) -> bool {
     is_image_mime(mime)
 }
 
-/// Checks size limits for a new attachment.
-pub fn validate_size(mime: &str, bytes: &[u8]) -> Result<(), String> {
-    if is_image_mime(mime) {
-        if bytes.len() > MAX_IMAGE_BYTES {
-            return Err("Images can be up to 10 MB.".into());
-        }
-    } else if bytes.len() > MAX_FILE_BYTES {
-        return Err("Files can be up to 25 MB.".into());
+/// Checks the 2 MB attachment size limit.
+pub fn validate_size(_mime: &str, bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err("Attachments can be up to 2 MB.".into());
     }
     Ok(())
 }
@@ -261,8 +257,9 @@ mod tests {
     fn size_limits_and_gc_behavior() {
         let dir = temp_dir("gc");
         let mut store = Store::empty();
-        assert!(validate_size("image/png", &vec![0u8; MAX_IMAGE_BYTES + 1]).is_err());
-        assert!(validate_size("application/pdf", &vec![0u8; MAX_FILE_BYTES + 1]).is_err());
+        assert!(validate_size("image/png", &vec![0u8; MAX_ATTACHMENT_BYTES + 1]).is_err());
+        assert!(validate_size("application/pdf", &vec![0u8; MAX_ATTACHMENT_BYTES + 1]).is_err());
+        assert!(validate_size("text/plain", &vec![0u8; MAX_ATTACHMENT_BYTES]).is_ok());
         assert!(validate_size("text/plain", b"ok").is_ok());
 
         let old = ingest(&mut store, Some(&dir), "old.txt", "text/plain", b"old", 1).unwrap();

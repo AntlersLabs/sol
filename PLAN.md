@@ -1591,8 +1591,14 @@ used for live presence.
   blue pill chips with the same flat collaborator name flags and left rails used by live writing:
   comments are rail entries with uppercase micro-actions, underlined thread tabs, quote rails and a
   flag-led composer; notifications are a flat day-grouped activity ledger with unread rails, tiny
-  type glyphs, hairlines and underlined tabs. Backend compose manifests now mount
-  `sol_attachments` at `/app/storage/app/attachments` so synced images survive container redeploys.
+  type glyphs, hairlines and underlined tabs.
+- [x] **Attachments storage decision (R2 + 2 MB):** backend attachment bytes now live in Cloudflare
+  R2 via an S3-compatible SigV4 client (`src/r2.rs`; `R2_ACCOUNT_ID`, `R2_BUCKET`,
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, optional `R2_ENDPOINT`/`R2_REGION`/`R2_PREFIX` with
+  `AWS_*` fallbacks), object key `<prefix>/<sha256>`, DB `storage_key`; downloads are proxied through
+  the backend with permission checks. Local filesystem driver, `ATTACHMENTS_DIR` and the compose
+  attachment volume were removed. Every attachment (image or file) is capped at **2 MB** in both
+  backend and Sol client, with a friendly 413 / toast; tests use an in-memory fake R2 endpoint.
 - [x] **Docs:** Sol README, docs/SYNC.md, docs/index.html, docs/llms.txt, backend README updated.
 - [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
   deploy or Sol release performed. Local commits only; awaiting explicit push approval.

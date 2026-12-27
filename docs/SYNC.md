@@ -274,7 +274,7 @@ Full request/response examples, database tables and deployment steps are in
 | `GET` | `/api/pages/{owner_user_id}/{page_id}/collaborators` | bearer | Owner + accepted page/group collaborator directory for @mention suggestions. |
 | `GET` | `/api/notifications?before=&limit=` | bearer | Caller's notification inbox (mentions, comments, invitations, accepts/declines, revocations) newest-first plus `unread_count`. |
 | `POST` | `/api/notifications/{id}/read`, `/api/notifications/read-all` | bearer | Mark one or all of the caller's notifications read. |
-| `POST` | `/api/attachments?owner_user_id=&page_id=&name=&id=` | bearer | Raw-body attachment upload (images ≤10 MB, other files ≤25 MB, 1 GiB per-owner quota, SHA-256 dedupe, optional client UUID used in page bodies); requires edit/delete permission. |
+| `POST` | `/api/attachments?owner_user_id=&page_id=&name=&id=` | bearer | Raw-body attachment upload (**≤2 MB for every type**, 1 GiB per-owner quota, SHA-256 dedupe, stored in Cloudflare R2, optional client UUID used in page bodies); requires edit/delete permission. |
 | `GET`/`DELETE` | `/api/attachments/{id}?owner_user_id=&page_id=` | bearer | Protected download (inline for safe raster images, attachment otherwise, `nosniff`, private cache); unlink/delete allowed for owner or uploader with edit/delete; id accepts numeric id or client UUID. |
 | `GET`/`POST` | `/auth/ocean/web/start`, `/api/web/*` | cookie/bearer | Browser/PWA sign-in (`return_to=/app/` allowlisted), HttpOnly session cookie + CSRF header on mutations, workspace snapshot, quick capture, note/todo updates, invitations and notification wrappers. |
 
@@ -284,8 +284,10 @@ Backend persistence: PostgreSQL tables `users`, `auth_identities`, `auth_attempt
 `actor_user_id`), `resource_shares` (page/group invitations and accepted shares by owner, resource,
 recipient email/user, `status` and `permission` default `edit`), `collab_presences` (per-device live
 presence, pruned after ~10 seconds), `comments`, `comment_mentions`, `notifications`, `attachments`
-(SHA-256 deduped files under `ATTACHMENTS_DIR`, optional client UUID), `page_attachments` and
-`web_sessions`, with additive migrations `000008`–`000011`.
+(SHA-256 deduped bytes in Cloudflare R2, metadata keyed by `storage_key`, optional client UUID), `page_attachments` and
+`web_sessions`, with additive migrations `000008`–`000011`. Attachment bytes live in Cloudflare R2
+(`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), not in PostgreSQL or
+the container filesystem.
 
 ## Undo, Trash, history, attachments, comments and reminders
 
@@ -303,11 +305,13 @@ presence, pruned after ~10 seconds), `comments`, `comment_mentions`, `notificati
   and a 2 MB budget). The drawer also loads `GET /api/history/pages/...` for synced and shared pages
   (actor names, server revisions, read-only restore hidden). Restoring writes a new revision, is
   undoable, and shared restores go through the base-checked collab push.
-- **Attachments:** insert with the paperclip button or file drop; local blobs live in
-  `<data dir>/attachments/<sha256>` written by `src/attachments.rs` with dedupe, 10 MB image / 25 MB
-  file limits and 7-day GC for unreferenced blobs (trashed pages count as references). Synced pages
-  upload to the backend attachments API using the client UUID in the Markdown ref; shared pages
-  download on demand. Preview renders images inline and files as attachment cards.
+- **Attachments:** insert with the paperclip button or file drop; local cache blobs live in
+  `<data dir>/attachments/<sha256>` written by `src/attachments.rs` with dedupe, a **2 MB limit for
+  every attachment type**, and 7-day local GC for unreferenced blobs (trashed pages count as
+  references). Synced pages upload to the backend attachments API using the client UUID in the
+  Markdown ref; the backend stores the bytes in **Cloudflare R2** (`R2_BUCKET`, key
+  `attachments/<sha256>`) and keeps metadata in PostgreSQL. Shared pages download on demand through
+  the backend and cache locally. Preview renders images inline and files as attachment cards.
 - **Import/export/PDF:** `src/transfer.rs` handles Markdown frontmatter import, duplicate titles,
   relative-image resolution from filesystem or ZIP (unsafe traversal paths rejected), page `.md` /
   `.zip` exports and `export_all_zip` with grouped pages, shared assets and `workspace.json`.
@@ -333,7 +337,8 @@ presence, pruned after ~10 seconds), `comments`, `comment_mentions`, `notificati
 - Backend (`../sol-backend`): `cargo test` (30 feature tests across
   auth/api/sync/**collab**/welcome/trash_history/social/attachments/web, including trash/history,
   comments/mentions/notifications, attachment permissions/dedupe/GC/quota, web auth/session/CSRF
-  and PWA capture syncing to desktop) and `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
+  and PWA capture syncing to desktop, plus 3 R2 SigV4/storage unit tests) and
+  `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
   was built locally with Podman and smoke-tested against a fresh PostgreSQL database (migrations,
   `/api/health`, `/up`, welcome page + assets, auth providers, 401 on protected routes, non-root
   UID 10001 and graceful shutdown); both Compose files validate.

@@ -107,11 +107,12 @@ Detailed install steps and building from source are in [Build and run](#build-an
   restores) and synced server revisions attributed by actor; select any version to preview it and
   **Restore this version** (undoable, and read-only shared pages hide Restore).
 - **Images, files and attachments.** Use the paperclip button in the Edit formatting bar, pick
-  files, or drop files onto the page. Images (PNG/JPEG/GIF/WebP up to 10 MB) render inline in
-  Preview; other files up to 25 MB show as attachment cards. Content is stored by SHA-256 in
-  `<data dir>/attachments`, deduplicated, uploaded automatically for signed-in pages and downloaded
-  on demand for shared pages; unreferenced blobs are garbage-collected after 7 days (Trash keeps its
-  attachments).
+  files, or drop files onto the page. Every attachment — image (PNG/JPEG/GIF/WebP) or other file —
+  is capped at **2 MB**. Images render inline in Preview; other files show as attachment cards.
+  Synced attachments are uploaded to the backend's Cloudflare R2 bucket; Sol keeps only a local
+  content-addressed cache by SHA-256 in `<data dir>/attachments` for offline/local-first use,
+  uploaded automatically for signed-in pages and downloaded on demand for shared pages.
+  Unreferenced local cache blobs are garbage-collected after 7 days (Trash keeps its attachments).
 - **Import, export and PDF.** The page export menu offers **Copy as Markdown**, **Export Markdown…**,
   **Export bundle (.zip)…** (Markdown plus `assets/`) and **Export PDF…** (pure-Rust A4 PDF with
   headings, lists, checklists, quotes, code, rules and image placeholders). Settings → Data offers
