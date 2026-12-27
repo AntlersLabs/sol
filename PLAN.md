@@ -1587,6 +1587,12 @@ used for live presence.
   169 tests**, **49 scene snapshots + 4 flows = 53 PNGs**, **1638 tree assertions across 37
   scenes**, SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --lib --tests`). Backend `cargo fmt --check`, clippy clean,
   **30 feature tests** green; `npm run build` and `/app` serving verified by backend tests.
+- [x] **Design polish (comments + notifications):** replaced generic stacked cards/avatar circles/
+  blue pill chips with the same flat collaborator name flags and left rails used by live writing:
+  comments are rail entries with uppercase micro-actions, underlined thread tabs, quote rails and a
+  flag-led composer; notifications are a flat day-grouped activity ledger with unread rails, tiny
+  type glyphs, hairlines and underlined tabs. Backend compose manifests now mount
+  `sol_attachments` at `/app/storage/app/attachments` so synced images survive container redeploys.
 - [x] **Docs:** Sol README, docs/SYNC.md, docs/index.html, docs/llms.txt, backend README updated.
 - [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
   deploy or Sol release performed. Local commits only; awaiting explicit push approval.
