@@ -104,6 +104,54 @@ Apply at **https://signpath.org/apply** as the project maintainer.
     s.toast = None;
 }
 
+const MARKDOWN_DEMO: &str = r#"## Notes that stay out of your way
+
+Write **bold**, *italic*, ~~cut~~ and `inline code` beside [links](https://example.com/docs).
+
+> Keep prose calm, scannable and easy to copy.
+
+### Release checklist
+
+- Draft the release notes
+  - Link the migration guide
+- Share with the team
+
+| Stage | Owner | Ready |
+| :--- | :--- | ---: |
+| Draft | Maya | 1 |
+
+```rust
+fn main() {
+    let greeting = "Hello, Sol";
+    println!("{greeting}");
+    // Ready to ship
+}
+```
+
+```sql
+SELECT id, title FROM pages WHERE pinned ORDER BY updated;
+```"#;
+
+fn scene_markdown(s: &mut State) {
+    page(s, Section::Notes);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    if let Some(note) = s.store.note_mut(1) {
+        note.title = "Markdown field guide".into();
+        note.body = MARKDOWN_DEMO.into();
+    }
+    if let Some(draft) = s.note_drafts.get_mut(&1) {
+        draft.title.replace_text("Markdown field guide");
+        draft.body.replace_text(MARKDOWN_DEMO);
+    }
+    s.toast = None;
+}
+
+fn scene_markdown_light(s: &mut State) {
+    scene_markdown(s);
+    s.store.settings.theme = ThemePref::Light;
+}
+
 fn scene_light(s: &mut State) {
     scene_notes(s);
     s.store.settings.theme = ThemePref::Light;
@@ -1077,6 +1125,8 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("notes-edit", scene_notes_edit),
     ("format-shortcuts", scene_format_shortcuts),
     ("links", scene_links),
+    ("markdown", scene_markdown),
+    ("markdown-light", scene_markdown_light),
     ("preview", scene_preview),
     ("light", scene_light),
     ("todos", scene_todos),

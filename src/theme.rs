@@ -18,6 +18,9 @@ pub const TITLE_MD: TextStyle = TextStyle::new(18.0, 600.0);
 pub const H1: TextStyle = TextStyle::new(23.0, 700.0).tracking(-0.25);
 pub const H2: TextStyle = TextStyle::new(18.0, 600.0);
 pub const H3: TextStyle = TextStyle::new(15.5, 600.0);
+pub const H4: TextStyle = TextStyle::new(14.25, 600.0);
+pub const H5: TextStyle = TextStyle::new(13.5, 600.0);
+pub const H6: TextStyle = TextStyle::new(12.5, 600.0);
 pub const BODY: TextStyle = TextStyle::new(14.0, 400.0);
 pub const BODY_MD: TextStyle = TextStyle::new(13.5, 400.0);
 pub const BODY_STRONG: TextStyle = TextStyle::new(14.0, 500.0);
@@ -66,6 +69,14 @@ pub struct Palette {
     pub priority: [Color; 4],
     pub code_bg: Color,
     pub quote_bar: Color,
+    pub syntax_keyword: Color,
+    pub syntax_string: Color,
+    pub syntax_number: Color,
+    pub syntax_comment: Color,
+    pub syntax_function: Color,
+    pub syntax_type: Color,
+    pub syntax_tag: Color,
+    pub syntax_attribute: Color,
     pub switch_off: Color,
     pub knob: Color,
     pub ring_backdrop: Color,
@@ -116,6 +127,14 @@ pub fn palette(dark: bool) -> Palette {
             ],
             code_bg: Color::srgb(0x2a2a30),
             quote_bar: Color::srgb(0x44454e),
+            syntax_keyword: Color::srgb(0xc792ea),
+            syntax_string: Color::srgb(0x9ece6a),
+            syntax_number: Color::srgb(0xf0b45a),
+            syntax_comment: Color::srgb(0x858a96),
+            syntax_function: Color::srgb(0x82aaff),
+            syntax_type: Color::srgb(0x7fdbca),
+            syntax_tag: Color::srgb(0xf07178),
+            syntax_attribute: Color::srgb(0xe5c07b),
             switch_off: Color::srgb(0x3a3b43),
             knob: Color::srgb(0xffffff),
             ring_backdrop: Color::srgb(0x111114),
@@ -156,6 +175,14 @@ pub fn palette(dark: bool) -> Palette {
             ],
             code_bg: Color::srgb(0xf2f2ef),
             quote_bar: Color::srgb(0xd3d3ce),
+            syntax_keyword: Color::srgb(0x7c3aed),
+            syntax_string: Color::srgb(0x2f7a43),
+            syntax_number: Color::srgb(0xa65b12),
+            syntax_comment: Color::srgb(0x7c7f89),
+            syntax_function: Color::srgb(0x2559c4),
+            syntax_type: Color::srgb(0x0f766e),
+            syntax_tag: Color::srgb(0xb4233a),
+            syntax_attribute: Color::srgb(0x8a5a00),
             switch_off: Color::srgb(0xc8c8c4),
             knob: Color::srgb(0xffffff),
             ring_backdrop: Color::srgb(0xf7f7f5),

@@ -13,6 +13,7 @@ pub struct InlineSpan {
     pub bold: bool,
     pub italic: bool,
     pub code: bool,
+    pub strike: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,9 +31,31 @@ pub struct Inline {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListItem {
+    pub depth: u8,
+    pub text: Inline,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberedItem {
+    pub depth: u8,
+    pub number: usize,
+    pub text: Inline,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckItem {
+    pub depth: u8,
     pub done: bool,
     pub text: Inline,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TableAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,12 +65,21 @@ pub enum Block {
         text: Inline,
     },
     Paragraph(Inline),
-    Bullet(Vec<Inline>),
-    Numbered(Vec<Inline>),
+    Bullet(Vec<ListItem>),
+    Numbered(Vec<NumberedItem>),
     Checklist(Vec<CheckItem>),
     Quote(Inline),
-    Code(String),
+    Code {
+        language: Option<String>,
+        code: String,
+    },
     Rule,
+    /// A GFM pipe table with header cells, body rows and per-column alignment.
+    Table {
+        headers: Vec<Inline>,
+        rows: Vec<Vec<Inline>>,
+        aligns: Vec<TableAlign>,
+    },
     /// A standalone local attachment image: `![alt](sol-attachment://<id>)`.
     Image {
         alt: String,
@@ -71,6 +103,7 @@ enum Tok {
         label: String,
         url: String,
     },
+    Strike,
 }
 
 /// Only web and mail links become clickable; Rune's opener refuses other schemes anyway.
@@ -213,6 +246,12 @@ fn tokenize(src: &str, depth: usize) -> Vec<Tok> {
             i += 1;
             continue;
         }
+        if rest.starts_with("~~") {
+            flush(&mut out, &mut text);
+            out.push(Tok::Strike);
+            i += 2;
+            continue;
+        }
         if rest.starts_with('*') {
             let n = rest.bytes().take_while(|b| *b == b'*').count();
             let before_space = i == 0
@@ -272,6 +311,20 @@ pub fn parse_inline(src: &str) -> Inline {
 fn parse_inline_depth(src: &str, depth: usize) -> Inline {
     let toks = tokenize(src, depth);
     let mut consumed = vec![0usize; toks.len()];
+    let mut strike_markers = vec![false; toks.len()];
+    let mut strike_pairs: Vec<(usize, usize)> = Vec::new();
+    let mut strike_open: Option<usize> = None;
+    for (idx, tok) in toks.iter().enumerate() {
+        if matches!(tok, Tok::Strike) {
+            if let Some(open) = strike_open.take() {
+                strike_markers[open] = true;
+                strike_markers[idx] = true;
+                strike_pairs.push((open, idx));
+            } else {
+                strike_open = Some(idx);
+            }
+        }
+    }
     // Open star runs still looking for a closer: (token index, stars remaining).
     let mut stack: Vec<(usize, usize)> = Vec::new();
     let mut matches: Vec<EmphasisMatch> = Vec::new();
@@ -329,12 +382,18 @@ fn parse_inline_depth(src: &str, depth: usize) -> Inline {
                     bold: false,
                     italic: false,
                     code: true,
+                    strike: false,
                 });
             }
             Tok::Stars { n, .. } => {
                 let kept = n.saturating_sub(consumed[idx]);
                 for _ in 0..kept {
                     out.text.push('*');
+                }
+            }
+            Tok::Strike => {
+                if !strike_markers[idx] {
+                    out.text.push_str("~~");
                 }
             }
             Tok::BareUrl(url) => {
@@ -357,6 +416,7 @@ fn parse_inline_depth(src: &str, depth: usize) -> Inline {
                             bold: sp.bold,
                             italic: sp.italic,
                             code: sp.code,
+                            strike: sp.strike,
                         });
                     }
                     out.text.push_str(&inner.text);
@@ -385,10 +445,26 @@ fn parse_inline_depth(src: &str, depth: usize) -> Inline {
                 bold: m.bold,
                 italic: m.italic,
                 code: false,
+                strike: false,
             });
         }
     }
-    out.spans.sort_by_key(|s| (s.start, s.end, s.code));
+    for (open, close) in strike_pairs {
+        let start = positions[open].1;
+        let end = positions[close].0;
+        if end > start {
+            out.spans.push(InlineSpan {
+                start,
+                end,
+                bold: false,
+                italic: false,
+                code: false,
+                strike: true,
+            });
+        }
+    }
+    out.spans
+        .sort_by_key(|s| (s.start, s.end, s.code, s.strike));
     out.links.sort_by_key(|l| (l.start, l.end));
     out
 }
@@ -411,13 +487,28 @@ fn bullet_text(line: &str) -> Option<&str> {
     None
 }
 
-fn numbered_text(line: &str) -> Option<&str> {
+fn numbered_text(line: &str) -> Option<(usize, &str)> {
     let t = line.trim_start();
     let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
     if digits == 0 {
         return None;
     }
-    t[digits..].strip_prefix(". ").map(str::trim)
+    let text = t[digits..].strip_prefix(". ")?.trim();
+    let number = t[..digits].parse::<usize>().unwrap_or(1).max(1);
+    Some((number, text))
+}
+
+/// Maps leading indentation to a visual nesting depth (roughly two spaces per level).
+fn indent_depth(line: &str) -> u8 {
+    let mut spaces = 0usize;
+    for ch in line.chars() {
+        match ch {
+            ' ' => spaces += 1,
+            '\t' => spaces += 4,
+            _ => break,
+        }
+    }
+    ((spaces / 2).min(3)) as u8
 }
 
 fn quote_text(line: &str) -> Option<&str> {
@@ -455,11 +546,50 @@ fn check_item(text: &str) -> Option<(bool, &str)> {
 fn heading(line: &str) -> Option<(u8, &str)> {
     let t = line.trim_start();
     let hashes = t.chars().take_while(|c| *c == '#').count();
-    if !(1..=3).contains(&hashes) {
+    if !(1..=6).contains(&hashes) {
         return None;
     }
     let rest = t[hashes..].strip_prefix(' ')?;
     Some((hashes as u8, rest.trim().trim_end_matches('#').trim()))
+}
+
+fn split_table_row(line: &str) -> Vec<String> {
+    let mut t = line.trim();
+    if let Some(rest) = t.strip_prefix('|') {
+        t = rest;
+    }
+    if let Some(rest) = t.strip_suffix('|') {
+        t = rest;
+    }
+    t.split('|').map(|cell| cell.trim().to_string()).collect()
+}
+
+fn parse_table_separator(line: &str) -> Option<Vec<TableAlign>> {
+    let cells = split_table_row(line);
+    if cells.is_empty() {
+        return None;
+    }
+    let mut aligns = Vec::with_capacity(cells.len());
+    for cell in cells {
+        let cell = cell.trim();
+        if cell.is_empty() || !cell.contains('-') {
+            return None;
+        }
+        let left = cell.starts_with(':');
+        let right = cell.ends_with(':');
+        let inner = cell.trim_start_matches(':').trim_end_matches(':');
+        if inner.is_empty() || !inner.chars().all(|c| c == '-') {
+            return None;
+        }
+        aligns.push(if left && right {
+            TableAlign::Center
+        } else if right {
+            TableAlign::Right
+        } else {
+            TableAlign::Left
+        });
+    }
+    Some(aligns)
 }
 
 /// Parses a document into preview blocks.
@@ -481,21 +611,33 @@ pub fn parse(src: &str) -> Vec<Block> {
         let line = lines[i];
         let trimmed = line.trim();
 
-        // Fenced code block.
-        if let Some(fence_rest) = trimmed.strip_prefix("```") {
+        // Fenced code block (backticks or tildes, optional language tag).
+        if let Some((fence, fence_rest)) = trimmed
+            .strip_prefix("```")
+            .map(|rest| ("```", rest))
+            .or_else(|| trimmed.strip_prefix("~~~").map(|rest| ("~~~", rest)))
+        {
             flush_paragraph(&mut blocks, &mut paragraph);
+            let language = fence_rest
+                .split_whitespace()
+                .next()
+                .map(|tag| tag.trim_matches(|c| c == '{' || c == '}' || c == '.'))
+                .filter(|tag| !tag.is_empty())
+                .map(str::to_ascii_lowercase);
             let mut code: Vec<&str> = Vec::new();
             i += 1;
             while i < lines.len() {
-                if lines[i].trim().starts_with("```") {
+                if lines[i].trim().starts_with(fence) {
                     i += 1;
                     break;
                 }
                 code.push(lines[i]);
                 i += 1;
             }
-            let _ = fence_rest; // language tag is accepted and ignored
-            blocks.push(Block::Code(code.join("\n")));
+            blocks.push(Block::Code {
+                language,
+                code: code.join("\n"),
+            });
             continue;
         }
 
@@ -509,6 +651,42 @@ pub fn parse(src: &str) -> Vec<Block> {
             flush_paragraph(&mut blocks, &mut paragraph);
             blocks.push(Block::Rule);
             i += 1;
+            continue;
+        }
+
+        // GFM pipe table: header + separator row + body rows.
+        if line.contains('|')
+            && i + 1 < lines.len()
+            && let Some(aligns) = parse_table_separator(lines[i + 1])
+        {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            let header_cells = split_table_row(line);
+            let columns = header_cells.len().max(aligns.len());
+            let headers: Vec<Inline> = (0..columns)
+                .map(|c| parse_inline(header_cells.get(c).map(String::as_str).unwrap_or("")))
+                .collect();
+            let mut normalized_aligns = aligns;
+            normalized_aligns.resize(columns, TableAlign::Left);
+            i += 2;
+            let mut rows: Vec<Vec<Inline>> = Vec::new();
+            while i < lines.len()
+                && !lines[i].trim().is_empty()
+                && lines[i].contains('|')
+                && !lines[i].trim().starts_with("```")
+            {
+                let cells = split_table_row(lines[i]);
+                rows.push(
+                    (0..columns)
+                        .map(|c| parse_inline(cells.get(c).map(String::as_str).unwrap_or("")))
+                        .collect(),
+                );
+                i += 1;
+            }
+            blocks.push(Block::Table {
+                headers,
+                rows,
+                aligns: normalized_aligns,
+            });
             continue;
         }
 
@@ -531,8 +709,10 @@ pub fn parse(src: &str) -> Vec<Block> {
 
         if let Some(text) = bullet_text(line) {
             flush_paragraph(&mut blocks, &mut paragraph);
+            let depth = indent_depth(line);
             if let Some((done, item)) = check_item(text) {
                 let entry = CheckItem {
+                    depth,
                     done,
                     text: parse_inline(item),
                 };
@@ -541,21 +721,32 @@ pub fn parse(src: &str) -> Vec<Block> {
                 } else {
                     blocks.push(Block::Checklist(vec![entry]));
                 }
-            } else if let Some(Block::Bullet(items)) = blocks.last_mut() {
-                items.push(parse_inline(text));
             } else {
-                blocks.push(Block::Bullet(vec![parse_inline(text)]));
+                let entry = ListItem {
+                    depth,
+                    text: parse_inline(text),
+                };
+                if let Some(Block::Bullet(items)) = blocks.last_mut() {
+                    items.push(entry);
+                } else {
+                    blocks.push(Block::Bullet(vec![entry]));
+                }
             }
             i += 1;
             continue;
         }
 
-        if let Some(text) = numbered_text(line) {
+        if let Some((number, text)) = numbered_text(line) {
             flush_paragraph(&mut blocks, &mut paragraph);
+            let entry = NumberedItem {
+                depth: indent_depth(line),
+                number,
+                text: parse_inline(text),
+            };
             if let Some(Block::Numbered(items)) = blocks.last_mut() {
-                items.push(parse_inline(text));
+                items.push(entry);
             } else {
-                blocks.push(Block::Numbered(vec![parse_inline(text)]));
+                blocks.push(Block::Numbered(vec![entry]));
             }
             i += 1;
             continue;
@@ -670,9 +861,9 @@ mod tests {
     #[test]
     fn blocks_headings_paragraphs_and_rule() {
         let blocks = parse(
-            "# Title\n\nSome **bold** text\nwraps here.\n\n## Sub\n### Deep\n---\n#### Not a heading",
+            "# Title\n\nSome **bold** text\nwraps here.\n\n## Sub\n### Deep\n---\n#### Also a heading\n\n###### Smallest",
         );
-        assert_eq!(blocks.len(), 6);
+        assert_eq!(blocks.len(), 7);
         assert!(matches!(&blocks[0], Block::Heading { level: 1, text } if text.text == "Title"));
         assert!(
             matches!(&blocks[1], Block::Paragraph(t) if t.text == "Some bold text wraps here." && t.spans.len() == 1)
@@ -680,7 +871,10 @@ mod tests {
         assert!(matches!(&blocks[2], Block::Heading { level: 2, .. }));
         assert!(matches!(&blocks[3], Block::Heading { level: 3, .. }));
         assert_eq!(blocks[4], Block::Rule);
-        assert!(matches!(&blocks[5], Block::Paragraph(t) if t.text == "#### Not a heading"));
+        assert!(
+            matches!(&blocks[5], Block::Heading { level: 4, text } if text.text == "Also a heading")
+        );
+        assert!(matches!(&blocks[6], Block::Heading { level: 6, text } if text.text == "Smallest"));
     }
 
     #[test]
@@ -688,8 +882,10 @@ mod tests {
         let blocks =
             parse("- one\n- two\n1. first\n2. second\n- [ ] todo\n- [x] done\n- back to bullet");
         assert_eq!(blocks.len(), 4);
-        assert!(matches!(&blocks[0], Block::Bullet(v) if v.len() == 2 && v[1].text == "two"));
-        assert!(matches!(&blocks[1], Block::Numbered(v) if v.len() == 2 && v[0].text == "first"));
+        assert!(matches!(&blocks[0], Block::Bullet(v) if v.len() == 2 && v[1].text.text == "two"));
+        assert!(
+            matches!(&blocks[1], Block::Numbered(v) if v.len() == 2 && v[0].text.text == "first" && v[1].number == 2)
+        );
         match &blocks[2] {
             Block::Checklist(items) => {
                 assert_eq!(items.len(), 2);
@@ -699,7 +895,7 @@ mod tests {
             other => panic!("expected checklist, got {other:?}"),
         }
         assert!(
-            matches!(&blocks[3], Block::Bullet(v) if v.len() == 1 && v[0].text == "back to bullet")
+            matches!(&blocks[3], Block::Bullet(v) if v.len() == 1 && v[0].text.text == "back to bullet")
         );
     }
 
@@ -718,7 +914,10 @@ mod tests {
         }
         assert_eq!(
             blocks[1],
-            Block::Code("fn main() {}\n// **not bold**".into())
+            Block::Code {
+                language: Some("rust".into()),
+                code: "fn main() {}\n// **not bold**".into(),
+            }
         );
         assert!(matches!(&blocks[2], Block::Paragraph(t) if t.text == "after"));
     }
@@ -729,7 +928,10 @@ mod tests {
         assert_eq!(parse("   \n\n"), vec![]);
         assert_eq!(
             parse("```\ncode only"),
-            vec![Block::Code("code only".into())]
+            vec![Block::Code {
+                language: None,
+                code: "code only".into(),
+            }]
         );
     }
 
@@ -806,8 +1008,8 @@ mod tests {
         }
         match &blocks[1] {
             Block::Bullet(items) => {
-                assert_eq!(items[0].links.len(), 1);
-                assert_eq!(items[0].links[0].url, "https://example.org");
+                assert_eq!(items[0].text.links.len(), 1);
+                assert_eq!(items[0].text.links[0].url, "https://example.org");
             }
             other => panic!("expected bullet, got {other:?}"),
         }
@@ -817,6 +1019,108 @@ mod tests {
     fn word_count_splits_on_whitespace() {
         assert_eq!(word_count("  one two\nthree  "), 3);
         assert_eq!(word_count(""), 0);
+    }
+    #[test]
+    fn strikethrough_and_tables_parse() {
+        let v = parse_inline("keep ~~old~~ and **bold ~~gone~~**");
+        assert_eq!(v.text, "keep old and bold gone");
+        assert!(
+            v.spans
+                .iter()
+                .any(|s| s.strike && &v.text[s.start..s.end] == "old")
+        );
+        let gone = v
+            .spans
+            .iter()
+            .find(|s| s.strike && &v.text[s.start..s.end] == "gone")
+            .expect("struck gone");
+        assert!(
+            v.spans
+                .iter()
+                .any(|s| s.bold && s.start <= gone.start && s.end >= gone.end)
+        );
+        assert_eq!(parse_inline("~~open").text, "~~open");
+        assert!(parse_inline("~~open").spans.is_empty());
+
+        let blocks = parse(
+            "| Name | Count | Note |\n| :--- | ---: | :---: |\n| **Sol** | 12 | `rust` |\n| Rune | 5 | ok |\n\nafter",
+        );
+        assert_eq!(blocks.len(), 2);
+        match &blocks[0] {
+            Block::Table {
+                headers,
+                rows,
+                aligns,
+            } => {
+                assert_eq!(headers.len(), 3);
+                assert_eq!(headers[0].text, "Name");
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0][0].text, "Sol");
+                assert!(rows[0][0].spans.iter().any(|s| s.bold));
+                assert!(rows[0][2].spans.iter().any(|s| s.code));
+                assert_eq!(
+                    aligns,
+                    &vec![TableAlign::Left, TableAlign::Right, TableAlign::Center]
+                );
+            }
+            other => panic!("expected table, got {other:?}"),
+        }
+        assert!(matches!(&blocks[1], Block::Paragraph(t) if t.text == "after"));
+        assert!(matches!(
+            &parse("a | b\n--- | ---\n1 | 2")[0],
+            Block::Table { .. }
+        ));
+        assert!(
+            parse("a | b\nnot a separator")
+                .iter()
+                .all(|b| !matches!(b, Block::Table { .. }))
+        );
+        assert_eq!(
+            parse("~~~js\nconst x = 1;\n~~~")[0],
+            Block::Code {
+                language: Some("js".into()),
+                code: "const x = 1;".into()
+            }
+        );
+    }
+
+    #[test]
+    fn nested_lists_track_depth_and_numbers() {
+        let blocks = parse(
+            "- parent\n  - child\n    - grandchild\n- sibling\n  1. first nested\n  2. second nested",
+        );
+        assert_eq!(blocks.len(), 2);
+        match &blocks[0] {
+            Block::Bullet(items) => {
+                assert_eq!(items.len(), 4);
+                assert_eq!(items[0].depth, 0);
+                assert_eq!(items[1].depth, 1);
+                assert_eq!(items[1].text.text, "child");
+                assert_eq!(items[2].depth, 2);
+                assert_eq!(items[3].depth, 0);
+            }
+            other => panic!("expected nested bullets, got {other:?}"),
+        }
+        match &blocks[1] {
+            Block::Numbered(items) => {
+                assert_eq!(items.len(), 2);
+                assert_eq!(items[0].depth, 1);
+                assert_eq!(items[0].number, 1);
+                assert_eq!(items[1].number, 2);
+                assert_eq!(items[1].text.text, "second nested");
+            }
+            other => panic!("expected nested numbers, got {other:?}"),
+        }
+        let checks = parse("- [ ] parent\n  - [x] nested done");
+        match &checks[0] {
+            Block::Checklist(items) => {
+                assert_eq!(items.len(), 2);
+                assert_eq!(items[0].depth, 0);
+                assert_eq!(items[1].depth, 1);
+                assert!(items[1].done);
+            }
+            other => panic!("expected nested checklist, got {other:?}"),
+        }
     }
 }
 

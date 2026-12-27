@@ -11,8 +11,9 @@ use chrono::{Local, TimeZone};
 
 use crate::app::{State, TrashConfirm};
 use crate::format::FormatAction;
+use crate::highlight::{self, HighlightKind};
 use crate::icons::{Icon, icon};
-use crate::markdown::{self, Block, Inline, InlineSpan};
+use crate::markdown::{self, Block, Inline, InlineSpan, TableAlign};
 use crate::model::{format_time_hm, format_updated};
 use crate::theme::*;
 use crate::views::sharing;
@@ -1190,9 +1191,14 @@ fn block_plain_text(block: &Block) -> String {
         Block::Heading { text: inline, .. } | Block::Paragraph(inline) | Block::Quote(inline) => {
             inline.text.clone()
         }
-        Block::Bullet(items) | Block::Numbered(items) => items
+        Block::Bullet(items) => items
             .iter()
-            .map(|item| item.text.as_str())
+            .map(|item| item.text.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        Block::Numbered(items) => items
+            .iter()
+            .map(|item| item.text.text.as_str())
             .collect::<Vec<_>>()
             .join(" "),
         Block::Checklist(items) => items
@@ -1200,8 +1206,26 @@ fn block_plain_text(block: &Block) -> String {
             .map(|item| item.text.text.as_str())
             .collect::<Vec<_>>()
             .join(" "),
-        Block::Code(code) => code.clone(),
+        Block::Code { code, .. } => code.clone(),
         Block::Rule => String::new(),
+        Block::Table { headers, rows, .. } => {
+            let mut lines = vec![
+                headers
+                    .iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ];
+            for row in rows {
+                lines.push(
+                    row.iter()
+                        .map(|cell| cell.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" | "),
+                );
+            }
+            lines.join("\n")
+        }
         Block::Image { alt, .. } => {
             if alt.trim().is_empty() {
                 "Image".to_string()
@@ -1262,28 +1286,34 @@ fn preview(
         };
         match block {
             Block::Bullet(items) => {
-                let texts: Vec<String> = items.iter().map(|item| item.text.clone()).collect();
+                let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
                 if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(s, block, p).key(key));
+                    out = out.child(render_block(s, block, p, index).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(5.0);
                     for (item_index, item) in items.iter().enumerate() {
                         let markers = &item_markers[item_index];
+                        let depth = item.depth as f32 * 16.0;
                         let mut item_col = col()
                             .key(format!("preview-block-{index}-item-{item_index}"))
                             .w_full()
-                            .gap(0.0);
+                            .gap(0.0)
+                            .pl(depth);
                         if !markers.is_empty() {
-                            item_col = item_col.child(marker_flags(markers, p, Some(18.0)));
+                            item_col = item_col.child(marker_flags(markers, p, Some(18.0 + depth)));
                         }
                         let highlights =
-                            sharing::inline_body_highlights(session, body, &item.text, p);
-                        let mut content = inline_el(item, BODY_EDIT, p.text, p);
+                            sharing::inline_body_highlights(session, body, &item.text.text, p);
+                        let mut content = inline_el(&item.text, BODY_EDIT, p.text, p);
                         if !highlights.is_empty() {
                             content = content.text_highlights(highlights);
                         }
-                        let mut content = content.grow(1.0).shrink().min_w(0.0).copy_prefix("- ");
+                        let mut content = content
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .copy_prefix(format!("{}- ", "  ".repeat(item.depth as usize)));
                         if !markers.is_empty() {
                             content = marker_tint(content, markers, p);
                         }
@@ -1306,32 +1336,32 @@ fn preview(
                 }
             }
             Block::Numbered(items) => {
-                let texts: Vec<String> = items.iter().map(|item| item.text.clone()).collect();
+                let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
                 if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(s, block, p).key(key));
+                    out = out.child(render_block(s, block, p, index).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(5.0);
                     for (item_index, item) in items.iter().enumerate() {
                         let markers = &item_markers[item_index];
+                        let depth = item.depth as f32 * 16.0;
                         let mut item_col = col()
                             .key(format!("preview-block-{index}-item-{item_index}"))
                             .w_full()
-                            .gap(0.0);
+                            .gap(0.0)
+                            .pl(depth);
                         if !markers.is_empty() {
-                            item_col = item_col.child(marker_flags(markers, p, Some(30.0)));
+                            item_col = item_col.child(marker_flags(markers, p, Some(30.0 + depth)));
                         }
                         let highlights =
-                            sharing::inline_body_highlights(session, body, &item.text, p);
-                        let mut content = inline_el(item, BODY_EDIT, p.text, p);
+                            sharing::inline_body_highlights(session, body, &item.text.text, p);
+                        let mut content = inline_el(&item.text, BODY_EDIT, p.text, p);
                         if !highlights.is_empty() {
                             content = content.text_highlights(highlights);
                         }
-                        let mut content = content
-                            .grow(1.0)
-                            .shrink()
-                            .min_w(0.0)
-                            .copy_prefix(format!("{}. ", item_index + 1));
+                        let mut content = content.grow(1.0).shrink().min_w(0.0).copy_prefix(
+                            format!("{}{}. ", "  ".repeat(item.depth as usize), item.number),
+                        );
                         if !markers.is_empty() {
                             content = marker_tint(content, markers, p);
                         }
@@ -1340,7 +1370,7 @@ fn preview(
                                 .w_full()
                                 .gap(8.0)
                                 .child(
-                                    text(format!("{}.", item_index + 1))
+                                    text(format!("{}.", item.number))
                                         .font(BODY_EDIT)
                                         .color(p.text_tertiary)
                                         .w(22.0),
@@ -1356,17 +1386,19 @@ fn preview(
                 let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
                 if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(s, block, p).key(key));
+                    out = out.child(render_block(s, block, p, index).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(6.0);
                     for (item_index, item) in items.iter().enumerate() {
                         let markers = &item_markers[item_index];
+                        let depth = item.depth as f32 * 16.0;
                         let mut item_col = col()
                             .key(format!("preview-block-{index}-item-{item_index}"))
                             .w_full()
-                            .gap(0.0);
+                            .gap(0.0)
+                            .pl(depth);
                         if !markers.is_empty() {
-                            item_col = item_col.child(marker_flags(markers, p, Some(24.0)));
+                            item_col = item_col.child(marker_flags(markers, p, Some(24.0 + depth)));
                         }
                         let highlights =
                             sharing::inline_body_highlights(session, body, &item.text.text, p);
@@ -1379,11 +1411,12 @@ fn preview(
                         if !highlights.is_empty() {
                             content = content.text_highlights(highlights);
                         }
-                        let mut content = content
-                            .grow(1.0)
-                            .shrink()
-                            .min_w(0.0)
-                            .copy_prefix(if item.done { "- [x] " } else { "- [ ] " });
+                        let mut content =
+                            content.grow(1.0).shrink().min_w(0.0).copy_prefix(format!(
+                                "{}{}",
+                                "  ".repeat(item.depth as usize),
+                                if item.done { "- [x] " } else { "- [ ] " }
+                            ));
                         if !markers.is_empty() {
                             content = marker_tint(content, markers, p);
                         }
@@ -1403,7 +1436,7 @@ fn preview(
                 let text = block_plain_text(block);
                 let markers =
                     sharing::body_block_markers(session, std::slice::from_ref(&text), body, p);
-                let rendered = render_block(s, block, p);
+                let rendered = render_block(s, block, p, index);
                 if markers.first().is_none_or(Vec::is_empty) {
                     out = out.child(rendered.key(key));
                 } else {
@@ -1748,24 +1781,29 @@ pub(crate) fn format_shortcuts_overlay(_s: &State, p: &Palette) -> El {
         )
 }
 
-fn render_block(s: &State, block: &Block, p: &Palette) -> El {
+fn render_block(s: &State, block: &Block, p: &Palette, block_index: usize) -> El {
     match block {
         Block::Heading { level, text: inl } => {
             let (style, top) = match level {
                 1 => (H1, 10.0),
                 2 => (H2, 6.0),
-                _ => (H3, 4.0),
+                3 => (H3, 4.0),
+                4 => (H4, 4.0),
+                5 => (H5, 3.0),
+                _ => (H6, 3.0),
             };
             inline_el(inl, style, p.text, p).mt(top).copy_breaks(2, 2)
         }
         Block::Paragraph(inl) => inline_el(inl, BODY_EDIT, p.text, p).copy_breaks(2, 2),
         Block::Bullet(items) => {
             let mut list = col().w_full().gap(5.0);
-            for item in items {
+            for (item_index, item) in items.iter().enumerate() {
                 list = list.child(
                     row()
+                        .key(format!("list-{block_index}-item-{item_index}"))
                         .w_full()
                         .gap(10.0)
+                        .pl(item.depth as f32 * 16.0)
                         .child(
                             el().size(5.0, 5.0)
                                 .radius(2.5)
@@ -1774,10 +1812,11 @@ fn render_block(s: &State, block: &Block, p: &Palette) -> El {
                                 .ml(3.0),
                         )
                         .child(
-                            inline_el(item, BODY_EDIT, p.text, p)
+                            inline_el(&item.text, BODY_EDIT, p.text, p)
+                                .key(format!("list-{block_index}-text-{item_index}"))
                                 .grow(1.0)
                                 .shrink()
-                                .copy_prefix("- "),
+                                .copy_prefix(format!("{}- ", "  ".repeat(item.depth as usize))),
                         ),
                 );
             }
@@ -1785,22 +1824,29 @@ fn render_block(s: &State, block: &Block, p: &Palette) -> El {
         }
         Block::Numbered(items) => {
             let mut list = col().w_full().gap(5.0);
-            for (i, item) in items.iter().enumerate() {
+            for (item_index, item) in items.iter().enumerate() {
                 list = list.child(
                     row()
+                        .key(format!("list-{block_index}-item-{item_index}"))
                         .w_full()
                         .gap(8.0)
+                        .pl(item.depth as f32 * 16.0)
                         .child(
-                            text(format!("{}.", i + 1))
+                            text(format!("{}.", item.number))
                                 .font(BODY_EDIT)
                                 .color(p.text_tertiary)
                                 .w(22.0),
                         )
                         .child(
-                            inline_el(item, BODY_EDIT, p.text, p)
+                            inline_el(&item.text, BODY_EDIT, p.text, p)
+                                .key(format!("list-{block_index}-text-{item_index}"))
                                 .grow(1.0)
                                 .shrink()
-                                .copy_prefix(format!("{}. ", i + 1)),
+                                .copy_prefix(format!(
+                                    "{}{}. ",
+                                    "  ".repeat(item.depth as usize),
+                                    item.number
+                                )),
                         ),
                 );
             }
@@ -1808,11 +1854,13 @@ fn render_block(s: &State, block: &Block, p: &Palette) -> El {
         }
         Block::Checklist(items) => {
             let mut list = col().w_full().gap(6.0);
-            for item in items {
+            for (item_index, item) in items.iter().enumerate() {
                 list = list.child(
                     row()
+                        .key(format!("list-{block_index}-item-{item_index}"))
                         .w_full()
                         .gap(10.0)
+                        .pl(item.depth as f32 * 16.0)
                         .child(check_visual(item.done, p).mt(3.5))
                         .child(
                             inline_el(
@@ -1821,13 +1869,14 @@ fn render_block(s: &State, block: &Block, p: &Palette) -> El {
                                 if item.done { p.text_secondary } else { p.text },
                                 p,
                             )
+                            .key(format!("list-{block_index}-text-{item_index}"))
                             .grow(1.0)
                             .shrink()
-                            .copy_prefix(if item.done {
-                                "- [x] "
-                            } else {
-                                "- [ ] "
-                            }),
+                            .copy_prefix(format!(
+                                "{}{}",
+                                "  ".repeat(item.depth as usize),
+                                if item.done { "- [x] " } else { "- [ ] " }
+                            )),
                         ),
                 );
             }
@@ -1837,27 +1886,234 @@ fn render_block(s: &State, block: &Block, p: &Palette) -> El {
             .w_full()
             .border_sides([0.0, 0.0, 0.0, 3.0], p.quote_bar)
             .pl(14.0)
-            .py(2.0)
+            .py(3.0)
             .child(inline_el(inl, QUOTE_TEXT, p.text_secondary, p).copy_breaks(2, 2)),
-        Block::Code(code) => col()
-            .w_full()
-            .fill(p.code_bg)
-            .border(1.0, p.border)
-            .radius(9.0)
-            .px(14.0)
-            .py(12.0)
-            .child(
-                text(code.clone())
+        Block::Code { language, code } => {
+            render_code_block(language.as_deref(), code, block_index, p)
+        }
+        Block::Table {
+            headers,
+            rows,
+            aligns,
+        } => render_table(headers, rows, aligns, p, block_index),
+        Block::Rule => el().w_full().h(1.0).fill(p.border).my(6.0),
+        Block::Image { alt, attachment_id } => render_attachment_image(s, alt, attachment_id, p),
+    }
+}
+
+fn syntax_color(kind: HighlightKind, p: &Palette) -> Color {
+    match kind {
+        HighlightKind::Keyword => p.syntax_keyword,
+        HighlightKind::String => p.syntax_string,
+        HighlightKind::Number => p.syntax_number,
+        HighlightKind::Comment => p.syntax_comment,
+        HighlightKind::Function => p.syntax_function,
+        HighlightKind::Type => p.syntax_type,
+        HighlightKind::Tag => p.syntax_tag,
+        HighlightKind::Attribute => p.syntax_attribute,
+        HighlightKind::Operator => p.text_secondary,
+    }
+}
+
+fn render_code_block(language: Option<&str>, code: &str, block_index: usize, p: &Palette) -> El {
+    let label = highlight::language_label(language).unwrap_or_else(|| "Code".to_string());
+    let highlighted = highlight::highlight(code, language);
+    let mut body = col().w_full().gap(0.0).px(14.0).pt(10.0).pb(12.0);
+    let mut line_start = 0usize;
+    let lines: Vec<&str> = code.split('\n').collect();
+    for (line_index, line) in lines.iter().enumerate() {
+        let line_end = line_start + line.len();
+        let mut spans: Vec<Span> = Vec::new();
+        for token in &highlighted {
+            let start = token.start.max(line_start);
+            let end = token.end.min(line_end);
+            if end > start {
+                spans.push(
+                    Span::new(start - line_start, end - line_start)
+                        .color(syntax_color(token.kind, p)),
+                );
+            }
+        }
+        let code_el = if spans.is_empty() {
+            if line.is_empty() {
+                text(" ").font(MONO).color(p.text)
+            } else {
+                text((*line).to_string())
                     .font(MONO)
                     .color(p.text)
                     .wrap()
                     .selectable(true)
                     .selection_color(p.accent_soft)
-                    .copy_breaks(2, 2),
-            ),
-        Block::Rule => el().w_full().h(1.0).fill(p.border).my(4.0),
-        Block::Image { alt, attachment_id } => render_attachment_image(s, alt, attachment_id, p),
+            }
+        } else {
+            rich((*line).to_string(), spans)
+                .font(MONO)
+                .color(p.text)
+                .wrap()
+                .selectable(true)
+                .selection_color(p.accent_soft)
+        };
+        let line_number = text(format!("{:>2}", line_index + 1))
+            .font(MONO_SMALL)
+            .color(p.text_tertiary)
+            .w(22.0)
+            .align(Align::End);
+        body = body.child(
+            row()
+                .key(format!("code-{block_index}-line-{line_index}"))
+                .w_full()
+                .gap(12.0)
+                .items_start()
+                .child(line_number)
+                .child(el().grow(1.0).shrink().min_w(0.0).child(code_el)),
+        );
+        line_start = line_end + 1;
     }
+    let copy_text = code.to_string();
+    let header = row()
+        .w_full()
+        .h(32.0)
+        .px(12.0)
+        .gap(7.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .child(el().size(5.0, 5.0).radius(2.5).fill(p.text_tertiary))
+        .child(
+            text(label.to_uppercase())
+                .key(format!("code-lang-{block_index}"))
+                .font(SECTION)
+                .color(p.text_tertiary),
+        )
+        .child(el().grow(1.0))
+        .child(
+            el().key(format!("code-copy-{block_index}"))
+                .role("button")
+                .label("Copy code")
+                .focusable(true)
+                .focus_on_press()
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .h(22.0)
+                .px(7.0)
+                .center_y()
+                .radius(5.0)
+                .hover_fill(p.subtle)
+                .press_fill(p.panel_press)
+                .motion(motion::SNAPPY)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    tx.copy(copy_text.clone());
+                    s.toast("Code copied");
+                })
+                .child(text("Copy").font(CAPTION).color(p.text_secondary)),
+        );
+    col()
+        .key(format!("code-block-{block_index}"))
+        .role("group")
+        .label(format!("{label} code snippet"))
+        .w_full()
+        .fill(p.code_bg)
+        .border(1.0, p.border)
+        .radius(10.0)
+        .child(header)
+        .child(body)
+}
+
+fn table_align(align: TableAlign) -> Align {
+    match align {
+        TableAlign::Left => Align::Start,
+        TableAlign::Center => Align::Center,
+        TableAlign::Right => Align::End,
+    }
+}
+
+fn table_row(
+    cells: &[Inline],
+    columns: usize,
+    aligns: &[TableAlign],
+    header: bool,
+    row_index: usize,
+    p: &Palette,
+    block_index: usize,
+) -> El {
+    let mut output = row()
+        .key(format!("table-{block_index}-row-{row_index}"))
+        .role("row")
+        .w_full()
+        .gap(0.0);
+    if header {
+        output = output.fill(p.panel);
+    }
+    output = output.border_sides([0.0, 0.0, 1.0, 0.0], p.border);
+    for column in 0..columns {
+        let align = table_align(*aligns.get(column).unwrap_or(&TableAlign::Left));
+        let content = if let Some(inline) = cells.get(column) {
+            let style = if header {
+                TextStyle::new(12.0, 600.0)
+            } else {
+                BODY_MD
+            };
+            inline_el(inline, style, p.text, p)
+        } else {
+            text(" ").font(BODY_MD).color(p.text)
+        };
+        let mut cell = col()
+            .key(format!("table-{block_index}-cell-{row_index}-{column}"))
+            .role(if header { "columnheader" } else { "cell" })
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .px(11.0)
+            .py(if header { 8.0 } else { 7.0 })
+            .child(content.align(align));
+        if column + 1 < columns {
+            cell = cell.border_sides([0.0, 1.0, 0.0, 0.0], p.border);
+        }
+        output = output.child(cell);
+    }
+    output
+}
+
+fn render_table(
+    headers: &[Inline],
+    rows: &[Vec<Inline>],
+    aligns: &[TableAlign],
+    p: &Palette,
+    block_index: usize,
+) -> El {
+    let columns = headers
+        .len()
+        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+        .max(1);
+    let mut normalized_aligns = aligns.to_vec();
+    normalized_aligns.resize(columns, TableAlign::Left);
+    let mut table = col()
+        .key(format!("table-{block_index}"))
+        .role("table")
+        .label(format!("Table with {columns} columns"))
+        .w_full()
+        .gap(0.0)
+        .border_sides([1.0, 0.0, 1.0, 0.0], p.border_strong)
+        .child(table_row(
+            headers,
+            columns,
+            &normalized_aligns,
+            true,
+            0,
+            p,
+            block_index,
+        ));
+    for (row_index, cells) in rows.iter().enumerate() {
+        table = table.child(table_row(
+            cells,
+            columns,
+            &normalized_aligns,
+            false,
+            row_index + 1,
+            p,
+            block_index,
+        ));
+    }
+    table
 }
 
 fn render_attachment_image(s: &State, alt: &str, id: &str, p: &Palette) -> El {
@@ -2017,6 +2273,14 @@ fn inline_el(inl: &Inline, style: TextStyle, color: Color, p: &Palette) -> El {
                     .pressed(LinkPaint::new().color(p.accent_press)),
             )
             .on_link(open_preview_link);
+    }
+    for span in &inl.spans {
+        if span.strike {
+            let (start, end) = (span.start.min(len), span.end.min(len));
+            if start < end && inl.text.is_char_boundary(start) && inl.text.is_char_boundary(end) {
+                el = el.strike(start, end, None);
+            }
+        }
     }
     el
 }

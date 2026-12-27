@@ -147,8 +147,8 @@ pub fn render_pdf(title: &str, body: &str) -> Vec<u8> {
             Block::Bullet(items) => {
                 for item in items {
                     push_line(
-                        &format!("- {}", item.text),
-                        margin + 12.0,
+                        &format!("{}- {}", "  ".repeat(item.depth as usize), item.text.text),
+                        margin + 12.0 + item.depth as f32 * 14.0,
                         "F1",
                         11.0,
                         1.5,
@@ -161,10 +161,15 @@ pub fn render_pdf(title: &str, body: &str) -> Vec<u8> {
                 y -= 2.0;
             }
             Block::Numbered(items) => {
-                for (index, item) in items.iter().enumerate() {
+                for item in items {
                     push_line(
-                        &format!("{}. {}", index + 1, item.text),
-                        margin + 12.0,
+                        &format!(
+                            "{}{}. {}",
+                            "  ".repeat(item.depth as usize),
+                            item.number,
+                            item.text.text
+                        ),
+                        margin + 12.0 + item.depth as f32 * 14.0,
                         "F1",
                         11.0,
                         1.5,
@@ -180,11 +185,12 @@ pub fn render_pdf(title: &str, body: &str) -> Vec<u8> {
                 for item in items {
                     push_line(
                         &format!(
-                            "{} {}",
+                            "{}{} {}",
+                            "  ".repeat(item.depth as usize),
                             if item.done { "[x]" } else { "[ ]" },
                             item.text.text
                         ),
-                        margin + 12.0,
+                        margin + 12.0 + item.depth as f32 * 14.0,
                         "F1",
                         11.0,
                         1.5,
@@ -209,7 +215,7 @@ pub fn render_pdf(title: &str, body: &str) -> Vec<u8> {
                     &mut pages,
                 );
             }
-            Block::Code(code) => {
+            Block::Code { code, .. } => {
                 for line in code.lines() {
                     push_line(
                         line,
@@ -224,6 +230,43 @@ pub fn render_pdf(title: &str, body: &str) -> Vec<u8> {
                     );
                 }
                 y -= 5.0;
+            }
+            Block::Table { headers, rows, .. } => {
+                let header = headers
+                    .iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                push_line(
+                    &header,
+                    margin,
+                    "F2",
+                    10.5,
+                    4.0,
+                    2.0,
+                    &mut y,
+                    &mut current,
+                    &mut pages,
+                );
+                for row in rows {
+                    let line = row
+                        .iter()
+                        .map(|cell| cell.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" | ");
+                    push_line(
+                        &line,
+                        margin,
+                        "F1",
+                        10.5,
+                        0.0,
+                        1.5,
+                        &mut y,
+                        &mut current,
+                        &mut pages,
+                    );
+                }
+                y -= 4.0;
             }
             Block::Rule => {
                 if y - 12.0 < bottom {

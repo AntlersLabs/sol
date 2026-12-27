@@ -871,9 +871,58 @@ ok(any_a11y_contains(t, "Alex Morgan mentioned you"), "notifications: mention ro
 ok(any_a11y_contains(t, "Alex Morgan invited you to Team Plan"), "notifications: invite row should render")
 ok(any_a11y_contains(t, "Jordan Lee accepted your invitation"), "notifications: accepted row should render")
 
+# ----- Markdown tables, nested lists, strikethrough and highlighted code --------------------
+t = load("markdown")
+require_keys(t, "markdown", ["note-preview", "preview-block-0", "preview-block-5",
+                              "preview-block-6", "preview-block-7", "table-5-row-0",
+                              "table-5-row-1", "table-5-cell-0-0", "table-5-cell-1-2",
+                              "list-4-item-0", "list-4-item-1", "list-4-item-2",
+                              "list-4-text-0", "list-4-text-1", "code-lang-6", "code-lang-7",
+                              "code-copy-6", "code-copy-7", "code-6-line-0", "code-6-line-4",
+                              "code-7-line-0"])
+check_node(t, "markdown", "preview-block-5", role="table", label="Table with 3 columns")
+check_node(t, "markdown", "table-5-cell-0-2", role="column-header", label="Ready")
+check_node(t, "markdown", "table-5-cell-1-2", role="cell", label="1")
+check_node(t, "markdown", "preview-block-6", role="group", label="Rust code snippet")
+check_node(t, "markdown", "code-copy-6", role="button", label="Copy code")
+check_node(t, "markdown", "preview-block-7", role="group", label="SQL code snippet")
+check_node(t, "markdown", "code-copy-7", role="button", label="Copy code")
+ok(any_a11y_contains(t, "Notes that stay out of your way"), "markdown: heading renders")
+ok(any_a11y_contains(t, "Write bold, italic, cut and inline code beside links."),
+   "markdown: bold, italic, strikethrough, inline code and links render as text")
+ok(not any_a11y_contains(t, "**bold**") and not any_a11y_contains(t, "~~cut~~")
+   and not any_a11y_contains(t, "## Notes"), "markdown: raw Markdown markers stay hidden")
+ok(any_a11y_contains(t, "fn main() {"), "markdown: Rust code text renders")
+ok(any_a11y_contains(t, "SELECT id, title FROM pages WHERE pinned ORDER BY updated;"),
+   "markdown: SQL code text renders")
+ok(any_a11y_contains(t, "Stage Owner Ready") and any_a11y_contains(t, "Draft Maya 1"),
+   "markdown: table headers and aligned row cells expose readable text")
+
+# nested bullet text is indented deeper than its parent in the rendered element tree
+def el_rect(tree, key):
+    for e in tree.get("elements", []):
+        if e.get("key") == key:
+            return e.get("rect")
+    return None
+
+parent_rect = el_rect(t, "list-4-text-0")
+child_rect = el_rect(t, "list-4-text-1")
+ok(parent_rect is not None and child_rect is not None and child_rect[0] > parent_rect[0] + 10,
+   f"markdown: nested list item should be indented (parent={parent_rect}, child={child_rect})")
+
+t = load("markdown-light")
+require_keys(t, "markdown-light", ["theme-toggle", "preview-block-5", "preview-block-6",
+                                   "preview-block-7", "code-copy-6", "code-copy-7"])
+check_node(t, "markdown-light", "theme-toggle", role="button", contains="Theme: Light")
+check_node(t, "markdown-light", "preview-block-5", role="table", label="Table with 3 columns")
+check_node(t, "markdown-light", "preview-block-6", role="group", label="Rust code snippet")
+check_node(t, "markdown-light", "code-copy-6", role="button", label="Copy code")
+ok(any_a11y_contains(t, "SELECT id, title FROM pages WHERE pinned ORDER BY updated;"),
+   "markdown-light: code blocks render in light mode too")
+
 if failures:
     print(f"FAILED {len(failures)} of {checks} tree checks:")
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 37 scenes")
+print(f"OK: {checks} headless tree assertions passed across 39 scenes")

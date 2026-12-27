@@ -8,6 +8,7 @@ pub mod attachments;
 pub mod autostart;
 pub mod entry;
 pub mod format;
+pub mod highlight;
 pub mod history_store;
 pub mod icons;
 pub mod markdown;

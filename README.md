@@ -45,6 +45,8 @@ notification inbox, and an installable mobile-friendly PWA companion at `/app` o
 | ![To-dos with due date pills, reminders and repeat markers](docs/screenshots/todo-due-dark.png) | ![Schedule to-do dialog with calendar, reminder and repeat choices](docs/screenshots/todo-schedule-dark.png) |
 | **Images in pages** | **Comments & @mentions** |
 | ![Local image rendered inside a page preview](docs/screenshots/image-preview-dark.png) | ![Comments drawer with threaded replies and composer](docs/screenshots/comments-dark.png) |
+| **Markdown tables, lists & highlighted code** | **Same page in light theme** |
+| ![Markdown preview with nested lists, a table and highlighted Rust and SQL code blocks](docs/screenshots/markdown-dark.png) | ![Markdown preview in the light theme with the same highlighted code blocks](docs/screenshots/markdown-light.png) |
 | **Notification inbox** | **Shared page with live presence** |
 | ![Notification inbox popover with mentions and invitations](docs/screenshots/notifications-dark.png) | ![Shared page with inline collaborator flags, colored cursor bars and a compact live cluster](docs/screenshots/shared-page-dark.png) |
 | **Share a page or page group** | **Page groups** |
@@ -55,7 +57,9 @@ More renders live in [`docs/screenshots/`](docs/screenshots): light theme, empty
 editor, **the calendar date picker (`alarm-calendar.png`)**, **the compact single-row Edit toolbar
 (`notes-edit.png`) and its on-demand Formatting shortcuts sheet (`format-shortcuts.png`)**, **page
 groups in the sidebar (`groups-dark.png`)**, **to-do and
-alarm groups (`todo-groups-dark.png`, `alarms-groups-dark.png`)**, **clickable links and copyable
+alarm groups (`todo-groups-dark.png`, `alarms-groups-dark.png`)**, **rich Markdown with tables,
+strikethrough, nested lists and highlighted code (`markdown-dark.png`, `markdown-light.png`)**,
+**clickable links and copyable
 Preview (`links-dark.png`)**, **the What's New release-notes tab (`releases-dark.png`)**, **update
 available banner (`update-available.png`) and update settings (`settings-update.png`)**, **live
 collaboration on a shared page (`shared-page-dark.png`), the “Who’s here” presence popover
@@ -148,9 +152,17 @@ Detailed install steps and building from source are in [Build and run](#build-an
   **Formatting shortcuts** sheet listing every style with its `kbd` keycap (Text, Lists, Blocks) and
   closes with Escape-click/outside press or its close button. Hovering any toolbar button shows its
   shortcut in the tooltip, and Preview still shows a quiet `Ctrl+Shift+P` hint to switch to Edit.
-- **Preview renderer:** a small Markdown subset — `#`, `##`, `###` headings, paragraphs, `---` rules,
-  `-`/`*` bullets, `1.` numbered lists, `- [ ]`/`- [x]` checklists, `>` quotes, fenced code blocks, and
-  inline `**bold**`, `*italic*`, `` `code` `` including nesting (`***bold italic***`, bold with code).
+- **Preview renderer:** clean Markdown rendering with `#`–`######` headings, paragraphs, `---`
+  rules, nested `-`/`*` bullets and numbered lists, `- [ ]`/`- [x]` checklists, `>` quotes,
+  strikethrough (`~~text~~`), GFM pipe tables with left/right/center column alignment, and fenced
+  code blocks (backtick or tilde, optional language tag) with a quiet language header, line
+  numbers and a one-click **Copy** action. Inline `**bold**`, `*italic*`, `` `code` `` and links
+  nest naturally (`***bold italic***`, bold with code, links inside headings and lists).
+- **Code-snippet syntax highlighting:** fenced code blocks with a language tag are tokenized with a
+  small dependency-free highlighter for Rust, Python, JavaScript/TypeScript, JSON, Shell, HTML/XML,
+  CSS, SQL, YAML, TOML and common C-like languages (Go, C/C++, Java, Kotlin, Swift, PHP, C#, Zig,
+  Dart), with readable role colours in both dark and light themes. Unknown languages fall back to
+  calm monospace; inline code and copy selection are unchanged.
 - **Clickable links in Preview:** bare `http://` and `https://` URLs in the text, Markdown
   `[label](url)` links and `mailto:` addresses are real links — accent-coloured with an underline,
   showing the destination on hover with Open Link / Copy Link on right-click. Clicking opens the
@@ -619,7 +631,8 @@ sol/
 │   ├── storage.rs               atomic JSON persistence + corrupt-store recovery
 │   ├── sync.rs                  Ocean PKCE helpers, sync/share/collab API, mapping, LWW apply/pull, sync.json store
 │   ├── sharing.rs               sharing state, background workspace/share workers, live collab polling & presence
-│   ├── markdown.rs              small block/inline parser for Preview (bold, italic, code, nesting)
+│   ├── markdown.rs              block/inline Markdown parser (headings, lists, tables, code, strike)
+│   ├── highlight.rs             dependency-free syntax tokenizer for fenced code blocks
 │   ├── releases.rs              bundled release notes, sections and author credits
 │   ├── format.rs                Markdown formatting actions, selection/line transforms, shortcut map
 │   ├── undo.rs                  bounded per-change undo/redo slices for the local store
@@ -854,26 +867,26 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 169 tests, 49 scene snapshots, 4 scripted flows, 1638 tree assertions
+# one-shot full check: fmt, clippy, 176 tests, 51 scene snapshots, 4 scripted flows, 1706 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
+Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
 `ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 131 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 137 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe**) + 38 headless integration
-  tests on `App::headless_runtime` (26 in `tests/headless.rs` + 3 mock-backend account/sync tests in
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth**) + 39 headless integration
+  tests on `App::headless_runtime` (27 in `tests/headless.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
   reminders/recurrence, attachments/export/import/PDF and read-only/shared undo + 1 mock-backend
@@ -892,7 +905,8 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   and section transitions, rolling countdown presence, continuous ring pulse settling on dismiss)**,
   **Preview links (markdown and bare URL click → URL request, accessible link nodes),
   drag-select across paragraphs + Ctrl/Cmd+C to a memory clipboard, Ctrl/Cmd+A whole-preview copy
-  with list prefixes, long Edit body wheel scroll and caret-follow typing**,
+  with list prefixes, long Edit body wheel scroll and caret-follow typing, **Markdown tables with
+  column headers/cells, nested list indentation and code-block Copy without line numbers**,
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
   rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (eleven releases, release
   highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
@@ -927,18 +941,19 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `groups`,
   share rows. Live sessions cover presence (typing, field and selection snippets), two-way edits
   into drafts and the owner's store, popover/field flags, and revoking access while a page is open.
   All green.
-- **`scripts/verify.sh`:** renders every scene (49 snapshots + 4 scripted flows = 53 PNGs in
+- **`scripts/verify.sh`:** renders every scene (51 snapshots + 4 scripted flows = 55 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
   accepted statuses, the permission picker and per-row permission pills, name/email search
   suggestions, sidebar Invitations with Accept/Decline, double-click rearrange controls,
   drag-and-drop insertion feedback, a shared page with inline flags/caret bars, a view-only shared
   page (`shared-readonly-dark.png`), the **Who's here**
-  popover and shared Edit mode with remote highlights), runs four scripted input replays (typing a
+  popover and shared Edit mode with remote highlights, plus rich Markdown in dark and light themes
+  with tables, nested lists, strikethrough and highlighted Rust/SQL code blocks), runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1638** a11y/element-tree checks
-  across 37 scenes with `scripts/check_trees.py` (including the new Trash, history, due/repeat,
-  schedule dialog, image preview, comments and notifications scenes). It also validates the SEO landing page and
+  and saving an alarm; snoozing a ringing alarm) and asserts **1706** a11y/element-tree checks
+  across 39 scenes with `scripts/check_trees.py` (including the new Trash, history, due/repeat,
+  schedule dialog, image preview, comments, notifications and Markdown/code scenes). It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.
 - Snapshots were visually inspected (dark + light) for layout, alignment, overflow and icon rendering.
 - Release build compiled and installed locally on Linux (binary, desktop entry, SOL icons and XDG autostart).

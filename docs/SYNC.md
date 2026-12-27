@@ -367,8 +367,9 @@ the container filesystem.
   feedback (`drag-reorder`), shared Preview (`shared-page`), a view-only shared page
   (`shared-readonly`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
   plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`); it checks
-  1638 tree assertions across 37 scenes (49 scene snapshots + 4 flows = 53 PNGs). New scenes:
-  `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`.
+  1706 tree assertions across 39 scenes (51 scene snapshots + 4 flows = 55 PNGs). New scenes:
+  `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`,
+  `markdown` and `markdown-light` (tables, nested lists, strikethrough and highlighted code).
 - A one-off local compatibility run started the real Laravel for Rust backend (PostgreSQL 18 +
   local Ocean stub), completed Ocean sign-in/PKCE through Sol's `sync` client functions, uploaded,
   edited, pulled across two simulated devices (including group mappings, alarm deletion, list order

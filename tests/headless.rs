@@ -1990,6 +1990,74 @@ fn notes_formatting_toolbar_kbd_hints_and_shortcuts() {
 }
 
 #[test]
+fn notes_preview_renders_tables_nested_lists_strike_and_highlighted_code() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    let id = rt.state.selected_note.unwrap();
+    let code = "fn main() {\n    let answer = 42; // note\n    println!(\"hi {answer}\");\n}";
+    let body = format!(
+        "| Name | Score |\n| :--- | ---: |\n| **Sol** | 10 |\n| Rune | 7 |\n\n- parent\n  - child\n\n~~old~~ stays readable\n\n```rust\n{code}\n```"
+    );
+    rt.update(|s, tx| {
+        s.note_drafts.get_mut(&id).unwrap().body.replace_text(&body);
+        s.note_preview = true;
+        tx.instant();
+    });
+    rt.frame(DT);
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    let table = by_key(&tree, "preview-block-0").expect("GFM table should render");
+    assert_eq!(table.get("role").and_then(Value::as_str), Some("table"));
+    assert!(by_key(&tree, "table-0-row-0").is_some());
+    assert!(by_key(&tree, "table-0-cell-2-1").is_some());
+    let code_block = by_key(&tree, "preview-block-3").expect("code block should render");
+    assert_eq!(
+        code_block.get("role").and_then(Value::as_str),
+        Some("group")
+    );
+    assert_eq!(name_of(code_block), "Rust code snippet");
+    assert!(by_key(&tree, "code-lang-3").is_some());
+    assert!(contains_text(&tree, "RUST"));
+    assert!(
+        !contains_text(&tree, "**Sol**"),
+        "table cells should render inline styles"
+    );
+    assert!(contains_text(&tree, "Sol"));
+    assert!(
+        !contains_text(&tree, "~~old~~"),
+        "strikethrough markers should not show"
+    );
+    assert!(contains_text(&tree, "old stays readable"));
+
+    // Nested list rows are visually indented relative to their parent.
+    let parent = rt.presented("list-1-text-0").expect("parent bullet").0;
+    let child = rt.presented("list-1-text-1").expect("child bullet").0;
+    assert!(
+        child[0] > parent[0] + 10.0,
+        "nested item should be indented: parent={parent:?} child={child:?}"
+    );
+
+    // Copy button copies the raw code without line numbers or syntax markup.
+    rt.click("code-copy-3");
+    rt.frame(DT);
+    let copied = board
+        .content()
+        .expect("code copy button should write to the clipboard")
+        .text()
+        .to_owned();
+    assert_eq!(copied, code);
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(text, _)| text == "Code copied"),
+        "copying code should confirm with a toast"
+    );
+}
+
+#[test]
 fn notes_preview_links_copy_selection_and_scrollable_editor() {
     let mut rt = demo();
     rt.frame(0.0);

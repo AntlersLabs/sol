@@ -1602,3 +1602,33 @@ used for live presence.
 - [x] **Docs:** Sol README, docs/SYNC.md, docs/index.html, docs/llms.txt, backend README updated.
 - [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
   deploy or Sol release performed. Local commits only; awaiting explicit push approval.
+
+## 39. Addendum — Markdown rendering + code syntax highlighting (version frozen; not pushed)
+
+- [x] **Markdown parser (`src/markdown.rs`):** fenced code blocks now retain their optional
+  language tag (backtick or tilde fences); added GFM pipe tables with per-column left/center/right
+  alignment, `~~strikethrough~~` inline spans (including nesting with bold/italic), nested list
+  depth for bullets, numbered lists and checklists (with original ordered numbers), and `#`–`######`
+  heading levels.
+- [x] **Syntax highlighter (`src/highlight.rs`):** dependency-free tokenizer with byte spans and
+  role kinds (keyword, string, number, comment, function, type, tag, attribute, operator) for Rust,
+  Python, JavaScript/TypeScript, JSON, Shell, HTML/XML, CSS, SQL, YAML, TOML and common C-like
+  languages; safe UTF-8 handling, Rust lifetimes/char literals and unterminated-string line bounds.
+  Unknown/no language falls back to plain monospace.
+- [x] **Preview UI (`src/views/notes.rs`, `src/theme.rs`):** code blocks render as a calm panel with
+  a language header, line numbers, role-coloured spans and a one-click **Copy** button (copies raw
+  code without line numbers, toast confirmation); tables render with hairline rows, header tint,
+  column-header/cell accessibility roles and alignment; nested lists indent by depth; strikethrough
+  draws through rich/text spans; dark and light syntax palettes added.
+- [x] **PDF export (`src/pdf.rs`):** handles the new code block fields and exports tables as
+  readable `header | cells` lines.
+- [x] **Scenes, tests & checks:** new `markdown` and `markdown-light` scenes/screenshots, tree
+  checks for table/cell roles, list indentation and code block Copy; new unit and headless tests
+  cover the tokenizer, tables, strike, nested lists, indentation and code copying.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **137 unit + 39 integration =
+  176 tests**, **51 scene snapshots + 4 flows = 55 PNGs**, **1706 tree assertions across 39
+  scenes**, SEO checks; `markdown-dark.png` and `markdown-light.png` visually inspected for layout,
+  table alignment, nested indentation, syntax colours and code-block framing. Windows cross-check
+  clean (`cargo check --target x86_64-pc-windows-gnu --lib --tests`).
+- [ ] **Push/deploy/release approval:** no version bump, release-note entry, commit push, backend
+  deploy or Sol release performed. Local commits only; awaiting explicit push approval.

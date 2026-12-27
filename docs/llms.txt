@@ -15,7 +15,7 @@
 ## What Sol does
 
 - Notion-style notes with formatted Markdown Preview by default and a visual Edit toolbar with keyboard shortcut hints.
-- Clickable http(s) and mailto links, selectable Preview text, copy with Ctrl/Cmd+C, headings, lists, checklists, quotes, code blocks and inline styles.
+- Clickable http(s) and mailto links, selectable Preview text, copy with Ctrl/Cmd+C, headings, nested lists, checklists, quotes, strikethrough, GFM tables, code blocks with syntax highlighting and a Copy button, and nested inline styles.
 - To-do lists with Low/Medium/High/Critical priorities, Active/Completed tabs, priority or manual sorting and progress meter.
 - Collapsible, reorderable groups for pages, to-dos and alarms; deleting a group keeps its items.
 - Real local-time alarms with weekly repeat, calendar date picker, live countdown and four priority-synthesized sounds (Low, Medium, High, Critical).
