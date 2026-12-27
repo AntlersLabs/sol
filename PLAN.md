@@ -1748,5 +1748,9 @@ used for live presence.
   tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1758 tree assertions across 40 scenes**,
   SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
   `releases-dark.png` visually inspected with the new v0.6.4 entry.
-- [ ] **Publish v0.6.4:** push `main`, annotated tag `v0.6.4`, Release workflow, confirm all five
-  assets and green CI.
+- [x] **Publish v0.6.4:** pushed `main` (`3050332`) and annotated tag `v0.6.4`; CI run
+  `52055553506` and Release run `52055558426` both green; GitHub Release
+  https://github.com/AntlersLabs/sol/releases/tag/v0.6.4 published (not draft/prerelease) with all
+  five assets (`Sol-0.6.4-x86_64.AppImage`, `Sol-0.6.4-x86_64-linux`,
+  `Sol-0.6.4-Windows-x64-Setup.exe`, `Sol-0.6.4-Windows-x64.exe`, `Sol-0.6.4-Windows-x64.zip`).
+  Windows jobs used the unsigned path (SignPath variables not configured).
