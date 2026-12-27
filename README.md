@@ -193,7 +193,11 @@ Detailed install steps and building from source are in [Build and run](#build-an
   (month ends, leap years and DST preserved), and sync dedupes the same series/occurrence across
   devices. Reminders post an actionable desktop notification with **Complete** and **Snooze 10 min**,
   group overdue reminders into one calm summary, and can be toggled in Settings → To-do reminders.
-  Undo reverses completing a repeating task together with its spawned occurrence.
+  Undo reverses completing a repeating task together with its spawned occurrence. The time field is
+  guarded while typing: only digits and a colon are accepted, extra digits are capped at `HH:MM`
+  with the colon inserted automatically (for example `90000` → `9:00`), hours stay within 23 and
+  minutes within 59, and an inline hint says **Use 24-hour HH:MM, like 09:30.** until the value is
+  complete or blank.
 - Four-level **priority** (Low, Medium, High, Critical) with coloured pills. The pill in the add row picks
   the priority for the next to-do (click to cycle; focus returns to the input), and clicking any row's pill
   changes its priority on the fly.
@@ -233,8 +237,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
   Under an hour the countdown shows seconds and ticks every second (`in 45s`, `in 14m 05s`,
   `in 59m 30s`); longer waits show hours/minutes and refresh on minute boundaries. The app wakes
   itself on wall-clock boundaries, so the countdown stays live without any input or mouse movement.
-- Editor with `HH:MM` field + validation, hour and 5-minute steppers, label, priority picker, weekday chips,
-  quick `Every day` / `Once` buttons, **Test sound**, and a live description of the selected sound.
+- Editor with a guarded `HH:MM` field (digits and colon only, auto-inserted colon capped at five
+  characters, live 24-hour range limits, extra digits ignored, invalid/partial values marked until
+  fixed), hour and 5-minute steppers, label, priority picker, weekday chips, quick `Every day` /
+  `Once` buttons, **Test sound**, and a live description of the selected sound.
 - **Ringing overlay**: priority-coloured card with large time, label, repeat/sound summary, **Snooze 5 min**
   and **Dismiss** (and a quiet "Audio unavailable" note if the output device cannot be opened). The
   card breathes with a subtle pulse, its priority dot pulses and a priority-coloured radial glow
@@ -887,7 +893,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 180 tests, 52 scene snapshots, 4 scripted flows, 1735 tree assertions
+# one-shot full check: fmt, clippy, 182 tests, 52 scene snapshots, 4 scripted flows, 1735 tree assertions
 scripts/verify.sh
 ```
 
@@ -898,15 +904,15 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 140 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 141 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks**) + 40 headless integration
-  tests on `App::headless_runtime` (28 in `tests/headless.rs` + 3 mock-backend account/sync tests in
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**) + 41 headless integration
+  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
   reminders/recurrence, attachments/export/import/PDF and read-only/shared undo + 1 mock-backend

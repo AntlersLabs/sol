@@ -1700,3 +1700,24 @@ used for live presence.
   five assets (`Sol-0.6.3-x86_64.AppImage`, `Sol-0.6.3-x86_64-linux`,
   `Sol-0.6.3-Windows-x64-Setup.exe`, `Sol-0.6.3-Windows-x64.exe`, `Sol-0.6.3-Windows-x64.zip`).
   Windows jobs used the unsigned path (SignPath variables not configured).
+
+## 42. Addendum — Time-input guardrails (version stays v0.6.3; local commit only)
+
+- [x] **Typed time shaping (`sanitize_time_input` in `src/app.rs`):** keeps only ASCII digits and a
+  colon; inserts the colon automatically for digit-only typing (`90000` → `9:00`, `11564` →
+  `11:56`); caps text at `HH:MM` / `H:MM`; enforces 24-hour hour/minute ranges while ignoring
+  out-of-range digits; preserves leading-zero-optional hours; wired via `on_input_change` +
+  `TextEdit::amend_text` (keeps undo/caret) on both alarm time and to-do schedule time fields,
+  clearing stale save errors on edit.
+- [x] **Validation & UI:** `parse_time_hm` now requires two-digit minutes (1–2 digit hour still
+  allowed); alarm and schedule time fields set `.max_len(5)` and live `.invalid(...)` / red border
+  for partial or invalid times; schedule helper text switches to **Use 24-hour HH:MM, like
+  09:30.** while invalid; alarm time field widened to fit `HH:MM` plus caret without clipping.
+- [x] **Tests/docs:** unit tests for the sanitizer and strict minutes; headless typing test for both
+  dialogs (`11564` → `11:56`, `90000` → `9:00`, `ab12cd:3x0!` → `12:30`, invalid minute tens
+  ignored, save error + recovery); README updated; alarm dialog screenshots refreshed.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **141 unit + 41 integration = 182
+  tests**, **52 scene snapshots + 4 flows = 56 PNGs**, **1735 tree assertions across 40 scenes**,
+  SEO checks; Windows cross-check (`cargo check --target x86_64-pc-windows-gnu --all-targets`) clean.
+- [ ] **Push/release:** local only; no version bump, tag, push or GitHub Release until explicitly
+  approved.

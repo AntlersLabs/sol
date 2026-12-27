@@ -7,7 +7,7 @@ use rune::{
     text, text_input,
 };
 
-use crate::app::{GroupPick, Ring, State};
+use crate::app::{GroupPick, Ring, State, parse_time_hm};
 use crate::icons::{Icon, icon};
 use crate::model::*;
 use crate::theme::*;
@@ -552,6 +552,7 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
     let priority = ed.priority;
     let color = p.priority(priority);
     let has_error = ed.error.is_some();
+    let time_valid = parse_time_hm(&ed.time_buf.text).is_some();
     let repeat = ed.repeat;
     let return_focus = match ed.id {
         Some(id) => format!("alarm-edit-{id}"),
@@ -565,17 +566,26 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
         .color(p.text)
         .caret(p.accent, p.accent_soft)
         .required(true)
-        .invalid(has_error)
+        .invalid(has_error || !time_valid)
         .single_line()
+        .max_len(5)
         .align_y(Align::Center)
-        .w(108.0)
+        .w(124.0)
         .h(54.0)
         .px(10.0)
         .radius(10.0)
         .fill(p.panel)
-        .border(1.0, if has_error { p.danger } else { p.border_strong })
+        .border(
+            1.0,
+            if has_error || !time_valid {
+                p.danger
+            } else {
+                p.border_strong
+            },
+        )
         .focus_border(p.accent)
         .on_edit_opt(|s: &mut State| s.alarm_editor.as_mut().map(|e| &mut e.time_buf))
+        .on_input_change(|s: &mut State, _tx: &mut Tx| s.sanitize_alarm_time_edit())
         .on_submit(|s: &mut State, tx: &mut Tx| {
             if s.save_alarm_editor() {
                 tx.instant();

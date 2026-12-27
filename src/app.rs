@@ -4376,6 +4376,29 @@ impl State {
         }
     }
 
+    /// Live guardrail for the schedule time field: shape typed input into a valid partial
+    /// 24-hour `HH:MM` while keeping the caret/history, and clear stale save errors.
+    pub fn sanitize_todo_schedule_time_edit(&mut self) {
+        if let Some(ed) = self.todo_schedule.as_mut() {
+            let cleaned = sanitize_time_input(&ed.time_buf.text);
+            if cleaned != ed.time_buf.text {
+                ed.time_buf.amend_text(cleaned);
+            }
+            ed.error = None;
+        }
+    }
+
+    /// Live guardrail for the alarm time field (same shaping as the to-do schedule field).
+    pub fn sanitize_alarm_time_edit(&mut self) {
+        if let Some(ed) = self.alarm_editor.as_mut() {
+            let cleaned = sanitize_time_input(&ed.time_buf.text);
+            if cleaned != ed.time_buf.text {
+                ed.time_buf.amend_text(cleaned);
+            }
+            ed.error = None;
+        }
+    }
+
     // ----- to-dos ------------------------------------------------------------
 
     /// The rows shown by the active filter, in display order. Priority sort puts the highest
@@ -5114,11 +5137,11 @@ impl State {
     }
 }
 
-/// Parses a 24-hour `HH:MM` time (leading zero optional on both fields).
+/// Parses a 24-hour `HH:MM` time (leading zero optional on the hour; minutes need two digits).
 pub fn parse_time_hm(input: &str) -> Option<(u8, u8)> {
     let t = input.trim();
     let (h, m) = t.split_once(':')?;
-    if h.is_empty() || h.len() > 2 || m.is_empty() || m.len() > 2 {
+    if h.is_empty() || h.len() > 2 || m.len() != 2 {
         return None;
     }
     if !h.bytes().all(|b| b.is_ascii_digit()) || !m.bytes().all(|b| b.is_ascii_digit()) {
@@ -5127,6 +5150,98 @@ pub fn parse_time_hm(input: &str) -> Option<(u8, u8)> {
     let hour: u8 = h.parse().ok()?;
     let minute: u8 = m.parse().ok()?;
     (hour < 24 && minute < 60).then_some((hour, minute))
+}
+
+fn valid_minute_prefix(digits: &str) -> Option<&str> {
+    let bytes = digits.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes[0] > b'5' {
+        return None;
+    }
+    Some(&digits[..digits.len().min(2)])
+}
+
+/// Shapes typed time-field text into a safe partial 24-hour time:
+/// - keeps only ASCII digits and a colon (letters/symbols/spaces are ignored),
+/// - auto-inserts the colon for digit-only typing (`90000` → `9:00`, `11564` → `11:56`),
+/// - caps the result at `HH:MM` (or `H:MM`) and never lets hour exceed 23 or minute exceed 59,
+/// - preserves an explicit colon and leading-zero-optional hours (`7:30`, `09:30`).
+///
+/// Programmatic values (for example tests or old data) are validated separately by
+/// [`parse_time_hm`] on save; this helper is meant for live `on_input_change` shaping.
+pub fn sanitize_time_input(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|ch| ch.is_ascii_digit() || *ch == ':')
+        .collect();
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    if let Some((hour_part, minute_part)) = cleaned.split_once(':') {
+        let hour_digits: String = hour_part
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(2)
+            .collect();
+        if hour_digits.is_empty() {
+            return String::new();
+        }
+        let bytes = hour_digits.as_bytes();
+        let hour = if bytes.len() == 1 {
+            hour_digits
+        } else {
+            let two = (bytes[0] - b'0') * 10 + (bytes[1] - b'0');
+            if two <= 23 {
+                hour_digits
+            } else {
+                // Ignore an out-of-range second hour digit, e.g. `25:00` becomes `2:00`.
+                (bytes[0] as char).to_string()
+            }
+        };
+        let minute_digits: String = minute_part
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(2)
+            .collect();
+        match valid_minute_prefix(&minute_digits) {
+            Some(minute) => format!("{hour}:{minute}"),
+            None => format!("{hour}:"),
+        }
+    } else {
+        let digits: String = cleaned
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(4)
+            .collect();
+        if digits.is_empty() {
+            return String::new();
+        }
+        let bytes = digits.as_bytes();
+        let (hour, rest) = if bytes[0] >= b'3' {
+            // Single-digit hours 3–9 are accepted directly (e.g. `900` → `9:00`).
+            (digits[..1].to_string(), &digits[1..])
+        } else if bytes.len() >= 2 {
+            let two = (bytes[0] - b'0') * 10 + (bytes[1] - b'0');
+            if two <= 23 {
+                (digits[..2].to_string(), &digits[2..])
+            } else if bytes[0] == b'2' && bytes[1] <= b'5' {
+                // `24`–`25` read naturally as 2:4 / 2:5 while typing `250` -> `2:50`.
+                ("2".to_string(), &digits[1..])
+            } else {
+                // An impossible second hour digit (e.g. `26`) is ignored.
+                ("2".to_string(), "")
+            }
+        } else {
+            return digits;
+        };
+        let minute_digits: String = rest.chars().take(2).collect();
+        match valid_minute_prefix(&minute_digits) {
+            Some(minute) => format!("{hour}:{minute}"),
+            None => hour,
+        }
+    }
 }
 
 /// Local calendar day of `now_ms`.
@@ -5182,6 +5297,8 @@ mod tests {
     fn parse_time_accepts_valid_24h_times_only() {
         assert_eq!(parse_time_hm("07:30"), Some((7, 30)));
         assert_eq!(parse_time_hm("7:05"), Some((7, 5)));
+        assert_eq!(parse_time_hm("7:5"), None);
+        assert_eq!(parse_time_hm("9:30"), Some((9, 30)));
         assert_eq!(parse_time_hm(" 23:59 "), Some((23, 59)));
         assert_eq!(parse_time_hm("00:00"), Some((0, 0)));
         assert_eq!(parse_time_hm("24:00"), None);
@@ -5191,6 +5308,48 @@ mod tests {
         assert_eq!(parse_time_hm("ab:cd"), None);
         assert_eq!(parse_time_hm("0730"), None);
         assert_eq!(parse_time_hm(""), None);
+    }
+
+    #[test]
+    fn time_input_guard_shapes_and_caps_typed_values() {
+        assert_eq!(sanitize_time_input(""), "");
+        assert_eq!(sanitize_time_input("abc"), "");
+        assert_eq!(sanitize_time_input("9"), "9");
+        assert_eq!(sanitize_time_input("09"), "09");
+        assert_eq!(sanitize_time_input("093"), "09:3");
+        assert_eq!(sanitize_time_input("0930"), "09:30");
+        assert_eq!(sanitize_time_input("930"), "9:30");
+        assert_eq!(sanitize_time_input("90000"), "9:00");
+        assert_eq!(sanitize_time_input("11564"), "11:56");
+        assert_eq!(sanitize_time_input("7:30"), "7:30");
+        assert_eq!(sanitize_time_input("09:30"), "09:30");
+        assert_eq!(sanitize_time_input(" 9:30 AM"), "9:30");
+        assert_eq!(sanitize_time_input("12a:3b4"), "12:34");
+        assert_eq!(sanitize_time_input("12:345"), "12:34");
+        assert_eq!(sanitize_time_input("09:75"), "09:");
+        assert_eq!(sanitize_time_input("12:60"), "12:");
+        assert_eq!(sanitize_time_input("25:00"), "2:00");
+        assert_eq!(sanitize_time_input("250"), "2:50");
+        assert_eq!(sanitize_time_input("24:00"), "2:00");
+        assert_eq!(sanitize_time_input("269"), "2");
+        assert_eq!(sanitize_time_input(":"), "");
+        for sample in [
+            "9", "09", "093", "0930", "930", "90000", "11564", "7:30", "09:30", " 9:30 AM",
+            "12a:3b4", "12:345", "09:75", "12:60", "25:00", "250", "24:00", "269", ":",
+        ] {
+            let shaped = sanitize_time_input(sample);
+            assert!(
+                shaped.len() <= 5,
+                "shaped {sample:?} -> {shaped:?} too long"
+            );
+            if !shaped.is_empty() {
+                assert!(
+                    shaped.chars().all(|c| c.is_ascii_digit() || c == ':'),
+                    "unexpected chars in {shaped:?}"
+                );
+                assert!(shaped.chars().filter(|c| *c == ':').count() <= 1);
+            }
+        }
     }
 
     #[test]

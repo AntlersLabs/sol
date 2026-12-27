@@ -535,6 +535,129 @@ fn todos_priorities_sort_reorder_and_vanish_when_completed() {
 }
 
 #[test]
+fn time_fields_guard_typed_input_against_overlong_and_invalid_times() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    rt.click("nav-alarms");
+    rt.frame(DT);
+    rt.click("new-alarm");
+    rt.frame(DT);
+    rt.click("alarm-time");
+    rt.frame(DT);
+    let clear_alarm_time = |rt: &mut Runtime<State>| {
+        rt.update(|s, tx| {
+            s.alarm_editor.as_mut().unwrap().time_buf.replace_text("");
+            tx.instant();
+        });
+        rt.frame(DT);
+    };
+
+    // Overlong digits are shaped into a valid 24-hour time instead of overflowing the field.
+    clear_alarm_time(&mut rt);
+    type_text(&mut rt, "11564");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
+        "11:56"
+    );
+    clear_alarm_time(&mut rt);
+    type_text(&mut rt, "90000");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
+        "9:00"
+    );
+
+    // Letters, spaces and symbols are ignored; digits and the colon survive.
+    clear_alarm_time(&mut rt);
+    type_text(&mut rt, "ab12cd:3x0!");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
+        "12:30"
+    );
+
+    // Out-of-range minute tens are ignored while typing, leaving a visibly incomplete `09:`.
+    clear_alarm_time(&mut rt);
+    type_text(&mut rt, "09:7");
+    rt.frame(DT);
+    let text = rt
+        .state
+        .alarm_editor
+        .as_ref()
+        .unwrap()
+        .time_buf
+        .text
+        .clone();
+    assert_eq!(text, "09:");
+    assert!(sol::app::parse_time_hm(&text).is_none());
+    rt.click("alarm-save");
+    rt.frame(DT);
+    assert!(rt.state.alarm_editor.is_some());
+    assert!(contains_text(
+        &rt.accessibility_json(),
+        "Enter a time between 00:00 and 23:59."
+    ));
+    // Completing the minutes clears the error and allows saving.
+    rt.click("alarm-time");
+    rt.frame(DT);
+    type_text(&mut rt, "45");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().time_buf.text,
+        "09:45"
+    );
+    assert!(rt.state.alarm_editor.as_ref().unwrap().error.is_none());
+    rt.click("alarm-cancel");
+    rt.frame(DT);
+
+    // Schedule time: extra digits are shaped, invalid digit rejected, live hint explains the format.
+    rt.click("nav-todos");
+    rt.frame(DT);
+    rt.click("todo-schedule-add");
+    rt.frame(DT);
+    rt.click("schedule-time");
+    rt.frame(DT);
+    let clear_schedule_time = |rt: &mut Runtime<State>| {
+        rt.update(|s, tx| {
+            s.todo_schedule.as_mut().unwrap().time_buf.replace_text("");
+            tx.instant();
+        });
+        rt.frame(DT);
+    };
+    clear_schedule_time(&mut rt);
+    type_text(&mut rt, "90000");
+    rt.frame(DT);
+    assert_eq!(
+        sol::app::parse_time_hm(&rt.state.todo_schedule.as_ref().unwrap().time_buf.text),
+        Some((9, 0))
+    );
+    clear_schedule_time(&mut rt);
+    type_text(&mut rt, "09:7");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.todo_schedule.as_ref().unwrap().time_buf.text,
+        "09:"
+    );
+    assert!(contains_text(
+        &rt.accessibility_json(),
+        "Use 24-hour HH:MM, like 09:30."
+    ));
+    type_text(&mut rt, "45");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.todo_schedule.as_ref().unwrap().time_buf.text,
+        "09:45"
+    );
+    assert!(contains_text(
+        &rt.accessibility_json(),
+        "Optional — leave blank for 09:00. A reminder needs a time."
+    ));
+    rt.click("schedule-cancel");
+    rt.frame(DT);
+}
+
+#[test]
 fn alarm_editor_creates_edits_validates_and_lists_alarms() {
     let mut rt = demo();
     rt.frame(0.0);

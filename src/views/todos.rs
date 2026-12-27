@@ -8,7 +8,7 @@ use rune::{
     row, text, text_input,
 };
 
-use crate::app::{GroupPick, State, TodoScheduleTarget, today_local};
+use crate::app::{GroupPick, State, TodoScheduleTarget, parse_time_hm, today_local};
 use crate::icons::{Icon, icon};
 use crate::model::{
     Group, GroupKind, Todo, TodoFilter, TodoRepeat, TodoSort, format_date_medium, format_due,
@@ -1154,22 +1154,34 @@ pub fn todo_schedule_overlay(s: &State, p: &Palette) -> El {
         )
         .child(calendar);
 
+    let time_valid =
+        ed.time_buf.text.trim().is_empty() || parse_time_hm(&ed.time_buf.text).is_some();
     let time_field = text_input(&ed.time_buf, BODY_MD)
         .key("schedule-time")
         .label("Due time")
         .placeholder("09:00", p.text_tertiary)
         .color(p.text)
         .fill(p.panel)
-        .border(1.0, p.border_strong)
+        .border(
+            1.0,
+            if time_valid {
+                p.border_strong
+            } else {
+                p.danger
+            },
+        )
         .focus_border(p.accent)
         .caret(p.accent, p.accent_soft)
+        .invalid(!time_valid)
         .single_line()
+        .max_len(5)
         .align_y(Align::Center)
         .h(34.0)
         .px(10.0)
         .radius(8.0)
         .w(110.0)
-        .on_edit_opt(|s: &mut State| s.todo_schedule.as_mut().map(|ed| &mut ed.time_buf));
+        .on_edit_opt(|s: &mut State| s.todo_schedule.as_mut().map(|ed| &mut ed.time_buf))
+        .on_input_change(|s: &mut State, _tx: &mut Tx| s.sanitize_todo_schedule_time_edit());
 
     let reminder_options: [(&str, Option<i32>, &str); 5] = [
         ("none", None, "None"),
@@ -1333,10 +1345,15 @@ pub fn todo_schedule_overlay(s: &State, p: &Palette) -> El {
                     col().gap(2.0).grow(1.0)
                         .child(text("Time").font(LABEL).color(p.text))
                         .child(
-                            text("Optional — leave blank for 09:00. A reminder needs a time.")
-                                .font(CAPTION)
-                                .color(p.text_tertiary)
-                                .wrap(),
+                            text(if time_valid {
+                                "Optional — leave blank for 09:00. A reminder needs a time."
+                            } else {
+                                "Use 24-hour HH:MM, like 09:30."
+                            })
+                            .key("schedule-time-hint")
+                            .font(CAPTION)
+                            .color(if time_valid { p.text_tertiary } else { p.danger })
+                            .wrap(),
                         ),
                 )
                 .child(time_field),
