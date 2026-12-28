@@ -955,7 +955,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 204 tests, 56 scene snapshots, 4 scripted flows, 1918 tree assertions
+# one-shot full check: fmt, clippy, 205 tests, 56 scene snapshots, 4 scripted flows, 1918 tree assertions
 scripts/verify.sh
 ```
 
@@ -966,14 +966,14 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 159 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 160 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping**) + 45 headless integration
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety and multi-megabyte avatar downloads, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping**) + 45 headless integration
   tests on `App::headless_runtime` (29 in `tests/headless.rs` + 4 calendar UI/ICS/reminder/shared-event/time-guardrail tests in
   `tests/calendar.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in

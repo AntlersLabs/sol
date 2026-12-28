@@ -1775,7 +1775,9 @@ pub fn logout_request(base_url: &str, token: &str) {
     let _ = http_json("POST", &url, Some(token), None);
 }
 
-const MAX_AVATAR_BYTES: usize = 2 * 1024 * 1024;
+// Ocean CDN avatars can be multi-megabyte photos (e.g. 3054×3109 JPEG ≈ 2.6 MB),
+// so leave a generous cap while still rejecting absurdly large downloads.
+const MAX_AVATAR_BYTES: usize = 10 * 1024 * 1024;
 
 /// Avatars are fetched without credentials and only over HTTPS (HTTP is allowed for local dev).
 pub fn allowed_avatar_url(url: &str) -> bool {
@@ -2967,6 +2969,35 @@ mod tests {
         assert!(!allowed_avatar_url("file:///etc/passwd"));
         assert!(!allowed_avatar_url("data:image/png;base64,AAAA"));
         assert!(!allowed_avatar_url("not a url"));
+    }
+
+    #[test]
+    fn avatar_download_accepts_multi_megabyte_photos() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Larger than the old 2 MiB cap, matching typical Ocean CDN profile photos.
+        let payload = vec![b'x'; 3 * 1024 * 1024];
+        let served = payload.clone();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    served.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&served);
+                let _ = stream.flush();
+            }
+        });
+        let bytes = fetch_avatar_bytes(&format!("http://127.0.0.1:{}/avatar.jpg", addr.port()))
+            .expect("multi-megabyte avatar should download");
+        assert_eq!(bytes.len(), payload.len());
+        handle.join().unwrap();
     }
 
     #[test]
