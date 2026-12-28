@@ -2006,3 +2006,10 @@ used for live presence.
 - [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **161 unit + 45 integration = 206
   tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1954 tree assertions across 44 scenes**,
   SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+- [x] **Publish v0.6.8:** pushed `main` (`c7d2c22`) and annotated tag `v0.6.8`; Release run
+  `52216525835` green; CI run `52216520739` green after rerunning the Windows job (transient
+  updater-mock test flake). GitHub Release https://github.com/AntlersLabs/sol/releases/tag/v0.6.8
+  published (not draft/prerelease) with all five assets (`Sol-0.6.8-x86_64.AppImage`,
+  `Sol-0.6.8-x86_64-linux`, `Sol-0.6.8-Windows-x64-Setup.exe`, `Sol-0.6.8-Windows-x64.exe`,
+  `Sol-0.6.8-Windows-x64.zip`). Windows jobs used the unsigned path (SignPath variables not
+  configured). GitHub Pages updated and the live site reports `softwareVersion` `0.6.8`.
