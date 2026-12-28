@@ -1658,10 +1658,23 @@ impl MockHttp {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // Accepted sockets inherit non-blocking mode on Windows; switch back to
+                        // blocking so the request can arrive after accept().
+                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-                        let mut buf = [0u8; 4096];
-                        let read = stream.read(&mut buf).unwrap_or(0);
-                        let request = String::from_utf8_lossy(&buf[..read]);
+                        let mut buf = Vec::new();
+                        let mut chunk = [0u8; 4096];
+                        while !buf.windows(4).any(|window| window == b"\r\n\r\n")
+                            && buf.len() < 64 * 1024
+                        {
+                            match stream.read(&mut chunk) {
+                                Ok(0) => break,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                                Err(_) => break,
+                            }
+                        }
+                        let request = String::from_utf8_lossy(&buf);
                         let path = request
                             .lines()
                             .next()
@@ -2063,9 +2076,12 @@ fn update_check_reports_up_to_date_and_errors_without_banner() {
         tx.instant();
     });
     rt.frame(DT);
+    let phase = wait_for_update(&mut rt, |p| p != UpdatePhase::Checking);
     assert_eq!(
-        wait_for_update(&mut rt, |p| p != UpdatePhase::Checking),
-        UpdatePhase::UpToDate
+        phase,
+        UpdatePhase::UpToDate,
+        "error: {:?}",
+        rt.state.update.error
     );
     assert!(rt.state.update.info.is_none());
     assert!(rt.state.update.error.is_none());
