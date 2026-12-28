@@ -4,7 +4,7 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use rune::tok::motion;
 use rune::{Align, Color, Cursor, El, ScrollSpec, Tx, col, el, row, text, text_input};
 
-use crate::app::{Section, State, today_local};
+use crate::app::{Section, State, parse_time_hm, today_local};
 use crate::calendar::{self, alarm_occurrences, occurrences_for, reminder_label};
 use crate::calendar_ui::{CalendarView, EventDateField};
 use crate::icons::{Icon, icon};
@@ -999,6 +999,8 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
             .child(text(format_date_medium(date)).font(LABEL).color(p.text))
     };
 
+    let start_time_valid = parse_time_hm(&ed.start_time.text).is_some();
+    let end_time_valid = parse_time_hm(&ed.end_time.text).is_some();
     let start_time = text_input(&ed.start_time, LABEL)
         .key("event-start-time")
         .label("Start time")
@@ -1007,15 +1009,18 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
         .caret(p.accent, p.accent_soft)
         .spellcheck(false)
         .single_line()
+        .max_len(5)
+        .invalid(!start_time_valid)
         .align_y(Align::Center)
         .w(78.0)
         .h(36.0)
         .px(9.0)
         .radius(8.0)
         .fill(p.panel)
-        .border(1.0, p.border)
+        .border(1.0, if start_time_valid { p.border } else { p.danger })
         .focus_border(p.accent)
-        .on_edit_opt(|s: &mut State| s.calendar.editor.as_mut().map(|ed| &mut ed.start_time));
+        .on_edit_opt(|s: &mut State| s.calendar.editor.as_mut().map(|ed| &mut ed.start_time))
+        .on_input_change(|s: &mut State, _tx: &mut Tx| s.sanitize_event_time_edit());
 
     let end_time = text_input(&ed.end_time, LABEL)
         .key("event-end-time")
@@ -1025,15 +1030,18 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
         .caret(p.accent, p.accent_soft)
         .spellcheck(false)
         .single_line()
+        .max_len(5)
+        .invalid(!end_time_valid)
         .align_y(Align::Center)
         .w(78.0)
         .h(36.0)
         .px(9.0)
         .radius(8.0)
         .fill(p.panel)
-        .border(1.0, p.border)
+        .border(1.0, if end_time_valid { p.border } else { p.danger })
         .focus_border(p.accent)
-        .on_edit_opt(|s: &mut State| s.calendar.editor.as_mut().map(|ed| &mut ed.end_time));
+        .on_edit_opt(|s: &mut State| s.calendar.editor.as_mut().map(|ed| &mut ed.end_time))
+        .on_input_change(|s: &mut State, _tx: &mut Tx| s.sanitize_event_time_edit());
 
     let mut start_row = row().w_full().gap(8.0).center_y().child(date_button(
         "event-start-date",

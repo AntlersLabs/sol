@@ -952,7 +952,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 203 tests, 56 scene snapshots, 4 scripted flows, 1904 tree assertions
+# one-shot full check: fmt, clippy, 204 tests, 56 scene snapshots, 4 scripted flows, 1904 tree assertions
 scripts/verify.sh
 ```
 
@@ -970,8 +970,8 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping**) + 44 headless integration
-  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 3 calendar UI/ICS/reminder/shared-event tests in
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping**) + 45 headless integration
+  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 4 calendar UI/ICS/reminder/shared-event/time-guardrail tests in
   `tests/calendar.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and

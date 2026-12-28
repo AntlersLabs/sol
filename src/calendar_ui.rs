@@ -3,7 +3,7 @@
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use rune::{TextEdit, Tx};
 
-use crate::app::{State, parse_time_hm, shift_month, today_local};
+use crate::app::{State, parse_time_hm, sanitize_time_input, shift_month, today_local};
 use crate::calendar::{self, REMINDER_OPTIONS};
 use crate::model::{
     CalendarColor, CalendarEvent, CalendarRepeat, format_time_hm, local_date_of, local_datetime_ms,
@@ -201,6 +201,20 @@ impl State {
     pub fn cycle_event_repeat(&mut self) {
         if let Some(editor) = self.calendar.editor.as_mut() {
             editor.repeat = editor.repeat.next();
+        }
+    }
+
+    /// Live guardrail for event start/end time fields: digits + one colon, HH:MM shaped,
+    /// capped at 5 chars, same shaping as the alarm and to-do schedule time fields.
+    pub fn sanitize_event_time_edit(&mut self) {
+        if let Some(editor) = self.calendar.editor.as_mut() {
+            for field in [&mut editor.start_time, &mut editor.end_time] {
+                let cleaned = sanitize_time_input(&field.text);
+                if cleaned != field.text {
+                    field.amend_text(cleaned);
+                }
+            }
+            editor.error = None;
         }
     }
 

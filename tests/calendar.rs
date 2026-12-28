@@ -486,3 +486,129 @@ fn calendar_shared_event_viewer_and_event_share_dialog_are_read_only() {
     rt.frame(DT);
     assert!(rt.find("share-dialog").is_none());
 }
+
+#[test]
+fn calendar_time_inputs_shape_and_validate_like_alarm_and_todo_fields() {
+    let mut rt = start(State::demo());
+    rt.frame(DT);
+    rt.click("nav-calendar");
+    rt.frame(DT);
+    rt.click("calendar-new-event");
+    rt.frame(DT);
+    rt.click("event-title");
+    rt.frame(DT);
+    type_text(&mut rt, "Guardrails");
+    rt.click("event-start-time");
+    rt.frame(DT);
+
+    let clear_start = |rt: &mut Runtime<State>| {
+        rt.update(|s, tx| {
+            s.calendar
+                .editor
+                .as_mut()
+                .unwrap()
+                .start_time
+                .replace_text("");
+            tx.instant();
+        });
+        rt.frame(DT);
+    };
+    let start_text = |rt: &Runtime<State>| {
+        rt.state
+            .calendar
+            .editor
+            .as_ref()
+            .unwrap()
+            .start_time
+            .text
+            .clone()
+    };
+
+    // Overlong digits become a shaped 24-hour time, letters/symbols are ignored.
+    clear_start(&mut rt);
+    type_text(&mut rt, "11564");
+    rt.frame(DT);
+    assert_eq!(start_text(&rt), "11:56");
+    clear_start(&mut rt);
+    type_text(&mut rt, "90000");
+    rt.frame(DT);
+    assert_eq!(start_text(&rt), "9:00");
+    clear_start(&mut rt);
+    type_text(&mut rt, "ab12cd:3x0!");
+    rt.frame(DT);
+    assert_eq!(start_text(&rt), "12:30");
+
+    // Out-of-range minute digits are rejected live and saving explains what to fix.
+    clear_start(&mut rt);
+    type_text(&mut rt, "09:7");
+    rt.frame(DT);
+    assert_eq!(start_text(&rt), "09:");
+    assert!(sol::app::parse_time_hm(&start_text(&rt)).is_none());
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(rt.state.calendar.editor.is_some());
+    assert!(has_text(
+        &mut rt,
+        "Enter a start time between 00:00 and 23:59."
+    ));
+    // Completing the minutes clears the error.
+    rt.click("event-start-time");
+    rt.frame(DT);
+    type_text(&mut rt, "45");
+    rt.frame(DT);
+    assert_eq!(start_text(&rt), "09:45");
+    assert!(rt.state.calendar.editor.as_ref().unwrap().error.is_none());
+
+    // End time gets the same shaping and validation.
+    rt.click("event-end-time");
+    rt.frame(DT);
+    let clear_end = |rt: &mut Runtime<State>| {
+        rt.update(|s, tx| {
+            s.calendar
+                .editor
+                .as_mut()
+                .unwrap()
+                .end_time
+                .replace_text("");
+            tx.instant();
+        });
+        rt.frame(DT);
+    };
+    clear_end(&mut rt);
+    type_text(&mut rt, "10:7");
+    rt.frame(DT);
+    let end_text = rt
+        .state
+        .calendar
+        .editor
+        .as_ref()
+        .unwrap()
+        .end_time
+        .text
+        .clone();
+    assert_eq!(end_text, "10:");
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(rt.state.calendar.editor.is_some());
+    assert!(has_text(
+        &mut rt,
+        "Enter an end time between 00:00 and 23:59."
+    ));
+    rt.click("event-end-time");
+    rt.frame(DT);
+    type_text(&mut rt, "30");
+    rt.frame(DT);
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(rt.state.calendar.editor.is_none());
+    let event = rt
+        .state
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Guardrails")
+        .cloned()
+        .expect("event saved after guarded time entry");
+    assert_eq!(event.start_ms, local_ms(2026, 12, 25, 9, 45));
+    assert_eq!(event.end_ms, local_ms(2026, 12, 25, 10, 30));
+}

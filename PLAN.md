@@ -1844,11 +1844,11 @@ used for live presence.
 - [x] **Docs & scenes:** README, docs/SYNC.md, PLAN.md and ../sol-backend/README.md updated for
   calendar/event features, shortcuts, sync kind, shared events, screenshots and counts;
   `scripts/verify.sh` and `scripts/check_trees.py` add the four calendar scenes and assertions.
-- [x] **Tests:** Sol **159 unit + 44 integration = 203 tests** (new calendar occurrence/reminder/
+- [x] **Tests:** Sol **159 unit + 45 integration = 204 tests** (new calendar occurrence/reminder/
   ICS unit tests, calendar_event sync mapping test, tests/calendar.rs headless calendar UI/ICS/
-  reminders/shared-event tests, headless shortcut updates). Backend **35 feature + 6 unit tests**
+  reminders/shared-event/time-guardrail tests, headless shortcut updates). Backend **35 feature + 6 unit tests**
   including realtime event share create/force-read/shared workspace/update notification/revoke.
-- [x] **Verification:** Sol `scripts/verify.sh` green — fmt, clippy, **203 tests**, **56 scene
+- [x] **Verification:** Sol `scripts/verify.sh` green — fmt, clippy, **204 tests**, **56 scene
   snapshots + 4 flows = 60 PNGs**, **1904 tree assertions across 44 scenes**, SEO
   checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
   Backend `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`
