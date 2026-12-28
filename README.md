@@ -339,9 +339,11 @@ Detailed install steps and building from source are in [Build and run](#build-an
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+5`) shows the bundled release notes for
-  the running build, newest first. Sixteen releases are bundled: **v0.6.7** (shared-page
-  header controls stay steady during live permission changes by reserving the Delete action
-  footprint), **v0.6.6** (larger multi-megabyte Ocean profile photos now load as avatars in the
+  the running build, newest first. Seventeen releases are bundled: **v0.6.8** (shared-page
+  permissions stay steady during live collaboration — pushed content snapshots no longer overwrite
+  your own edit/delete access, so the metadata and Delete button stop pulsing), **v0.6.7**
+  (shared-page header controls stay steady during live permission changes by reserving the Delete
+  action footprint), **v0.6.6** (larger multi-megabyte Ocean profile photos now load as avatars in the
   sidebar and Account window), **v0.6.5** (native Month and
   Upcoming calendar for events, dated to-dos and alarms with ICS import/export, reminders and
   view-only sharing; realtime WebSocket push with polling fallback; Keyline Icons duotone set;
@@ -610,10 +612,10 @@ you are on v0.3.1 or v0.4.0 on Windows, install v0.4.1 once manually, then in-ap
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.6.7`), commit, then push a tag
-`v0.6.7` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.6.7-x86_64.AppImage`, `Sol-0.6.7-x86_64-linux`, the Windows installer
-`Sol-0.6.7-Windows-x64-Setup.exe`, the portable `Sol-0.6.7-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.6.8`), commit, then push a tag
+`v0.6.8` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.6.8-x86_64.AppImage`, `Sol-0.6.8-x86_64-linux`, the Windows installer
+`Sol-0.6.8-Windows-x64-Setup.exe`, the portable `Sol-0.6.8-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and either download it automatically or
 show the Update button when automatic updates are off; installation lands on the next quit/restart.
 
@@ -873,8 +875,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.6.7-x86_64.AppImage  (~25 MB, self-contained)
-# → dist/Sol-0.6.7-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.6.8-x86_64.AppImage  (~25 MB, self-contained)
+# → dist/Sol-0.6.8-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -883,8 +885,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.6.7-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.6.7-x86_64.AppImage
+./dist/Sol-0.6.8-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.6.8-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -926,7 +928,7 @@ environment variable), not its temporary mount path.
   `finish-signing` → `install-setup` when signing is configured), which invokes `ISCC.exe
   installer\sol.iss /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner
   doesn't already have it) and packages the portable
-  `Sol-0.6.7-Windows-x64.exe` + `Sol-0.6.7-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.6.8-Windows-x64.exe` + `Sol-0.6.8-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
@@ -946,7 +948,7 @@ performance; benchmark before changing it.
 
 The CI workflow runs tests/lints on every push and PR; artifact builds happen only in the Release
 workflow on a `v*` tag (or manual **Release** dispatch), which publishes the five files as
-downloadable GitHub Release assets. `v0.6.7` is the latest release (after `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+downloadable GitHub Release assets. `v0.6.8` is the latest release (after `v0.6.7`, `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -965,7 +967,7 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 206 tests, 56 scene snapshots, 4 scripted flows, 1942 tree assertions
+# one-shot full check: fmt, clippy, 206 tests, 56 scene snapshots, 4 scripted flows, 1954 tree assertions
 scripts/verify.sh
 ```
 
@@ -1007,7 +1009,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   with list prefixes, long Edit body wheel scroll and caret-follow typing, **Markdown tables with
   column headers/cells, nested list indentation and code-block Copy without line numbers**,
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
-  rat division tagline**, **What's New tab via Ctrl+5 and the sidebar (sixteen releases, release
+  rat division tagline**, **What's New tab via Ctrl+5 and the sidebar (seventeen releases, release
   highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
   (Snooze 5 min / Dismiss control the ringing alarm, body click opens the hidden window, tray alarm
   commands)**, notes CRUD/search/typing, **notes opening in Preview by default,
@@ -1057,7 +1059,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   **Calendar Month (`calendar-dark.png`), Upcoming (`calendar-upcoming-dark.png`), light
   (`calendar-light.png`) and event editor (`calendar-editor.png`)**, runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1942** a11y/element-tree checks
+  and saving an alarm; snoozing a ringing alarm) and asserts **1954** a11y/element-tree checks
   across 44 scenes with `scripts/check_trees.py` (including the new calendar scenes, Trash, history, due/repeat,
   schedule dialog, image preview, comments, notifications, Markdown/code and quiet update-ready
   scenes). It also validates the SEO landing page and
@@ -1130,7 +1132,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
   must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
   App Control acceptance of a signed release remains to be confirmed on a Windows host.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.6.7-x86_64.AppImage` (25 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.6.8-x86_64.AppImage` (25 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at

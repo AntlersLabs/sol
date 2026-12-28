@@ -51,6 +51,21 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.8",
+        tag: "v0.6.8",
+        date: "December 28, 2026",
+        title: "Calm shared-page permissions",
+        summary: "Shared-page edit and delete permissions now stay consistent during live collaboration, so the permission label, metadata and Delete button no longer pulse while collaborators poll the page.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[ReleaseSection {
+            heading: "Stable live permissions",
+            items: &[
+                "Pushed collaborative page snapshots now preserve your own effective access; only the response to your own collab poll can change edit and delete permission, preventing temporary Can edit & delete flicker while someone else is editing.",
+                "The header still reserves the Delete action slot so shared-page controls stay steady, with a regression test covering permission flicker from another viewer's poll.",
+            ],
+        }],
+    },
+    ReleaseNote {
         version: "0.6.7",
         tag: "v0.6.7",
         date: "December 28, 2026",

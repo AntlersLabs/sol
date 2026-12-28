@@ -1981,3 +1981,28 @@ used for live presence.
 - [x] **Docs & verification:** README workflow table/caching notes and backend README Docker cache
   note updated; both workflow YAML files parse, Sol SEO checks pass, backend `cargo fmt --check`
   and full tests remain green. No version bump, tag, push or release.
+
+## 51. Release v0.6.8 (December 28, 2026)
+
+- [x] **Fix:** pushed collaborative page snapshots now preserve the viewer's own effective
+  permission; only the direct response to their own collab poll can change edit/delete access.
+  This stops the Delete button and permission metadata from pulsing while other collaborators
+  poll/edit. Added `realtime::tests::pushed_page_snapshots_do_not_overwrite_my_permission` (plus
+  the earlier header-slot regression coverage).
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.6.8`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, and added the **v0.6.8** entry to `src/releases.rs` (**Calm shared-page permissions**).
+  Includes the v0.6.7 shared-page header fix and the CI/Docker build speedups from section 50.
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (seventeen bundled
+  releases, v0.6.8 title/summary/highlights) and regenerated snapshots including
+  `releases-dark.png` with the new entry.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.6.8-x86_64.AppImage` (25 MB, SHA-256
+  `44044ee81d738056891977d26b29d7fa3e2fed537a9934570108a5572614b39d`) and
+  `dist/Sol-0.6.8-x86_64-linux` (57 MB, SHA-256
+  `6dd55e4f15a25c7169b9b427137daa08f353de256af5fcf694d0a32f36b9fe37`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **161 unit + 45 integration = 206
+  tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1954 tree assertions across 44 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).

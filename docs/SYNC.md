@@ -419,7 +419,7 @@ the container filesystem.
   (`shared-readonly`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
   plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`), and the
   native calendar Month (`calendar-dark`), Upcoming (`calendar-upcoming-dark`), light
-  (`calendar-light`) and event editor (`calendar-editor`); it checks 1942 tree assertions
+  (`calendar-light`) and event editor (`calendar-editor`); it checks 1954 tree assertions
   across 44 scenes (56 scene snapshots + 4 flows = 60 PNGs). New scenes:
   `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `trash`, `history`,
   `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `markdown`,
