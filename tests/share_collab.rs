@@ -2186,6 +2186,10 @@ fn share_permissions_view_only_edit_delete_flow() {
         &tree,
         "Only Olivia Owner can delete this page"
     ));
+    let history_rect_before = recipient
+        .presented("note-history")
+        .expect("page history button rect")
+        .0;
     recipient.click("mode-write");
     recipient.frame(DT);
     recipient.update(|s, tx| {
@@ -2256,6 +2260,14 @@ fn share_permissions_view_only_edit_delete_flow() {
     assert!(by_key(&tree, "note-delete").is_some());
     assert!(contains_text(&tree, "Can edit & delete"));
     assert!(contains_text(&tree, "You can edit or delete this page"));
+    let history_rect_after = recipient
+        .presented("note-history")
+        .expect("page history button rect")
+        .0;
+    assert_eq!(
+        history_rect_after, history_rect_before,
+        "adding delete permission must not shift the shared-page header controls"
+    );
     recipient.click("note-delete");
     wait_until(&mut recipient, "shared page deleted by recipient", |s| {
         s.selected_shared.is_none()

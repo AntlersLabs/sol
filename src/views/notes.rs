@@ -887,6 +887,10 @@ fn shared_view(s: &State, p: &Palette) -> El {
             )
             .on_press(|s: &mut State| s.delete_shared_page()),
         );
+    } else {
+        // Keep the delete action's footprint reserved so live permission updates don't
+        // shift the rest of the shared-page header controls left and right.
+        actions = actions.child(el().size(32.0, 32.0));
     }
 
     let header = row()
