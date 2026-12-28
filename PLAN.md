@@ -2035,3 +2035,10 @@ used for live presence.
 - [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **161 unit + 45 integration = 206
   tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1966 tree assertions across 44 scenes**,
   SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+- [x] **Publish v0.6.9:** pushed `main` (`4b8a431`) and annotated tag `v0.6.9`; CI run
+  `52224455674` and Release run `52224461024` both green (Windows tests passed); GitHub Release
+  https://github.com/AntlersLabs/sol/releases/tag/v0.6.9 published (not draft/prerelease) with all
+  five assets (`Sol-0.6.9-x86_64.AppImage`, `Sol-0.6.9-x86_64-linux`,
+  `Sol-0.6.9-Windows-x64-Setup.exe`, `Sol-0.6.9-Windows-x64.exe`, `Sol-0.6.9-Windows-x64.zip`).
+  Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
+  and the live site reports `softwareVersion` `0.6.9`.
