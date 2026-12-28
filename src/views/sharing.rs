@@ -758,6 +758,7 @@ pub fn people_overlay(s: &State, p: &Palette) -> El {
 
 fn share_row(share: &ShareRecord, busy: bool, permission_busy: bool, p: &Palette) -> El {
     let share_id = share.id;
+    let event_share = share.kind == "event";
     let pending = share.pending();
     let display_name = share.name.clone().filter(|name| !name.trim().is_empty());
     let initial = initial_of(display_name.as_deref().unwrap_or(""), &share.email);
@@ -803,37 +804,40 @@ fn share_row(share: &ShareRecord, busy: bool, permission_busy: bool, p: &Palette
     if busy {
         remove = remove.opacity(0.45);
     }
-    let perm_label = permission_label(&share.permission);
+    let perm_label = if event_share {
+        "View only".to_string()
+    } else {
+        permission_label(&share.permission).to_string()
+    };
     let mut permission = el()
         .key(format!("share-permission-{share_id}"))
-        .role("button")
-        .label(format!(
-            "Permission for {}: {}. Click to change.",
-            share.email, perm_label
-        ))
-        .focusable(true)
-        .focus_on_press()
-        .press_on_return()
-        .cursor(Cursor::Pointer)
         .h(24.0)
         .px(8.0)
         .center_y()
         .radius(6.0)
         .fill(p.canvas)
-        .border(1.0, p.border)
-        .hover_fill(p.panel_hover)
-        .press_fill(p.panel_press)
-        .motion(rune::tok::motion::SNAPPY)
-        .on_press(move |s: &mut State| s.cycle_share_permission(share_id))
-        .child(text(perm_label).font(CAPTION).color(
-            if normalize_permission(&share.permission) == crate::sync::PERMISSION_READ {
-                p.text_secondary
-            } else if normalize_permission(&share.permission) == crate::sync::PERMISSION_DELETE {
-                p.accent
-            } else {
-                p.text_secondary
-            },
-        ));
+        .border(1.0, p.border);
+    if event_share {
+        permission = permission
+            .role("text")
+            .label(format!("Permission for {}: view only", share.email));
+    } else {
+        permission = permission
+            .role("button")
+            .label(format!(
+                "Permission for {}: {}. Click to change.",
+                share.email, perm_label
+            ))
+            .focusable(true)
+            .focus_on_press()
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .hover_fill(p.panel_hover)
+            .press_fill(p.panel_press)
+            .motion(rune::tok::motion::SNAPPY)
+            .on_press(move |s: &mut State| s.cycle_share_permission(share_id));
+    }
+    permission = permission.child(text(perm_label).font(CAPTION).color(p.text_secondary));
     if busy || permission_busy {
         permission = permission.opacity(0.5);
     }
@@ -1034,9 +1038,15 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
             Icon::Folder,
             "Group",
         ),
+        ShareKind::Event => (
+            "Share event",
+            "Invite people on Sol to see this event on their calendar. Shared calendar events are view only for now.",
+            Icon::Calendar,
+            "Event",
+        ),
     };
     let count_label = match dialog.kind {
-        ShareKind::Page => String::new(),
+        ShareKind::Page | ShareKind::Event => String::new(),
         ShareKind::Group => {
             let pages = s.store.notes_in_group(Some(dialog.local_id)).len();
             format!(" · {pages} {}", if pages == 1 { "page" } else { "pages" })
@@ -1045,6 +1055,7 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
     let return_focus = match dialog.kind {
         ShareKind::Page => "note-share".to_string(),
         ShareKind::Group => format!("group-share-{}", dialog.local_id),
+        ShareKind::Event => "calendar-new-event".to_string(),
     };
 
     let search_field = text_input(&dialog.query, BODY_MD)
@@ -1171,9 +1182,34 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    body = body
-        .child(form)
-        .child(permission_picker(&dialog.permission, p));
+    body = body.child(form);
+    if dialog.kind == ShareKind::Event {
+        body = body.child(
+            row()
+                .key("share-permission-event")
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    text("Invited people can")
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .h(24.0)
+                        .px(8.0)
+                        .center_y()
+                        .radius(6.0)
+                        .fill(p.canvas)
+                        .border(1.0, p.border)
+                        .child(text("View only").font(CAPTION).color(p.text_secondary)),
+                ),
+        );
+    } else {
+        body = body.child(permission_picker(&dialog.permission, p));
+    }
 
     let query_text = dialog.query.text.trim().to_string();
     if let Some(user) = &dialog.selected_user {
@@ -1372,6 +1408,7 @@ pub fn has_shared_items(s: &State) -> bool {
     !s.shared.workspace.invitations.is_empty()
         || !s.shared.workspace.with_me.groups.is_empty()
         || !s.shared.workspace.with_me.pages.is_empty()
+        || !s.shared.workspace.with_me.events.is_empty()
 }
 
 fn invitation_row(s: &State, invitation: &crate::sync::InvitationRecord, p: &Palette) -> El {
@@ -1394,6 +1431,8 @@ fn invitation_row(s: &State, invitation: &crate::sync::InvitationRecord, p: &Pal
             "Group · {pages} {}",
             if pages == 1 { "page" } else { "pages" }
         )
+    } else if invitation.kind == "event" {
+        "Event · View only".to_string()
     } else {
         "Page".to_string()
     };
@@ -1569,10 +1608,13 @@ pub fn shared_sidebar(s: &State, p: &Palette) -> El {
         block = block.child(invitations);
     }
     let has_shared = !s.shared.workspace.with_me.groups.is_empty()
-        || !s.shared.workspace.with_me.pages.is_empty();
+        || !s.shared.workspace.with_me.pages.is_empty()
+        || !s.shared.workspace.with_me.events.is_empty();
     if !has_shared {
         return block;
     }
+    let shared_count =
+        s.shared.workspace.with_me.pages.len() + s.shared.workspace.with_me.events.len();
     let mut shared = col().key("shared-pages").w_full().gap(1.0).pt(12.0).child(
         row()
             .w_full()
@@ -1582,7 +1624,7 @@ pub fn shared_sidebar(s: &State, p: &Palette) -> El {
             .justify_between()
             .child(section_label("Shared with me", p))
             .child(
-                text(s.shared.workspace.with_me.pages.len().to_string())
+                text(shared_count.to_string())
                     .font(CAPTION)
                     .color(p.text_tertiary),
             ),
@@ -1716,5 +1758,62 @@ pub fn shared_sidebar(s: &State, p: &Palette) -> El {
     for page in standalone {
         shared = shared.child(shared_page_row(s, page, p, false));
     }
+    for event in &s.shared.workspace.with_me.events {
+        shared = shared.child(shared_event_row(s, event, p));
+    }
     block.child(shared)
+}
+
+fn shared_event_row(s: &State, event: &crate::sync::SharedEvent, p: &Palette) -> El {
+    let owner = event.owner_user_id;
+    let event_id = event.event_id.clone();
+    let selected = s.section == crate::app::Section::Calendar
+        && s.calendar
+            .shared_view
+            .as_ref()
+            .is_some_and(|view| view.owner_user_id == owner && view.event_id == event.event_id);
+    let title = if event.title.trim().is_empty() {
+        "Untitled event".to_string()
+    } else {
+        event.title.trim().to_string()
+    };
+    let owner_label = event.owner_label();
+    let color = user_color(owner, p);
+    row()
+        .key(format!("shared-event-{owner}-{event_id}"))
+        .role("button")
+        .label(format!("{title} — shared event from {owner_label}"))
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(30.0)
+        .pl(9.0)
+        .pr(9.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(if selected {
+            p.selected
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if selected { p.selected } else { p.subtle })
+        .press_fill(p.panel_press)
+        .on_press(move |s: &mut State| s.open_shared_event_view(owner, &event_id))
+        .child(icon(
+            Icon::Calendar,
+            14.5,
+            if selected { p.text } else { color },
+        ))
+        .child(
+            text(title)
+                .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
+                .color(if selected { p.text } else { p.text_secondary })
+                .grow(1.0)
+                .truncate(),
+        )
 }

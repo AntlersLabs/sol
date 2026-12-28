@@ -1,0 +1,488 @@
+//! Headless integration tests for the native Calendar: views, event editor, ICS, reminders and shared events.
+
+use rune::rune_json::Value;
+use rune::{Env, Key, KeyEvent, Runtime, TextEdit};
+use sol::app::{Section, State};
+use sol::calendar;
+use sol::calendar_ui::CalendarView;
+use sol::entry;
+use sol::model::{
+    CalendarColor, CalendarEvent, CalendarRepeat, Repeat, local_date_of, local_datetime_ms,
+    local_midnight_ms,
+};
+use sol::sharing::{ShareDialog, ShareKind};
+use sol::sync::{AccountProfile, Session, ShareRecord, SharedEvent};
+
+const DT: f64 = 1.0 / 60.0;
+const SIZE: (f32, f32) = (1240.0, 800.0);
+
+fn start(state: State) -> Runtime<State> {
+    entry::headless_state(state).headless_runtime(SIZE, Env::new(true, 1.0))
+}
+
+fn local_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> i64 {
+    local_datetime_ms(
+        chrono::NaiveDate::from_ymd_opt(y, mo, d).unwrap(),
+        h as u8,
+        mi as u8,
+    )
+}
+
+fn type_text(rt: &mut Runtime<State>, text: &str) {
+    for ch in text.chars() {
+        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
+        rt.frame(DT);
+    }
+}
+
+fn find_node<'a>(node: &'a Value, pred: &impl Fn(&Value) -> bool) -> Option<&'a Value> {
+    if pred(node) {
+        return Some(node);
+    }
+    node.get("children")?
+        .as_array()?
+        .iter()
+        .find_map(|child| find_node(child, pred))
+}
+
+fn by_key<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+    find_node(tree, &|node| {
+        node.get("key").and_then(Value::as_str) == Some(key)
+    })
+}
+
+fn name_of(node: &Value) -> &str {
+    node.get("name").and_then(Value::as_str).unwrap_or("")
+}
+
+fn contains_text(node: &Value, needle: &str) -> bool {
+    if name_of(node).contains(needle)
+        || node
+            .get("value")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.contains(needle))
+    {
+        return true;
+    }
+    node.get("children")
+        .and_then(Value::as_array)
+        .is_some_and(|children| children.iter().any(|child| contains_text(child, needle)))
+}
+
+fn has_text(rt: &mut Runtime<State>, needle: &str) -> bool {
+    let tree = rt.accessibility_json();
+    contains_text(&tree, needle)
+}
+
+fn signed_in_fixture(mut state: State) -> State {
+    state.sync.data.session = Some(Session {
+        token: "test-token".into(),
+        expires_at: "2099-01-01T00:00:00Z".into(),
+        user: AccountProfile {
+            id: 1,
+            name: "Riley Reader".into(),
+            email: "riley@example.com".into(),
+            avatar_url: None,
+        },
+    });
+    state
+}
+
+#[test]
+fn calendar_month_upcoming_views_create_edit_delete_and_dated_items() {
+    let mut state = State::demo();
+    let today = sol::app::today_local(state.now_ms());
+    let todo_id = state
+        .store
+        .todos
+        .iter()
+        .find(|todo| !todo.done)
+        .map(|todo| todo.id)
+        .unwrap();
+    let todo_due = local_datetime_ms(today + chrono::Duration::days(2), 15, 0);
+    state.store.todo_mut(todo_id).unwrap().due_ms = Some(todo_due);
+    let alarm_id = state
+        .store
+        .alarms
+        .iter()
+        .find(|alarm| alarm.label == "Flight check-in opens")
+        .map(|alarm| alarm.id)
+        .unwrap();
+    let alarm_date = today + chrono::Duration::days(3);
+    let alarm_at = local_datetime_ms(alarm_date, 13, 0);
+    {
+        let alarm = state.store.alarm_mut(alarm_id).unwrap();
+        alarm.once_date = Some(alarm_date);
+        alarm.repeat = Repeat::NONE;
+        alarm.hour = 13;
+        alarm.minute = 0;
+    }
+    let mut rt = start(state);
+    rt.frame(DT);
+
+    rt.click("nav-calendar");
+    rt.frame(DT);
+    assert_eq!(rt.state.section, Section::Calendar);
+    assert!(rt.find("calendar-view").is_some());
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        name_of(by_key(&tree, "calendar-month-title").unwrap()),
+        "Dec 2026"
+    );
+    assert!(by_key(&tree, "calendar-day-2026-12-25").is_some());
+
+    let todo_key = format!(
+        "calendar-chip-{}-todo-{todo_id}",
+        local_date_of(todo_due).format("%Y-%m-%d")
+    );
+    let alarm_key = format!(
+        "calendar-chip-{}-alarm-{alarm_id}-{alarm_at}",
+        alarm_date.format("%Y-%m-%d")
+    );
+    assert!(
+        rt.find(&todo_key).is_some(),
+        "dated to-do chip should appear"
+    );
+    assert!(
+        rt.find(&alarm_key).is_some(),
+        "one-shot alarm chip should appear"
+    );
+    rt.click(&todo_key);
+    rt.frame(DT);
+    assert_eq!(rt.state.section, Section::Todos);
+    assert_eq!(
+        rt.state.todo_edit.as_ref().map(|(id, _)| *id),
+        Some(todo_id)
+    );
+    rt.click("nav-calendar");
+    rt.frame(DT);
+
+    // New event validation, then a valid save.
+    rt.click("calendar-new-event");
+    rt.frame(DT);
+    assert!(rt.find("event-editor").is_some());
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(rt.find("event-editor-error").is_some());
+    assert!(rt.state.calendar.editor.is_some());
+    rt.click("event-title");
+    rt.frame(DT);
+    type_text(&mut rt, "Design review");
+    rt.frame(DT);
+    rt.state
+        .calendar
+        .editor
+        .as_mut()
+        .unwrap()
+        .end_time
+        .replace_text("08:30");
+    rt.frame(DT);
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(rt.state.calendar.editor.is_some());
+    rt.state
+        .calendar
+        .editor
+        .as_mut()
+        .unwrap()
+        .end_time
+        .replace_text("10:30");
+    rt.frame(DT);
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(rt.state.calendar.editor.is_none());
+    let event = rt
+        .state
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Design review")
+        .cloned()
+        .expect("event saved");
+    assert_eq!(event.start_ms, local_ms(2026, 12, 25, 9, 0));
+    assert_eq!(event.end_ms, local_ms(2026, 12, 25, 10, 30));
+    assert!(!event.all_day);
+
+    // Edit via the month chip: multi-day all-day event using date pickers, repeat + color.
+    let chip_key = format!(
+        "calendar-chip-2026-12-25-event-{}-{}",
+        event.id, event.start_ms
+    );
+    assert!(rt.find(&chip_key).is_some(), "new event chip in month grid");
+    rt.click(&chip_key);
+    rt.frame(DT);
+    assert!(rt.find("event-editor").is_some());
+    rt.click("event-all-day");
+    rt.frame(DT);
+    rt.click("event-start-date");
+    rt.frame(DT);
+    assert!(rt.find("event-date-picker").is_some());
+    rt.click("event-date-next");
+    rt.frame(DT);
+    assert_eq!(rt.state.calendar.date_picker.as_ref().unwrap().month, 1);
+    rt.click("event-date-2026-12-31");
+    rt.frame(DT);
+    assert!(rt.find("event-date-picker").is_none());
+    rt.click("event-end-date");
+    rt.frame(DT);
+    rt.click("event-date-2027-01-01");
+    rt.frame(DT);
+    rt.click("event-repeat");
+    rt.frame(DT);
+    rt.click("event-color-rose");
+    rt.frame(DT);
+    rt.click("event-save");
+    rt.frame(DT);
+    let event = rt.state.store.event(event.id).cloned().unwrap();
+    assert!(event.all_day);
+    assert_eq!(
+        local_date_of(event.start_ms),
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()
+    );
+    assert_eq!(
+        local_date_of(event.end_ms),
+        chrono::NaiveDate::from_ymd_opt(2027, 1, 2).unwrap()
+    );
+    assert_eq!(event.repeat, CalendarRepeat::Daily);
+    assert_eq!(event.color, CalendarColor::Rose);
+    let dec31_key = format!(
+        "calendar-chip-2026-12-31-event-{}-{}",
+        event.id, event.start_ms
+    );
+    assert!(
+        rt.find(&dec31_key).is_some(),
+        "all-day event appears on its start day"
+    );
+    rt.click("calendar-next");
+    rt.frame(DT);
+    assert_eq!(
+        name_of(by_key(&rt.accessibility_json(), "calendar-month-title").unwrap()),
+        "Jan 2027"
+    );
+    let jan1 = local_midnight_ms(chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+    let jan1_key = format!("calendar-chip-2027-01-01-event-{}-{jan1}", event.id);
+    assert!(
+        rt.find(&jan1_key).is_some(),
+        "repeating event chips into January"
+    );
+    rt.click(&jan1_key);
+    rt.frame(DT);
+    rt.click("event-delete");
+    rt.frame(DT);
+    assert!(rt.state.store.event(event.id).is_none());
+
+    // Create from a day cell plus button, then Upcoming view.
+    rt.click("calendar-today");
+    rt.frame(DT);
+    rt.click("calendar-day-add-2026-12-26");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.calendar.editor.as_ref().unwrap().start_date,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap()
+    );
+    rt.click("event-title");
+    rt.frame(DT);
+    type_text(&mut rt, "Coffee with Sam");
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .store
+            .events
+            .iter()
+            .any(|event| event.title == "Coffee with Sam")
+    );
+    rt.click("calendar-view-upcoming");
+    rt.frame(DT);
+    assert_eq!(rt.state.calendar.view, CalendarView::Upcoming);
+    assert!(rt.find("calendar-upcoming").is_some());
+    assert!(has_text(&mut rt, "Coffee with Sam"));
+    assert!(has_text(&mut rt, "Tomorrow · Saturday, December 26, 2026"));
+    assert!(has_text(&mut rt, "Flight check-in opens"));
+    assert!(has_text(&mut rt, "priority"));
+
+    rt.click("calendar-view-month");
+    rt.frame(DT);
+    rt.click("calendar-day-open-2026-12-27");
+    rt.frame(DT);
+    assert!(rt.find("calendar-day-overlay").is_some());
+    assert!(rt.find("calendar-day-add").is_some());
+    rt.click("calendar-day-close");
+    rt.frame(DT);
+    assert!(rt.find("calendar-day-overlay").is_none());
+}
+
+#[test]
+fn calendar_ics_roundtrip_and_reminders_fire_once() {
+    let now = local_ms(2026, 12, 28, 9, 50);
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:test-1@example\r\nDTSTART:20261230T130000Z\r\nDTEND:20261230T140000Z\r\nSUMMARY:Imported planning\r\nDESCRIPTION:Line one\\nLine two\r\nLOCATION:Room 4\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut state = State::demo_at(now);
+    let imported = state.import_calendar_text(ics, now).expect("ics imports");
+    assert_eq!(imported, 1);
+    let event = state
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Imported planning")
+        .cloned()
+        .unwrap();
+    assert_eq!(event.notes, "Line one\nLine two");
+    assert_eq!(event.location, "Room 4");
+    assert_eq!(event.repeat, CalendarRepeat::Weekly);
+    let exported = calendar::export_ics(&[event], now);
+    assert!(exported.contains("SUMMARY:Imported planning"));
+    assert!(exported.contains("RRULE:FREQ=WEEKLY"));
+    assert!(exported.contains("CATEGORIES:Blue"));
+
+    let event_start = local_ms(2026, 12, 28, 10, 0);
+    let reminder_id = state.store.add_event(CalendarEvent {
+        id: 0,
+        title: "Reminder check".into(),
+        notes: String::new(),
+        location: String::new(),
+        start_ms: event_start,
+        end_ms: event_start + 3_600_000,
+        all_day: false,
+        repeat: CalendarRepeat::None,
+        reminder_offset_min: Some(10),
+        color: CalendarColor::Amber,
+        created_ms: now,
+        updated_ms: now,
+        reminded_for_ms: None,
+    });
+    state.toast = None;
+    let mut rt = start(state);
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.store.event(reminder_id).unwrap().reminded_for_ms,
+        Some(event_start)
+    );
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(message, _)| message.contains("Reminder check"))
+    );
+    rt.state.toast = None;
+    rt.frame(DT);
+    assert!(
+        rt.state.toast.is_none(),
+        "same occurrence must not remind twice"
+    );
+}
+
+#[test]
+fn calendar_shared_event_viewer_and_event_share_dialog_are_read_only() {
+    let mut state = signed_in_fixture(State::demo());
+    state.shared.workspace_loaded = true;
+    state.shared.next_workspace_fetch = Some(9999.0);
+    let shared_start = local_ms(2026, 12, 25, 11, 0);
+    let shared = SharedEvent {
+        owner_user_id: 9,
+        owner_name: "Alex Morgan".into(),
+        owner_email: "alex@example.com".into(),
+        event_id: "remote-shared-event".into(),
+        title: "Alex planning".into(),
+        notes: "Bring the launch notes.".into(),
+        location: "Studio room".into(),
+        start_ms: shared_start,
+        end_ms: shared_start + 3_600_000,
+        all_day: false,
+        repeat: "none".into(),
+        color: "rose".into(),
+        reminder_offset_min: Some(10),
+        permission: "read".into(),
+    };
+    state.shared.workspace.with_me.events.push(shared.clone());
+    let own_id = state.store.add_event(CalendarEvent {
+        id: 0,
+        title: "Design review".into(),
+        notes: String::new(),
+        location: String::new(),
+        start_ms: local_ms(2026, 12, 25, 15, 0),
+        end_ms: local_ms(2026, 12, 25, 16, 0),
+        all_day: false,
+        repeat: CalendarRepeat::None,
+        reminder_offset_min: Some(10),
+        color: CalendarColor::Blue,
+        created_ms: 1,
+        updated_ms: 1,
+        reminded_for_ms: None,
+    });
+    state
+        .sync
+        .data
+        .workspace
+        .mappings
+        .insert("calendar_event:remote-own-event".into(), own_id);
+    let mut rt = start(state);
+    rt.frame(DT);
+    rt.click("nav-calendar");
+    rt.frame(DT);
+    let shared_key = format!(
+        "calendar-chip-2026-12-25-shared-{}-{}",
+        shared.event_id, shared.start_ms
+    );
+    assert!(
+        rt.find(&shared_key).is_some(),
+        "shared event appears on the month grid"
+    );
+    rt.click("shared-event-9-remote-shared-event");
+    rt.frame(DT);
+    assert!(rt.find("shared-event-view").is_some());
+    assert!(has_text(&mut rt, "Alex planning"));
+    assert!(has_text(&mut rt, "Shared by Alex Morgan"));
+    assert!(has_text(&mut rt, "View only on your calendar"));
+    rt.click("shared-event-close");
+    rt.frame(DT);
+    assert!(rt.find("shared-event-view").is_none());
+
+    // Event owner Share dialog is view-only: no edit/delete permission choices.
+    let share = ShareRecord {
+        id: 42,
+        kind: "event".into(),
+        resource_id: "remote-own-event".into(),
+        email: "sam@example.com".into(),
+        name: Some("Sam Rivera".into()),
+        linked: true,
+        status: "accepted".into(),
+        permission: "read".into(),
+    };
+    rt.update(|s, tx| {
+        s.shared.dialog = Some(ShareDialog {
+            kind: ShareKind::Event,
+            local_id: own_id,
+            resource_id: "remote-own-event".into(),
+            title: "Design review".into(),
+            query: TextEdit::default(),
+            selected_user: None,
+            suggestions: Vec::new(),
+            searching: false,
+            search_error: None,
+            shares: vec![share],
+            permission: "read".into(),
+            loading: false,
+            loaded: true,
+            submitting: false,
+            removing: None,
+            permission_pending: None,
+            error: None,
+            notice: None,
+        });
+        tx.instant();
+    });
+    rt.frame(DT);
+    assert!(rt.find("share-dialog").is_some());
+    assert!(has_text(&mut rt, "Shared calendar events are view only"));
+    assert!(rt.find("share-permission-event").is_some());
+    assert!(rt.find("share-perm-edit").is_none());
+    rt.click("share-permission-42");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.shared.dialog.as_ref().unwrap().shares[0].permission,
+        "read"
+    );
+    rt.click("share-done");
+    rt.frame(DT);
+    assert!(rt.find("share-dialog").is_none());
+}

@@ -19,7 +19,10 @@ use sha2::{Digest, Sha256};
 use url::Url;
 use uuid::Uuid;
 
-use crate::model::{Alarm, Group, Note, Priority, Settings, Store, ThemePref, Todo, TodoSort};
+use crate::model::{
+    Alarm, CalendarColor, CalendarEvent, CalendarRepeat, Group, Note, Priority, Settings, Store,
+    ThemePref, Todo, TodoSort,
+};
 use crate::updater::CURRENT_VERSION;
 
 pub const SYNC_INTERVAL_SECONDS: f64 = 30.0;
@@ -224,6 +227,7 @@ pub enum SyncKind {
     Note,
     Todo,
     Alarm,
+    CalendarEvent,
     PageGroup,
     TodoGroup,
     AlarmGroup,
@@ -231,10 +235,11 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [SyncKind; 7] = [
+    pub const ALL: [SyncKind; 8] = [
         SyncKind::Note,
         SyncKind::Todo,
         SyncKind::Alarm,
+        SyncKind::CalendarEvent,
         SyncKind::PageGroup,
         SyncKind::TodoGroup,
         SyncKind::AlarmGroup,
@@ -246,6 +251,7 @@ impl SyncKind {
             SyncKind::Note => "note",
             SyncKind::Todo => "todo",
             SyncKind::Alarm => "alarm",
+            SyncKind::CalendarEvent => "calendar_event",
             SyncKind::PageGroup => "page_group",
             SyncKind::TodoGroup => "todo_group",
             SyncKind::AlarmGroup => "alarm_group",
@@ -261,7 +267,8 @@ impl SyncKind {
             SyncKind::Note => 3,
             SyncKind::Todo => 4,
             SyncKind::Alarm => 5,
-            SyncKind::Settings => 6,
+            SyncKind::CalendarEvent => 6,
+            SyncKind::Settings => 7,
         }
     }
 }
@@ -350,6 +357,29 @@ struct AlarmPayload {
     created_ms: i64,
     group_id: Option<String>,
     order: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct CalendarEventPayload {
+    title: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    location: String,
+    start_ms: i64,
+    end_ms: i64,
+    #[serde(default)]
+    all_day: bool,
+    #[serde(default)]
+    repeat: CalendarRepeat,
+    #[serde(default)]
+    reminder_offset_min: Option<i32>,
+    #[serde(default)]
+    color: CalendarColor,
+    created_ms: i64,
+    updated_ms: i64,
+    #[serde(default)]
+    reminded_for_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -633,6 +663,7 @@ fn split_key(key: &str) -> Option<(SyncKind, &str)> {
         "note" => SyncKind::Note,
         "todo" => SyncKind::Todo,
         "alarm" => SyncKind::Alarm,
+        "calendar_event" => SyncKind::CalendarEvent,
         "page_group" => SyncKind::PageGroup,
         "todo_group" => SyncKind::TodoGroup,
         "alarm_group" => SyncKind::AlarmGroup,
@@ -702,6 +733,9 @@ fn ensure_all_mappings(store: &Store, ws: &mut WorkspaceSync) {
     }
     for alarm in &store.alarms {
         ensure_mapping(ws, SyncKind::Alarm, alarm.id);
+    }
+    for event in &store.events {
+        ensure_mapping(ws, SyncKind::CalendarEvent, event.id);
     }
 }
 
@@ -817,6 +851,28 @@ fn snapshot_records(store: &Store, ws: &WorkspaceSync) -> BTreeMap<String, Value
                         .group_id
                         .and_then(|id| group_remote(ws, SyncKind::AlarmGroup, id)),
                     order: index as i64,
+                }),
+            );
+        }
+    }
+
+    for event in &store.events {
+        if let Some(remote) = find_remote(ws, SyncKind::CalendarEvent, event.id) {
+            records.insert(
+                mapping_key(SyncKind::CalendarEvent, remote),
+                to_value(&CalendarEventPayload {
+                    title: event.title.clone(),
+                    notes: event.notes.clone(),
+                    location: event.location.clone(),
+                    start_ms: event.start_ms,
+                    end_ms: event.end_ms,
+                    all_day: event.all_day,
+                    repeat: event.repeat,
+                    reminder_offset_min: event.reminder_offset_min,
+                    color: event.color,
+                    created_ms: event.created_ms,
+                    updated_ms: event.updated_ms,
+                    reminded_for_ms: event.reminded_for_ms,
                 }),
             );
         }
@@ -1064,6 +1120,7 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
             SyncKind::Note => store.notes.retain(|note| note.id != local_id),
             SyncKind::Todo => store.todos.retain(|todo| todo.id != local_id),
             SyncKind::Alarm => store.alarms.retain(|alarm| alarm.id != local_id),
+            SyncKind::CalendarEvent => store.events.retain(|event| event.id != local_id),
             SyncKind::PageGroup | SyncKind::TodoGroup | SyncKind::AlarmGroup => {
                 if let Some(groups) = group_vec_mut(store, change.kind) {
                     groups.retain(|group| group.id != local_id);
@@ -1231,6 +1288,44 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                 };
                 insert_remote_ordered(&mut store.alarms, alarm, SyncKind::Alarm, ws, |alarm| {
                     alarm.id
+                });
+            }
+            true
+        }
+        SyncKind::CalendarEvent => {
+            let Ok(payload) = serde_json::from_value::<CalendarEventPayload>(data.clone()) else {
+                return false;
+            };
+            let start_ms = payload.start_ms;
+            let end_ms = payload.end_ms.max(start_ms + 1);
+            if let Some(event) = store.event_mut(local_id) {
+                event.title = payload.title;
+                event.notes = payload.notes;
+                event.location = payload.location;
+                event.start_ms = start_ms;
+                event.end_ms = end_ms;
+                event.all_day = payload.all_day;
+                event.repeat = payload.repeat;
+                event.reminder_offset_min = payload.reminder_offset_min;
+                event.color = payload.color;
+                event.created_ms = payload.created_ms;
+                event.updated_ms = payload.updated_ms;
+                event.reminded_for_ms = payload.reminded_for_ms;
+            } else {
+                store.events.push(CalendarEvent {
+                    id: local_id,
+                    title: payload.title,
+                    notes: payload.notes,
+                    location: payload.location,
+                    start_ms,
+                    end_ms,
+                    all_day: payload.all_day,
+                    repeat: payload.repeat,
+                    reminder_offset_min: payload.reminder_offset_min,
+                    color: payload.color,
+                    created_ms: payload.created_ms,
+                    updated_ms: payload.updated_ms,
+                    reminded_for_ms: payload.reminded_for_ms,
                 });
             }
             true
@@ -1844,6 +1939,8 @@ pub fn next_permission(value: &str) -> &'static str {
 pub struct SharedWithMe {
     pub groups: Vec<SharedGroup>,
     pub pages: Vec<SharedPage>,
+    #[serde(default)]
+    pub events: Vec<SharedEvent>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1851,6 +1948,57 @@ pub struct SharedWithMe {
 pub struct SharedByMe {
     pub pages: Vec<String>,
     pub groups: Vec<String>,
+    pub events: Vec<String>,
+}
+
+/// Read-only calendar event shared by another Sol account.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SharedEvent {
+    pub owner_user_id: i64,
+    pub owner_name: String,
+    pub owner_email: String,
+    pub event_id: String,
+    pub title: String,
+    pub notes: String,
+    pub location: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub all_day: bool,
+    pub repeat: String,
+    pub color: String,
+    pub reminder_offset_min: Option<i32>,
+    pub permission: String,
+}
+
+impl SharedEvent {
+    pub fn repeat_kind(&self) -> crate::model::CalendarRepeat {
+        match self.repeat.as_str() {
+            "daily" => crate::model::CalendarRepeat::Daily,
+            "weekly" => crate::model::CalendarRepeat::Weekly,
+            "monthly" => crate::model::CalendarRepeat::Monthly,
+            "yearly" => crate::model::CalendarRepeat::Yearly,
+            _ => crate::model::CalendarRepeat::None,
+        }
+    }
+
+    pub fn color_kind(&self) -> crate::model::CalendarColor {
+        match self.color.as_str() {
+            "green" => crate::model::CalendarColor::Green,
+            "amber" => crate::model::CalendarColor::Amber,
+            "rose" => crate::model::CalendarColor::Rose,
+            "violet" => crate::model::CalendarColor::Violet,
+            _ => crate::model::CalendarColor::Blue,
+        }
+    }
+
+    pub fn owner_label(&self) -> String {
+        if self.owner_name.trim().is_empty() {
+            self.owner_email.clone()
+        } else {
+            self.owner_name.trim().to_string()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -3367,5 +3515,104 @@ mod recurrence_sync_tests {
         }));
         assert!(apply_store_record(&mut store, &mut ws, &change2));
         assert_eq!(store.todos.len(), 2);
+    }
+
+    #[test]
+    fn calendar_events_plan_and_apply_like_other_records() {
+        let mut store = Store::empty();
+        let mut ws = WorkspaceSync {
+            initialized: true,
+            ..Default::default()
+        };
+        let id = store.add_event(CalendarEvent {
+            id: 0,
+            title: "Design review".into(),
+            notes: "Bring notes".into(),
+            location: "Studio".into(),
+            start_ms: 1_000,
+            end_ms: 4_600,
+            all_day: false,
+            repeat: CalendarRepeat::Weekly,
+            reminder_offset_min: Some(10),
+            color: CalendarColor::Rose,
+            created_ms: 100,
+            updated_ms: 200,
+            reminded_for_ms: None,
+        });
+        let plan = prepare_sync(&store, &mut ws, 1_000);
+        let pushed = plan
+            .changes
+            .iter()
+            .find(|change| change.kind == SyncKind::CalendarEvent)
+            .expect("calendar event change planned");
+        assert!(!pushed.deleted);
+        assert_eq!(pushed.data.as_ref().unwrap()["title"], "Design review");
+        assert_eq!(pushed.data.as_ref().unwrap()["repeat"], "weekly");
+        let remote = pushed.id.clone();
+        assert_eq!(
+            mapped_remote_id(&ws, SyncKind::CalendarEvent, id).as_deref(),
+            Some(remote.as_str())
+        );
+
+        // Another device creates a remote event; pulling maps it into the local store.
+        let remote_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+        let page = SyncWireResponse {
+            cursor: 5,
+            has_more: false,
+            accepted: vec![],
+            conflicts: vec![],
+            changes: vec![WireChange {
+                kind: SyncKind::CalendarEvent,
+                id: remote_id.into(),
+                rev: 1,
+                updated_at: 500,
+                deleted: false,
+                data: Some(json!({
+                    "title": "Imported offsite",
+                    "notes": "",
+                    "location": "Lake house",
+                    "start_ms": 20_000,
+                    "end_ms": 40_000,
+                    "all_day": true,
+                    "repeat": "monthly",
+                    "reminder_offset_min": 30,
+                    "color": "green",
+                    "created_ms": 50,
+                    "updated_ms": 60,
+                    "reminded_for_ms": null,
+                })),
+                deleted_at: None,
+                device_id: "remote-device".into(),
+            }],
+            server_time_ms: 2_000,
+        };
+        let pull_plan = SyncPlan {
+            changes: vec![],
+            total_changes: 0,
+            client_time_ms: 1_000,
+            pull_only: false,
+        };
+        let outcome = apply_sync_pages(
+            &mut store,
+            &mut ws,
+            "local-device",
+            &pull_plan,
+            &[page],
+            2_000,
+        );
+        assert!(outcome.store_changed);
+        let pulled = store
+            .events
+            .iter()
+            .find(|event| event.title == "Imported offsite")
+            .expect("remote event inserted");
+        assert!(pulled.all_day);
+        assert_eq!(pulled.repeat, CalendarRepeat::Monthly);
+        assert_eq!(pulled.color, CalendarColor::Green);
+        assert_eq!(pulled.reminder_offset_min, Some(30));
+        assert_eq!(
+            mapped_remote_id(&ws, SyncKind::CalendarEvent, pulled.id).as_deref(),
+            Some(remote_id)
+        );
     }
 }

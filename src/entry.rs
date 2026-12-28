@@ -7,7 +7,10 @@ use crate::app::{
     PendingAuth, Ring, Section, State, SyncPhase, TodoScheduleEditor, TodoScheduleTarget,
     UpdatePhase,
 };
-use crate::model::{GroupKind, Priority, Store, ThemePref};
+use crate::model::{
+    CalendarColor, CalendarEvent, CalendarRepeat, GroupKind, Priority, Store, ThemePref,
+    local_datetime_ms, local_midnight_ms,
+};
 use crate::views;
 
 /// Windows toast protocol activation: a click on an action opens
@@ -1041,6 +1044,143 @@ fn scene_ring_critical(s: &mut State) {
     enter_ring(s, Priority::Critical);
 }
 
+fn seed_calendar_demo(s: &mut State) {
+    let now = s.now_ms();
+    let today = crate::app::today_local(now);
+    let day = chrono::Duration::days(1);
+    let specs = [
+        (
+            "Team planning",
+            "Review the week and unblock the launch checklist.",
+            local_datetime_ms(today, 10, 0),
+            local_datetime_ms(today, 11, 0),
+            false,
+            CalendarRepeat::Weekly,
+            Some(10),
+            CalendarColor::Blue,
+            "Studio room",
+        ),
+        (
+            "Deep work block",
+            "Notifications off — finish the calendar and sync polish.",
+            local_datetime_ms(today, 14, 0),
+            local_datetime_ms(today, 16, 0),
+            false,
+            CalendarRepeat::None,
+            Some(5),
+            CalendarColor::Green,
+            "",
+        ),
+        (
+            "Kyoto trip",
+            "Ryokan booked. Rail passes and a rain jacket still to go.",
+            local_midnight_ms(today + chrono::Duration::days(6)),
+            local_midnight_ms(today + chrono::Duration::days(10)),
+            true,
+            CalendarRepeat::None,
+            None,
+            CalendarColor::Rose,
+            "Kyoto",
+        ),
+        (
+            "Monthly review",
+            "Close the month, back up notes and archive finished pages.",
+            local_datetime_ms(today + chrono::Duration::days(12), 9, 30),
+            local_datetime_ms(today + chrono::Duration::days(12), 10, 30),
+            false,
+            CalendarRepeat::Monthly,
+            Some(30),
+            CalendarColor::Violet,
+            "",
+        ),
+        (
+            "Coffee with Sam",
+            "Catch up before the holiday.",
+            local_datetime_ms(today + day, 15, 0),
+            local_datetime_ms(today + day, 16, 0),
+            false,
+            CalendarRepeat::None,
+            Some(15),
+            CalendarColor::Amber,
+            "Corner café",
+        ),
+    ];
+    for (title, notes, start_ms, end_ms, all_day, repeat, reminder, color, location) in specs {
+        s.store.add_event(CalendarEvent {
+            id: 0,
+            title: title.into(),
+            notes: notes.into(),
+            location: location.into(),
+            start_ms,
+            end_ms,
+            all_day,
+            repeat,
+            reminder_offset_min: reminder,
+            color,
+            created_ms: now - 86_400_000,
+            updated_ms: now - 3_600_000,
+            reminded_for_ms: None,
+        });
+    }
+    if let Some(todo) = s
+        .store
+        .todos
+        .iter_mut()
+        .find(|todo| todo.title == "Review launch checklist for Sol")
+    {
+        todo.due_ms = Some(local_datetime_ms(today, 16, 30));
+    }
+    if let Some(todo) = s
+        .store
+        .todos
+        .iter_mut()
+        .find(|todo| todo.title == "Book dentist appointment")
+    {
+        todo.due_ms = Some(local_datetime_ms(today + chrono::Duration::days(2), 9, 30));
+    }
+    if let Some(alarm) = s
+        .store
+        .alarms
+        .iter_mut()
+        .find(|alarm| alarm.label == "Flight check-in opens")
+    {
+        alarm.once_date = Some(today);
+    }
+}
+
+fn scene_calendar(s: &mut State) {
+    page(s, Section::Calendar);
+    seed_calendar_demo(s);
+    let today = crate::app::today_local(s.now_ms());
+    s.calendar.year = chrono::Datelike::year(&today);
+    s.calendar.month = chrono::Datelike::month(&today);
+    s.calendar.selected_date = today;
+    s.toast = None;
+}
+
+fn scene_calendar_upcoming(s: &mut State) {
+    scene_calendar(s);
+    s.calendar_set_view(crate::calendar_ui::CalendarView::Upcoming);
+}
+
+fn scene_calendar_light(s: &mut State) {
+    scene_calendar(s);
+    s.store.settings.theme = ThemePref::Light;
+}
+
+fn scene_calendar_editor(s: &mut State) {
+    scene_calendar(s);
+    if let Some(event) = s
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Team planning")
+    {
+        let id = event.id;
+        s.show_edit_event(id);
+    }
+}
+
 fn scene_alarm_calendar(s: &mut State) {
     page(s, Section::Alarms);
     s.open_new_alarm();
@@ -1152,6 +1292,10 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("todo-groups", scene_todo_groups),
     ("todos-light", scene_todos_light),
     ("todos-empty", scene_todos_empty),
+    ("calendar", scene_calendar),
+    ("calendar-upcoming", scene_calendar_upcoming),
+    ("calendar-light", scene_calendar_light),
+    ("calendar-editor", scene_calendar_editor),
     ("alarms", scene_alarms),
     ("alarm-groups", scene_alarm_groups),
     ("alarms-light", scene_alarms_light),

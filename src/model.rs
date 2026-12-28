@@ -355,6 +355,128 @@ impl Alarm {
     }
 }
 
+/// Recurrence for calendar events (anchored at the event's start date/time).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarRepeat {
+    #[default]
+    None,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+impl CalendarRepeat {
+    pub const ALL: [CalendarRepeat; 5] = [
+        CalendarRepeat::None,
+        CalendarRepeat::Daily,
+        CalendarRepeat::Weekly,
+        CalendarRepeat::Monthly,
+        CalendarRepeat::Yearly,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CalendarRepeat::None => "Does not repeat",
+            CalendarRepeat::Daily => "Every day",
+            CalendarRepeat::Weekly => "Every week",
+            CalendarRepeat::Monthly => "Every month",
+            CalendarRepeat::Yearly => "Every year",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            CalendarRepeat::None => "Once",
+            CalendarRepeat::Daily => "Daily",
+            CalendarRepeat::Weekly => "Weekly",
+            CalendarRepeat::Monthly => "Monthly",
+            CalendarRepeat::Yearly => "Yearly",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            CalendarRepeat::None => CalendarRepeat::Daily,
+            CalendarRepeat::Daily => CalendarRepeat::Weekly,
+            CalendarRepeat::Weekly => CalendarRepeat::Monthly,
+            CalendarRepeat::Monthly => CalendarRepeat::Yearly,
+            CalendarRepeat::Yearly => CalendarRepeat::None,
+        }
+    }
+}
+
+/// Calm, palette-mapped event tints. Stored as a short key so sync payloads stay stable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarColor {
+    #[default]
+    Blue,
+    Green,
+    Amber,
+    Rose,
+    Violet,
+}
+
+impl CalendarColor {
+    pub const ALL: [CalendarColor; 5] = [
+        CalendarColor::Blue,
+        CalendarColor::Green,
+        CalendarColor::Amber,
+        CalendarColor::Rose,
+        CalendarColor::Violet,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CalendarColor::Blue => "Blue",
+            CalendarColor::Green => "Green",
+            CalendarColor::Amber => "Amber",
+            CalendarColor::Rose => "Rose",
+            CalendarColor::Violet => "Violet",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            CalendarColor::Blue => CalendarColor::Green,
+            CalendarColor::Green => CalendarColor::Amber,
+            CalendarColor::Amber => CalendarColor::Rose,
+            CalendarColor::Rose => CalendarColor::Violet,
+            CalendarColor::Violet => CalendarColor::Blue,
+        }
+    }
+}
+
+/// A personal calendar event. Timed events store exact Unix milliseconds; all-day events store
+/// local-midnight boundaries in start_ms/end_ms (end exclusive, at least one day).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarEvent {
+    pub id: u64,
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub location: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    #[serde(default)]
+    pub all_day: bool,
+    #[serde(default)]
+    pub repeat: CalendarRepeat,
+    /// Minutes before the occurrence starts to remind; None = no reminder, 0 = at start.
+    #[serde(default)]
+    pub reminder_offset_min: Option<i32>,
+    #[serde(default)]
+    pub color: CalendarColor,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+    /// Most recent occurrence start already announced (prevents repeat notifications).
+    #[serde(default)]
+    pub reminded_for_ms: Option<i64>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
@@ -483,6 +605,9 @@ pub struct Store {
     pub alarms: Vec<Alarm>,
     #[serde(default)]
     pub alarm_groups: Vec<Group>,
+    /// Personal calendar events. Missing in older files defaults to empty.
+    #[serde(default)]
+    pub events: Vec<CalendarEvent>,
     pub settings: Settings,
     /// Local attachment metadata keyed by attachment id. Missing in older files → empty.
     #[serde(default)]
@@ -501,6 +626,7 @@ impl Store {
             todo_groups: Vec::new(),
             alarms: Vec::new(),
             alarm_groups: Vec::new(),
+            events: Vec::new(),
             settings: Settings::default(),
             attachments: BTreeMap::new(),
         }
@@ -730,6 +856,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
                 group_id: None,
             });
         }
+
         s
     }
 
@@ -745,6 +872,15 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         self.alarms.retain(|a| a.hour < 24 && a.minute < 60);
         for alarm in &mut self.alarms {
             alarm.repeat.0 &= Repeat::ALL_DAYS;
+        }
+        self.events.retain(|event| !event.title.trim().is_empty());
+        for event in &mut self.events {
+            if event.end_ms <= event.start_ms {
+                event.end_ms = event.start_ms.saturating_add(60 * 60 * 1000);
+            }
+            if let Some(offset) = event.reminder_offset_min {
+                event.reminder_offset_min = Some(offset.clamp(0, 10_080));
+            }
         }
         // Groups: unique ids across all three lists, non-empty names, and items only point at
         // groups that exist in their own list.
@@ -793,6 +929,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             .chain(self.alarm_groups.iter().map(|g| g.id))
             .chain(self.todos.iter().map(|t| t.id))
             .chain(self.alarms.iter().map(|a| a.id))
+            .chain(self.events.iter().map(|e| e.id))
             .max()
             .unwrap_or(0);
         self.next_id = self.next_id.max(max_id + 1).max(1);
@@ -1529,6 +1666,27 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
             }
         }
     }
+
+    // ----- calendar events --------------------------------------------------
+
+    pub fn event(&self, id: u64) -> Option<&CalendarEvent> {
+        self.events.iter().find(|event| event.id == id)
+    }
+
+    pub fn event_mut(&mut self, id: u64) -> Option<&mut CalendarEvent> {
+        self.events.iter_mut().find(|event| event.id == id)
+    }
+
+    pub fn add_event(&mut self, event: CalendarEvent) -> u64 {
+        let id = self.alloc_id();
+        self.events.push(CalendarEvent { id, ..event });
+        id
+    }
+
+    pub fn delete_event(&mut self, id: u64) -> Option<CalendarEvent> {
+        let index = self.events.iter().position(|event| event.id == id)?;
+        Some(self.events.remove(index))
+    }
 }
 
 /// Which to-dos the list shows. Completing an active to-do removes it from the Active list and
@@ -1577,6 +1735,35 @@ fn days_in_month(year: i32, month: u32) -> u32 {
         .and_then(|d| d.pred_opt())
         .map(|d| d.day())
         .unwrap_or(28)
+}
+
+/// Converts a local date at 00:00 to Unix milliseconds (DST-safe via alarm::resolve_local).
+pub fn local_midnight_ms(date: NaiveDate) -> i64 {
+    local_datetime_ms(date, 0, 0)
+}
+
+/// Converts a local wall-clock date/time to Unix milliseconds.
+pub fn local_datetime_ms(date: NaiveDate, hour: u8, minute: u8) -> i64 {
+    let naive = date.and_hms_opt(hour.min(23) as u32, minute.min(59) as u32, 0);
+    let Some(naive) = naive else {
+        return 0;
+    };
+    crate::alarm::resolve_local(&Local, naive).unwrap_or_else(|| {
+        Local
+            .from_local_datetime(&naive)
+            .single()
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(0)
+    })
+}
+
+/// Local calendar date for a Unix-millisecond instant.
+pub fn local_date_of(ms: i64) -> NaiveDate {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.date_naive())
+        .unwrap_or_else(|| Local::now().date_naive())
 }
 
 pub fn format_time_hm(hour: u8, minute: u8) -> String {

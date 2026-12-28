@@ -47,6 +47,8 @@ notification inbox, and an installable mobile-friendly PWA companion at `/app` o
 | ![Local image rendered inside a page preview](docs/screenshots/image-preview-dark.png) | ![Comments drawer with threaded replies and composer](docs/screenshots/comments-dark.png) |
 | **Markdown tables, lists & highlighted code** | **Same page in light theme** |
 | ![Markdown preview with nested lists, a table and highlighted Rust and SQL code blocks](docs/screenshots/markdown-dark.png) | ![Markdown preview in the light theme with the same highlighted code blocks](docs/screenshots/markdown-light.png) |
+| **Calendar — Month** | **Calendar — Upcoming** |
+| ![Native month calendar with events, dated to-dos, alarms and shared events](docs/screenshots/calendar-dark.png) | ![Upcoming list grouped by day](docs/screenshots/calendar-upcoming-dark.png) |
 | **Notification inbox** | **Shared page with live presence** |
 | ![Notification inbox popover with mentions and invitations](docs/screenshots/notifications-dark.png) | ![Shared page with inline collaborator flags, colored cursor bars and a compact live cluster](docs/screenshots/shared-page-dark.png) |
 | **Share a page or page group** | **Page groups** |
@@ -68,7 +70,9 @@ collaboration on a shared page (`shared-page-dark.png`), the “Who’s here” 
 (`sharing-dark.png`)**, **Trash (`trash-dark.png`), page history (`history-dark.png`), due/repeat
 to-dos (`todo-due-dark.png`), the schedule dialog (`todo-schedule-dark.png`), images in Preview
 (`image-preview-dark.png`), the comments drawer (`comments-dark.png`) and notification inbox
-(`notifications-dark.png`)**, snoozed state, every ringing priority, settings and scripted flows.
+(`notifications-dark.png`)**, the **Calendar month grid (`calendar-dark.png`), Upcoming list
+(`calendar-upcoming-dark.png`), light month view (`calendar-light.png`) and event editor
+(`calendar-editor.png`)**, snoozed state, every ringing priority, settings and scripted flows.
 
 ## Download
 
@@ -219,6 +223,38 @@ Detailed install steps and building from source are in [Build and run](#build-an
 - Segmented progress meter and percentage; sidebar badge shows the active count; quiet empty states for an
   empty Active tab, empty Completed tab and an empty store.
 
+### Calendar
+- **Month and Upcoming views.** A new **Calendar** section (sidebar, `Ctrl/Cmd+3`) shows a Monday-first
+  month grid and an **Upcoming** list grouped by day (**Today**, **Tomorrow**, then full dates).
+  The toolbar offers **Import .ics**, **Export .ics** and **New event**; month navigation has
+  **Today**, previous/next arrows and the month title. `Ctrl/Cmd+N` creates an event while Calendar
+  is active.
+- **Calendar events.** Create, edit and delete personal events with title, start/end date and time
+  (24-hour `HH:MM` fields with validation), **All day** multi-day events, **Notes**, **Location**,
+  five calm color tints (Blue, Green, Amber, Rose, Violet), repeat (**Daily**, **Weekly**,
+  **Monthly**, **Yearly**) and reminders (at start, 5/10/15/30 minutes, 1 hour, 1 day before).
+  Date buttons open a month date-picker popup; calendar events sync across devices as the
+  `calendar_event` record kind (LWW, tombstones) and appear in the realtime sync pipeline.
+- **Dated to-dos and alarms appear too.** Any to-do with a due date is shown as a read-only
+  to-do entry (click jumps to its To-dos editor), and enabled alarms appear at their scheduled
+  dates/times — one-shot dates, weekly schedules and legacy next occurrences (click opens the alarm
+  editor). Today's cell opens a day overlay listing every item on that day with a **New event on
+  this day** action; busy cells show up to three prioritized entries (events and shared events
+  first, then dated to-dos, then alarms) plus a **+N more** button.
+- **Reminders.** Event reminders mark the occurrence as announced, show a calm toast, and post a
+  desktop notification while Sol is running; repeating events remind again for each occurrence.
+  All-day event reminders anchor at 09:00 local time.
+- **ICS import/export.** Export the whole calendar as RFC 5545-style `.ics` (summary, notes,
+  location, all-day dates, UTC timed events, RRULE, VALARM and color category). Import reads
+  unfolded VEVENT blocks, dates/UTC/floating times, SUMMARY/DESCRIPTION/LOCATION, simple RRULE
+  frequencies, VALARM triggers and CATEGORIES/COLOR hints; empty files show a friendly message.
+- **Sharing events (view only for now).** Signed-in owners can press **Share…** in the event editor
+  and invite another Sol account through the same share dialog. Event shares are always **View
+  only**; recipients accept the invitation in the sidebar and see the shared event on their Month
+  and Upcoming views and under **Shared with me**, with a read-only viewer showing the owner,
+  time, location, repeat and notes. Owner edits refresh shared copies via `workspace_changed`
+  (`event_updated`), and revoking access removes the event immediately.
+
 ### Alarms
 - Real local-time alarms with 24-hour time, label, one-shot or weekly repeat days, enable switch, edit and delete.
 - **Alarm groups:** **New group** in the Alarms toolbar creates named alarm groups, and the alarm
@@ -302,7 +338,7 @@ Detailed install steps and building from source are in [Build and run](#build-an
   itself (a lightweight tray-only background process is not spawned).
 
 ### What's New (release notes & author)
-- A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+4`) shows the bundled release notes for
+- A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+5`) shows the bundled release notes for
   the running build, newest first. Thirteen releases are bundled: **v0.6.4** (guarded time inputs
   with live 24-hour shaping and exact minute completion, plus tactile Hour / Minute alarm drum
   dials), **v0.6.3** (undo/redo, Trash and
@@ -492,9 +528,10 @@ and deployment notes.
 | --- | --- |
 | `Ctrl/Cmd+1` | Go to Notes |
 | `Ctrl/Cmd+2` | Go to To-dos |
-| `Ctrl/Cmd+3` | Go to Alarms |
-| `Ctrl/Cmd+4` | Go to What's New (release notes) |
-| `Ctrl/Cmd+N` | New page / focus add-to-do / new alarm (by active section; nothing on What's New) |
+| `Ctrl/Cmd+3` | Go to Calendar |
+| `Ctrl/Cmd+4` | Go to Alarms |
+| `Ctrl/Cmd+5` | Go to What's New (release notes) |
+| `Ctrl/Cmd+N` | New page / focus add-to-do / new event / new alarm (by active section; nothing on What's New) |
 | `Ctrl/Cmd+S` | Save immediately |
 | `Ctrl/Cmd+Shift+P` | Toggle Preview ↔ Edit in Notes |
 | `Ctrl/Cmd+B` / `Ctrl/Cmd+I` / `Ctrl/Cmd+E` / `Ctrl/Cmd+Shift+E` | Bold / Italic / Inline code / Code block (Edit mode) |
@@ -668,11 +705,13 @@ sol/
 │   ├── app.rs                   State, drafts, navigation, autosave, alarm lifecycle
 │   ├── autostart.rs             Windows Run key + Linux XDG autostart (launch at sign-in)
 │   ├── updater.rs               GitHub Releases check/download, pending auto-install marker + helper
-│   ├── model.rs                 Note, Todo, Alarm, Priority, Repeat, Settings, Store + helpers
+│   ├── model.rs                 Note, Todo, Alarm, CalendarEvent, Priority, Repeat, Settings, Store + helpers
 │   ├── alarm.rs                 pure scheduling: next occurrence, snooze, dismiss, due ordering
+│   ├── calendar.rs              event recurrence/occurrence math, reminders, alarm aggregation, ICS import/export
+│   ├── calendar_ui.rs           Calendar state: view/date navigation, event editor, reminders, ICS/export, shared-event viewer
 │   ├── sound.rs                 pure PCM synthesis per priority + SoundEngine over AudioOutput
 │   ├── storage.rs               atomic JSON persistence + corrupt-store recovery
-│   ├── sync.rs                  Ocean PKCE helpers, sync/share/collab API, mapping, LWW apply/pull, sync.json store
+│   ├── sync.rs                  Ocean PKCE helpers, sync/share/collab API, calendar_event sync/share records, mapping, LWW apply/pull, sync.json store
 │   ├── realtime.rs              feature-flagged WebSocket push worker/state, reconnect/backoff, push event routing
 │   ├── sharing.rs               sharing state, background workspace/share workers, live collab push/poll fallback & presence
 │   ├── markdown.rs              block/inline Markdown parser (headings, lists, tables, code, strike)
@@ -699,10 +738,12 @@ sol/
 │       ├── comments.rs          comments drawer, mention popup and notifications inbox
 │       ├── groups.rs            page-group dialogs (new/rename group, Move page to group)
 │       ├── todos.rs             checklist page, schedule dialog and due/repeat pills
+│       ├── calendar.rs          month/upcoming calendar, event editor/date picker, day & shared-event overlays
 │       └── alarms.rs            alarm list, editor modal, ringing overlay
 ├── tests/headless.rs            end-to-end tests on App::headless_runtime
 ├── tests/sync_account.rs        mock-backend Ocean sign-in, interval sync, refresh & failure tests
 ├── tests/share_collab.rs        mock-backend group sharing, live presence/edits & delete-permission tests
+├── tests/calendar.rs            Calendar CRUD, date picker, ICS, reminders and shared-event viewer tests
 ├── installer/
 │   └── sol.iss                  Inno Setup script for Sol-<ver>-Windows-x64-Setup.exe
 ├── signpath/
@@ -911,26 +952,27 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 191 tests, 52 scene snapshots, 4 scripted flows, 1758 tree assertions
+# one-shot full check: fmt, clippy, 203 tests, 56 scene snapshots, 4 scripted flows, 1904 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `alarms`, `alarm-groups`,
+Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
 `ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `update-ready`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 150 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 159 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**) + 41 headless integration
-  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 3 mock-backend account/sync tests in
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping**) + 44 headless integration
+  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 3 calendar UI/ICS/reminder/shared-event tests in
+  `tests/calendar.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
   reminders/recurrence, attachments/export/import/PDF and read-only/shared undo + 1 mock-backend
@@ -952,7 +994,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   with list prefixes, long Edit body wheel scroll and caret-follow typing, **Markdown tables with
   column headers/cells, nested list indentation and code-block Copy without line numbers**,
   navigation and Cmd/Ctrl shortcuts, **fresh install = one Welcome page, zero demo todos/alarms, Lab's
-  rat division tagline**, **What's New tab via Ctrl+4 and the sidebar (twelve releases, release
+  rat division tagline**, **What's New tab via Ctrl+5 and the sidebar (twelve releases, release
   highlights, author card, byline, update notice, no-op Ctrl+N)**, **system-notification action clicks
   (Snooze 5 min / Dismiss control the ringing alarm, body click opens the hidden window, tray alarm
   commands)**, notes CRUD/search/typing, **notes opening in Preview by default,
@@ -986,8 +1028,11 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   edits, live upgrade to Can edit & delete with a working Delete button, and permission cycling on
   share rows. Live sessions cover presence (typing, field and selection snippets), two-way edits
   into drafts and the owner's store, popover/field flags, and revoking access while a page is open.
+  The calendar integration tests cover Month/Upcoming navigation, day plus/day overlay, event
+  validation, create/edit/delete, all-day multi-day date picker, repeats/colors/reminders, ICS
+  import/export, one-shot reminder toast/dedupe and the read-only shared-event viewer/share dialog.
   All green.
-- **`scripts/verify.sh`:** renders every scene (52 snapshots + 4 scripted flows = 56 PNGs in
+- **`scripts/verify.sh`:** renders every scene (56 snapshots + 4 scripted flows = 60 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
   accepted statuses, the permission picker and per-row permission pills, name/email search
@@ -995,10 +1040,12 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   drag-and-drop insertion feedback, a shared page with inline flags/caret bars, a view-only shared
   page (`shared-readonly-dark.png`), the **Who's here**
   popover and shared Edit mode with remote highlights, plus rich Markdown in dark and light themes
-  with tables, nested lists, strikethrough and highlighted Rust/SQL code blocks), runs four scripted input replays (typing a
+  with tables, nested lists, strikethrough and highlighted Rust/SQL code blocks), the native
+  **Calendar Month (`calendar-dark.png`), Upcoming (`calendar-upcoming-dark.png`), light
+  (`calendar-light.png`) and event editor (`calendar-editor.png`)**, runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1758** a11y/element-tree checks
-  across 40 scenes with `scripts/check_trees.py` (including the new Trash, history, due/repeat,
+  and saving an alarm; snoozing a ringing alarm) and asserts **1904** a11y/element-tree checks
+  across 44 scenes with `scripts/check_trees.py` (including the new calendar scenes, Trash, history, due/repeat,
   schedule dialog, image preview, comments, notifications, Markdown/code and quiet update-ready
   scenes). It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.

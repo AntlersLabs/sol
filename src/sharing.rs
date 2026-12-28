@@ -30,6 +30,7 @@ const WAKE_SHARED: WakeKey = WakeKey::new(7);
 pub enum ShareKind {
     Page,
     Group,
+    Event,
 }
 
 impl ShareKind {
@@ -37,6 +38,7 @@ impl ShareKind {
         match self {
             ShareKind::Page => "page",
             ShareKind::Group => "group",
+            ShareKind::Event => "event",
         }
     }
 
@@ -44,6 +46,7 @@ impl ShareKind {
         match self {
             ShareKind::Page => SyncKind::Note,
             ShareKind::Group => SyncKind::PageGroup,
+            ShareKind::Event => SyncKind::CalendarEvent,
         }
     }
 }
@@ -351,6 +354,7 @@ impl State {
         self.shared.delete_rx = None;
         self.shared.delete_generation += 1;
         self.shared.delete_pending = false;
+        self.calendar.shared_view = None;
         self.realtime.stop();
         self.stop_collab_session();
     }
@@ -452,6 +456,13 @@ impl State {
         let previous = std::mem::replace(&mut self.shared.workspace, workspace);
         self.shared.workspace_loaded = true;
         self.shared.workspace_error = None;
+        if let Some(view) = &self.calendar.shared_view
+            && !self.shared.workspace.with_me.events.iter().any(|event| {
+                event.owner_user_id == view.owner_user_id && event.event_id == view.event_id
+            })
+        {
+            self.calendar.shared_view = None;
+        }
 
         if let Some(key) = self.selected_shared.clone() {
             if self.shared.workspace.with_me.pages.iter().any(|page| {
@@ -543,10 +554,15 @@ impl State {
         self.open_share_dialog(ShareKind::Group, id, tx);
     }
 
+    /// Opens the Share dialog for one of the account's own calendar events.
+    pub fn open_share_for_event(&mut self, id: u64, tx: &mut Tx) {
+        self.open_share_dialog(ShareKind::Event, id, tx);
+    }
+
     fn open_share_dialog(&mut self, kind: ShareKind, local_id: u64, tx: &mut Tx) {
         if self.sync.data.session.is_none() {
             self.open_account();
-            self.toast("Sign in with Ocean to share pages");
+            self.toast("Sign in with Ocean to share");
             return;
         }
         let title = match kind {
@@ -565,6 +581,17 @@ impl State {
                 Some(group) => group.name.clone(),
                 None => return,
             },
+            ShareKind::Event => match self.store.event(local_id) {
+                Some(event) => {
+                    let title = event.title.trim();
+                    if title.is_empty() {
+                        "Untitled event".to_string()
+                    } else {
+                        title.to_string()
+                    }
+                }
+                None => return,
+            },
         };
         sync::ensure_mappings(&self.store, &mut self.sync.data.workspace);
         let Some(resource_id) =
@@ -580,6 +607,7 @@ impl State {
         self.group_picker = None;
         self.alarm_editor = None;
         self.todo_edit = None;
+        self.calendar.editor = None;
         if self.sync.rx.is_none() {
             self.start_sync(false);
         }
@@ -601,7 +629,11 @@ impl State {
             searching: false,
             search_error: None,
             shares: Vec::new(),
-            permission: sync::PERMISSION_EDIT.to_string(),
+            permission: if kind == ShareKind::Event {
+                sync::PERMISSION_READ.to_string()
+            } else {
+                sync::PERMISSION_EDIT.to_string()
+            },
             loading: true,
             loaded: false,
             submitting: false,
@@ -751,6 +783,11 @@ impl State {
     /// Picks the permission applied to the next invitation (or re-invite).
     pub fn select_share_permission(&mut self, permission: &str) {
         if let Some(dialog) = self.shared.dialog.as_mut() {
+            if dialog.kind == ShareKind::Event {
+                // Shared calendar events are view-only for now.
+                dialog.permission = sync::PERMISSION_READ.to_string();
+                return;
+            }
             dialog.permission = sync::normalize_permission(permission).to_string();
             dialog.error = None;
         }
@@ -762,6 +799,9 @@ impl State {
             return;
         };
         if dialog.submitting || dialog.removing.is_some() || dialog.permission_pending.is_some() {
+            return;
+        }
+        if dialog.kind == ShareKind::Event {
             return;
         }
         let Some(share) = dialog.shares.iter().find(|share| share.id == share_id) else {

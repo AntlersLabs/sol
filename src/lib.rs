@@ -6,6 +6,8 @@ pub mod alarm;
 pub mod app;
 pub mod attachments;
 pub mod autostart;
+pub mod calendar;
+pub mod calendar_ui;
 pub mod entry;
 pub mod format;
 pub mod highlight;

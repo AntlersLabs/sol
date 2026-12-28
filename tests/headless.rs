@@ -135,6 +135,11 @@ fn navigation_shortcuts_and_accessible_names() {
     assert!(rt.find("todo-input").is_some());
     assert!(rt.find("note-title").is_none());
 
+    rt.click("nav-calendar");
+    rt.frame(DT);
+    assert_eq!(rt.state.section, Section::Calendar);
+    assert!(rt.find("calendar-view").is_some());
+
     rt.click("nav-alarms");
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Alarms);
@@ -145,7 +150,11 @@ fn navigation_shortcuts_and_accessible_names() {
     command(&mut rt, '2');
     assert_eq!(rt.state.section, Section::Todos);
     command(&mut rt, '3');
+    assert_eq!(rt.state.section, Section::Calendar);
+    command(&mut rt, '4');
     assert_eq!(rt.state.section, Section::Alarms);
+    command(&mut rt, '5');
+    assert_eq!(rt.state.section, Section::Releases);
 
     // Cmd/Ctrl+N in Notes creates a page and focuses its title.
     command(&mut rt, '1');
@@ -3015,8 +3024,8 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+4 opens the What's New release-notes tab (thirteen bundled releases: 0.6.4 … 0.1.0).
-    command(&mut rt, '4');
+    // Ctrl+5 opens the What's New release-notes tab (thirteen bundled releases: 0.6.4 … 0.1.0).
+    command(&mut rt, '5');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());

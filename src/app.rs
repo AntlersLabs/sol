@@ -12,6 +12,7 @@ use rune_kit::{HourCycle, TimeValue, TimeWheelState};
 
 use crate::alarm;
 use crate::attachments;
+use crate::calendar_ui::CalendarUi;
 use crate::format::{self, FormatAction};
 use crate::history_store::{HistoryStore, PageRevision};
 use crate::model::*;
@@ -47,6 +48,7 @@ const TOAST_SECONDS: f64 = 2.6;
 pub enum Section {
     Notes,
     Todos,
+    Calendar,
     Alarms,
     /// Bundled release notes and author credits.
     Releases,
@@ -118,9 +120,10 @@ pub struct PendingUndo {
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [
+    pub const ALL: [Section; 5] = [
         Section::Notes,
         Section::Todos,
+        Section::Calendar,
         Section::Alarms,
         Section::Releases,
     ];
@@ -129,6 +132,7 @@ impl Section {
         match self {
             Section::Notes => "Notes",
             Section::Todos => "To-dos",
+            Section::Calendar => "Calendar",
             Section::Alarms => "Alarms",
             Section::Releases => "What's New",
         }
@@ -486,6 +490,8 @@ pub struct State {
     pub shared: SharedUi,
     /// Comments, notifications and remote history state.
     pub social: SocialUi,
+    /// Personal calendar view, event editor and shared-event viewer state.
+    pub calendar: CalendarUi,
     /// Feature-flagged WebSocket push transport (HTTP polling remains the fallback).
     pub realtime: RealtimeUi,
     /// Waker from `AppSpec::setup`, used by update worker threads to trigger a poll.
@@ -650,6 +656,7 @@ impl State {
         };
         let section = match std::env::var("SOL_SECTION").ok().as_deref() {
             Some("todos") => Section::Todos,
+            Some("calendar") => Section::Calendar,
             Some("alarms") => Section::Alarms,
             Some("releases") => Section::Releases,
             _ => Section::Notes,
@@ -710,6 +717,7 @@ impl State {
             sync: sync_ui,
             shared: SharedUi::new(),
             social: SocialUi::new(),
+            calendar: CalendarUi::new(now),
             realtime: RealtimeUi::new(),
             waker: None,
             next_update_check: None,
@@ -2365,6 +2373,9 @@ impl State {
         if self.poll_todo_reminders(now, tx) {
             changed = true;
         }
+        if self.poll_calendar_reminders(now, tx) {
+            changed = true;
+        }
         if self.poll_attachments() {
             changed = true;
         }
@@ -2650,6 +2661,12 @@ impl State {
             self.alarm_editor = None;
             self.group_editor = None;
             self.group_picker = None;
+            self.calendar.editor = None;
+            self.calendar.date_picker = None;
+            self.calendar.day_date = None;
+            if section != Section::Calendar {
+                self.calendar.shared_view = None;
+            }
         }
     }
 
@@ -2658,6 +2675,7 @@ impl State {
         match self.section {
             Section::Notes => self.new_note(tx),
             Section::Todos => tx.focus("todo-input", false),
+            Section::Calendar => self.open_new_event(tx),
             Section::Alarms => self.open_new_alarm(),
             Section::Releases => {}
         }
@@ -5142,10 +5160,14 @@ impl State {
             return true;
         }
         if ev.is_command('3') {
-            self.set_section(Section::Alarms);
+            self.set_section(Section::Calendar);
             return true;
         }
         if ev.is_command('4') {
+            self.set_section(Section::Alarms);
+            return true;
+        }
+        if ev.is_command('5') {
             self.set_section(Section::Releases);
             return true;
         }

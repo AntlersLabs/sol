@@ -132,11 +132,49 @@ edits use a base-checked push per field: if the server text changed since the la
 returns `conflict_body`/`conflict_title` with the current text and Sol retries its local edit on the
 next poll. Presence expires after about 10 seconds without a poll.
 
+## Native calendar
+
+Sol has a native local-first **Calendar** section (sidebar, Ctrl/Cmd+3) with **Month** and
+**Upcoming** views (Agenda renamed to Upcoming). It stores personal `CalendarEvent` records in
+`store.json` and syncs them as the `calendar_event` kind through the same LWW pipeline and
+tombstones as every other record. Events support title, notes, location, start/end times,
+all-day/multi-day ranges, five palette tints, repeat (none/daily/weekly/monthly/yearly) and one
+reminder offset (at start, 5/10/15/30 min, 1 hour, 1 day). Date buttons open a month date picker;
+the editor validates title, times, end-after-start and field sizes.
+
+- **Month grid:** Monday-first; up to three entries per day (events and shared events first, then
+  dated to-dos, then alarms) with a +N more button and a day overlay. Clicking a day number opens
+  the day overlay; the plus button creates an event on that date. Clicking an event opens the
+  editor, a to-do jumps to its To-dos editor, and an alarm opens the alarm editor.
+- **Upcoming:** chronological list grouped by Today / Tomorrow / full dates, covering the next
+  120 days plus any far-future one-shot events.
+- **Aggregated dated items:** active to-dos with `due_ms` and enabled alarms at their scheduled
+  dates/times (one-shot `once_date`, weekly repeat days, and the legacy next occurrence for
+  un-dated one-shots) appear alongside calendar events. Shared events arrive through the shared
+  workspace and are marked Shared by the owner.
+- **Recurrence & reminders:** occurrences are expanded with local-calendar math (month-end
+  clamping, leap years, DST-safe local times via the alarm resolver). Reminders fire once per
+  occurrence (all-day events anchor reminders at 09:00 local), update `reminded_for_ms`, show a
+  toast and post a desktop notification. Repeating reminders sync through `calendar_event`
+  payloads, keeping the last reminded occurrence.
+- **ICS import/export:** toolbar buttons export all events to `sol-calendar.ics` (floating local
+  dates for all-day `VALUE=DATE` and UTC timestamps for timed events, RRULE, VALARM, CATEGORIES
+  color) and import unfolded VEVENT blocks with summary, description, location, date/UTC/floating
+  start/end, simple frequency RRULE, VALARM triggers and color categories. Import creates new local
+  events (deduping nothing; UIDs are informational) and reports bad/empty files calmly.
+- **Event sharing (view only):** signed-in owners share an event from the editor through the normal
+  share dialog (`kind = "event"`, resource id = synced `calendar_event` record id). Backend
+  shares are forced to `read`; recipients accept invitations in the sidebar and see shared events
+  in Month/Upcoming and under **Shared with me** (read-only viewer showing owner/time/location/
+  repeat/notes). Owner calendar-event sync changes push `workspace_changed` with
+  `reason = "event_updated"` to accepted recipients, and revocation removes the shared copy on the
+  next workspace refresh.
+
 ## Local data
 
 | File | Contents |
 | --- | --- |
-| `store.json` | Notes, to-dos, alarms, groups and settings — the local-first source of truth. |
+| `store.json` | Notes, to-dos, alarms, calendar events, groups and settings — the local-first source of truth. |
 | `store.json.bak` | Backup created when `store.json` is corrupt or from a newer schema. |
 | `sync.json` | Account session (device token, profile, token expiry), device id, workspace owner, pull cursor, UUID↔local-id mappings, and last known server baseline including tombstones. Written atomically; `0600` permissions on Unix. `sync.json.bak` keeps a corrupt copy. |
 
@@ -150,8 +188,8 @@ tokens and synced records.
 ## What syncs
 
 Every entity is addressed by a client-generated UUID (kept in `sync.json`; Sol's local numeric ids
-never leave the device) and a kind: `note`, `todo`, `alarm`, `page_group`, `todo_group`,
-`alarm_group`, and a singleton `settings` record.
+never leave the device) and a kind: `note`, `todo`, `alarm`, `calendar_event`, `page_group`,
+`todo_group`, `alarm_group`, and a singleton `settings` record.
 
 - Notes: title, body, pinned, created/updated times, group id, manual order.
 - To-dos: title, done, priority, created/completed times, group id, list position.
@@ -267,10 +305,10 @@ Full request/response examples, database tables and deployment steps are in
 | `GET` | `/api/sync/status` | bearer | Cursor + live record counts. |
 | `GET` | `/api/users/search?q=` | bearer | Search internal Sol accounts by name or email (case-insensitive, up to 8, excludes yourself) for invite suggestions. |
 | `GET` | `/api/shares/{kind}/{resource_id}` | bearer | List invitations/access for your `page` or `group`, each with `status` (`pending` or `accepted`) and `permission` (`read`, `edit`, `delete`). |
-| `POST` | `/api/shares` | bearer | Invite an existing Sol account to a page/group (`{kind, resource_id, email, permission?}`); `permission` defaults to `edit` (no delete); creates a pending invitation; unknown email or invalid permission → 422. Re-inviting updates the permission. |
+| `POST` | `/api/shares` | bearer | Invite an existing Sol account to a page/group/event (`{kind, resource_id, email, permission?}`); `permission` defaults to `edit` for pages/groups and is always forced to `read` for events; creates a pending invitation; unknown email or invalid permission → 422. Re-inviting updates the permission. |
 | `PATCH` | `/api/shares/{id}` | bearer | Owner-only: change permission on a pending or accepted share (`{permission}` ∈ `read`/`edit`/`delete`). |
 | `DELETE` | `/api/shares/{id}` | bearer | Owner-only: cancel a pending invitation or revoke an accepted share. |
-| `GET` | `/api/shared` | bearer | Accepted shared-with-me groups/pages with effective `permission` (group pages derived automatically; highest of page/group share), accepted shared-by-me ids, and the caller's pending `invitations` with `permission`. |
+| `GET` | `/api/shared` | bearer | Accepted shared-with-me groups/pages/events with effective `permission` (group pages derived automatically; highest of page/group share; shared events read-only), accepted shared-by-me ids, and the caller's pending `invitations` with `permission`. |
 | `POST` | `/api/invitations/{id}/accept` | bearer | Recipient-only: accept a pending invitation; access starts now. |
 | `POST` | `/api/invitations/{id}/decline` | bearer | Recipient-only: decline and remove a pending invitation. |
 | `GET` | `/api/ws?device_id={id}` | bearer (WebSocket upgrade) | Realtime push: notifications, workspace/share changes, comments, sync hints (excluding source device) and collaborative page events. Optional page subscriptions are authorization-checked; revoked shares remove subscriptions immediately. |
@@ -345,11 +383,12 @@ the container filesystem.
 
 ## Verification
 
-- Backend (`../sol-backend`): `cargo test` (34 feature tests across
+- Backend (`../sol-backend`): `cargo test` (35 feature tests across
   auth/api/sync/**collab**/realtime/welcome/trash_history/social/attachments/web, including
   trash/history, comments/mentions/notifications, WebSocket push/collab/revocation/group moves/sync
-  hints/logout, attachment permissions/dedupe/GC/quota, web auth/session/CSRF and PWA capture
-  syncing to desktop, plus 6 unit tests for R2 SigV4/storage and realtime hub controls) and
+  hints/logout, read-only event sharing updates, attachment permissions/dedupe/GC/quota, web
+  auth/session/CSRF and PWA capture syncing to desktop, plus 6 unit tests for R2 SigV4/storage and
+  realtime hub controls) and
   `cargo clippy --all-targets -- -D warnings`. The multi-stage Docker image
   was built locally with Podman and smoke-tested against a fresh PostgreSQL database (migrations,
   `/api/health`, `/up`, welcome page + assets, auth providers, 401 on protected routes, non-root
@@ -378,11 +417,19 @@ the container filesystem.
   Invitations (`invitations`), double-click rearrange controls (`arrange`), drag-and-drop insertion
   feedback (`drag-reorder`), shared Preview (`shared-page`), a view-only shared page
   (`shared-readonly`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
-  plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`); it checks
-  1758 tree assertions across 40 scenes (52 scene snapshots + 4 flows = 56 PNGs). New scenes:
-  `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`,
-  `markdown`, `markdown-light` (tables, nested lists, strikethrough and highlighted code) and
-  `update-ready` (quiet automatic-update ready banner).
+  plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`), and the
+  native calendar Month (`calendar-dark`), Upcoming (`calendar-upcoming-dark`), light
+  (`calendar-light`) and event editor (`calendar-editor`); it checks 1904 tree assertions
+  across 44 scenes (56 scene snapshots + 4 flows = 60 PNGs). New scenes:
+  `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `trash`, `history`,
+  `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `markdown`,
+  `markdown-light` (tables, nested lists, strikethrough and highlighted code) and `update-ready`
+  (quiet automatic-update ready banner).
+- Calendar coverage also includes `src/calendar.rs` unit tests (occurrence expansion, month-end
+  clamping, multi-day all-day, alarm aggregation, reminders, ICS round-trip/error), the
+  `calendar_event` sync mapping/apply unit test and `tests/calendar.rs` headless integration tests
+  (Month/Upcoming, day plus/overlay, validation, date picker, repeats/tints, ICS, reminders and the
+  read-only shared-event viewer/share dialog).
 - A one-off local compatibility run started the real Laravel for Rust backend (PostgreSQL 18 +
   local Ocean stub), completed Ocean sign-in/PKCE through Sol's `sync` client functions, uploaded,
   edited, pulled across two simulated devices (including group mappings, alarm deletion, list order

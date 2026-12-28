@@ -384,6 +384,72 @@ check_node(t, "todo-groups", "todo-move-6", role="button", label="Move to-do to 
 ok("todo-group-empty-18" not in el_keys(t), "todo-groups: non-empty group shows no empty hint")
 ok("todo-group-empty-19" not in el_keys(t), "todo-groups: non-empty Errands group shows no empty hint")
 
+# ----- calendar (native month/upcoming views + event editor) ------------------------------
+t = load("calendar")
+require_keys(t, "calendar", ["nav-calendar", "section-calendar", "calendar-view", "calendar-toolbar",
+                             "calendar-import", "calendar-export", "calendar-new-event", "calendar-today",
+                             "calendar-prev", "calendar-next", "calendar-month-title", "calendar-view-month",
+                             "calendar-view-upcoming", "calendar-month-grid", "calendar-day-2026-12-25",
+                             "calendar-day-open-2026-12-25", "calendar-day-add-2026-12-25",
+                             "calendar-day-2026-12-31", "calendar-day-open-2026-12-31"])
+check_node(t, "calendar", "nav-calendar", role="button", label="Calendar (5)", state="selected")
+check_node(t, "calendar", "calendar-month-title", label="Dec 2026")
+check_node(t, "calendar", "calendar-view-month", role="button", label="Month", state="selected")
+check_node(t, "calendar", "calendar-view-upcoming", role="button", label="Upcoming", not_state="selected")
+ok(any(k.startswith("calendar-chip-2026-12-25-event-") for k in el_keys(t)),
+   "calendar: seeded event should appear on Dec 25")
+ok(any(k.startswith("calendar-chip-2026-12-31-event-") for k in el_keys(t)),
+   "calendar: multi-day all-day event should appear on Dec 31")
+ok("calendar-chip-2026-12-25-todo-6" in el_keys(t),
+   "calendar: a to-do with a due date should appear on its day")
+ok(any(k.startswith("calendar-chip-") and "-alarm-" in k for k in el_keys(t)),
+   "calendar: enabled alarms should appear on their scheduled days")
+ok("calendar-day-more-2026-12-25" in el_keys(t),
+   "calendar: busy days show a +N more affordance")
+check_node(t, "calendar", "calendar-day-2026-12-25", role="group")
+ok(any_a11y_contains(t, "Events, dated to-dos and alarms"), "calendar: heading explains the combined timeline")
+
+t = load("calendar-upcoming")
+require_keys(t, "calendar-upcoming", ["calendar-view", "calendar-upcoming-title", "calendar-upcoming",
+                                      "calendar-upcoming-day-2026-12-25", "calendar-upcoming-item-0",
+                                      "calendar-view-month", "calendar-view-upcoming"])
+check_node(t, "calendar-upcoming", "calendar-upcoming-title", label="Next up")
+check_node(t, "calendar-upcoming", "calendar-view-upcoming", role="button", label="Upcoming", state="selected")
+check_node(t, "calendar-upcoming", "calendar-view-month", role="button", label="Month", not_state="selected")
+ok(any_a11y_contains(t, "Today · Friday, December 25, 2026"), "calendar-upcoming: groups start with Today")
+ok(any_a11y_contains(t, "Team planning"), "calendar-upcoming: seeded event listed")
+ok(any_a11y_contains(t, "Review launch checklist for Sol"), "calendar-upcoming: dated to-do listed")
+ok(any_a11y_contains(t, "Flight check-in opens"), "calendar-upcoming: dated alarm listed")
+
+t = load("calendar-light")
+require_keys(t, "calendar-light", ["calendar-view", "calendar-toolbar", "calendar-month-grid", "theme-toggle"])
+check_node(t, "calendar-light", "theme-toggle", role="button", contains="Theme: Light")
+
+t = load("calendar-editor")
+require_keys(t, "calendar-editor", ["event-editor-backdrop", "event-editor", "event-editor-heading",
+                                    "event-editor-close", "event-title", "event-all-day", "event-start-date",
+                                    "event-start-time", "event-end-date", "event-end-time", "event-repeat",
+                                    "event-reminder", "event-color-blue", "event-color-green", "event-color-amber",
+                                    "event-color-rose", "event-color-violet", "event-location", "event-notes",
+                                    "event-delete", "event-share", "event-cancel", "event-save"])
+check_node(t, "calendar-editor", "event-editor", role="dialog", label="Edit event", state="modal")
+check_node(t, "calendar-editor", "event-title", role="text-input", label="Event title", value="Team planning")
+check_node(t, "calendar-editor", "event-all-day", role="switch", label="All day", state="unchecked")
+check_node(t, "calendar-editor", "event-start-date", role="button", label="Fri, Dec 25, 2026 — change date")
+check_node(t, "calendar-editor", "event-start-time", role="text-input", label="Start time", value="10:00")
+check_node(t, "calendar-editor", "event-end-time", role="text-input", label="End time", value="11:00")
+check_node(t, "calendar-editor", "event-repeat", role="button", label="Every week")
+check_node(t, "calendar-editor", "event-reminder", role="button", label="10 min before")
+check_node(t, "calendar-editor", "event-color-blue", role="button", label="Blue event color", state="selected")
+check_node(t, "calendar-editor", "event-color-rose", role="button", label="Rose event color", state="unselected")
+check_node(t, "calendar-editor", "event-location", role="text-input", label="Location", value="Studio room")
+check_node(t, "calendar-editor", "event-notes", role="multiline-text-input", label="Event notes",
+           value="Review the week and unblock the launch checklist.")
+check_node(t, "calendar-editor", "event-delete", role="button", label="Delete")
+check_node(t, "calendar-editor", "event-share", role="button", label="Share…")
+check_node(t, "calendar-editor", "event-save", role="button", label="Save event")
+
+
 # ----- alarms ------------------------------------------------------------------------------
 t = load("alarms")
 require_keys(t, "alarms", ["alarms-view", "alarms-clock", "next-alarm", "alarm-list", "new-alarm",
@@ -959,4 +1025,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 40 scenes")
+print(f"OK: {checks} headless tree assertions passed across 44 scenes")

@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod alarms;
+pub mod calendar;
 pub mod comments;
 pub mod groups;
 pub mod history;
@@ -31,6 +32,7 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
     let page = match s.section {
         Section::Notes => notes::view(s, &p),
         Section::Todos => todos::view(s, &p),
+        Section::Calendar => calendar::view(s, &p),
         Section::Alarms => alarms::view(s, &p),
         Section::Releases => releases::view(s, &p),
     };
@@ -38,6 +40,7 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         .key(match s.section {
             Section::Notes => "section-notes",
             Section::Todos => "section-todos",
+            Section::Calendar => "section-calendar",
             Section::Alarms => "section-alarms",
             Section::Releases => "section-releases",
         })
@@ -161,6 +164,18 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
     if s.account_open {
         root = root.child(account::overlay(s, &p));
     }
+    if s.calendar.editor.is_some() {
+        root = root.child(calendar::editor_overlay(s, &p));
+        if s.calendar.date_picker.is_some() {
+            root = root.child(calendar::date_picker_overlay(s, &p));
+        }
+    }
+    if s.calendar.day_date.is_some() {
+        root = root.child(calendar::day_overlay(s, &p));
+    }
+    if s.calendar.shared_view.is_some() {
+        root = root.child(calendar::shared_view_overlay(s, &p));
+    }
     if s.shared.dialog.is_some() {
         root = root.child(sharing::dialog_overlay(s, &p));
     }
@@ -207,11 +222,13 @@ fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {
     let notes_count = s.active_note_count();
     let active_todos = s.store.active_todo_count();
     let enabled_alarms = s.store.alarms.iter().filter(|a| a.enabled).count();
+    let calendar_count = s.store.events.len() + s.shared.workspace.with_me.events.len();
 
     let mut nav = col().w_full().px(8.0).gap(2.0);
     for (section, count) in [
         (Section::Notes, notes_count),
         (Section::Todos, active_todos),
+        (Section::Calendar, calendar_count),
         (Section::Alarms, enabled_alarms),
         (Section::Releases, crate::releases::RELEASES.len()),
     ] {
@@ -536,6 +553,7 @@ fn nav_item(s: &State, section: Section, count: usize, p: &Palette) -> El {
     let (key, kind) = match section {
         Section::Notes => ("nav-notes", Icon::Note),
         Section::Todos => ("nav-todos", Icon::Checklist),
+        Section::Calendar => ("nav-calendar", Icon::Calendar),
         Section::Alarms => ("nav-alarms", Icon::Bell),
         Section::Releases => ("nav-releases", Icon::Sparkles),
     };

@@ -1812,3 +1812,45 @@ used for live presence.
   cross-check clean (cargo check --target x86_64-pc-windows-gnu --all-targets). Backend cargo test,
   cargo clippy --all-targets -- -D warnings and cargo fmt --check green.
 - [ ] **Push/release approval:** local only; no version bump, tag, push or GitHub Release.
+
+## 46. Addendum — Native calendar (Month + Upcoming, ICS, reminders, read-only event sharing; version stays v0.6.4; local commit only)
+
+- [x] **Scope:** native-only calendar in Sol's Rust/Rune UI (no Google OAuth/API, no JavaScript).
+  Includes dated to-dos and enabled alarms alongside new personal calendar events. Sidebar
+  order/shortcuts: Notes (Ctrl/Cmd+1), To-dos (2), Calendar (3), Alarms (4), What's New (5).
+- [x] **Model & recurrence:** added CalendarEvent/CalendarRepeat/CalendarColor and Store.events
+  (repair/clamp helpers, local-date helpers) plus `src/calendar.rs` pure logic: local-calendar
+  occurrence expansion (none/daily/weekly/monthly/yearly with month-end clamping, multi-day
+  all-day ranges, Monday-first month grid), alarm occurrence aggregation (one-shot, weekly,
+  legacy next occurrence), reminder scheduling with 09:00 local anchor for all-day events and
+  per-occurrence dedupe, and ICS import/export (VEVENT fields, UTC/date/floating times, RRULE
+  frequencies, VALARM, CATEGORIES color, line unfolding, friendly errors).
+- [x] **Calendar UI (`src/calendar_ui.rs`, `src/views/calendar.rs`):** Month and Upcoming
+  (renamed from Agenda) views; toolbar Today/prev/next/month title, Import .ics, Export .ics,
+  New event; day cells with prioritized chips (events/shared, dated to-dos, alarms), +N more
+  and a day overlay with New event on this day; event editor modal with title, all-day,
+  start/end date pickers (month popup), 24h time inputs, repeat, reminder, five tints, location,
+  notes, validation, delete and Share…; read-only shared-event viewer overlay. Dated to-do
+  chips jump to their To-dos editor and alarm chips open the alarm editor. `Ctrl/Cmd+N`
+  creates an event in Calendar. Calendar scenes `calendar`, `calendar-upcoming`,
+  `calendar-light`, `calendar-editor` seed demo events without changing seeded store IDs.
+- [x] **Sync & sharing:** Sol and backend sync gained the `calendar_event` kind with validated
+  payload normalization/LWW/tombstones; backend added `kind = "event"` read-only sharing
+  (forced `read` permission on create/update), shared events in `/api/shared` with_me/by_me,
+  event resource titles/validation/notifications, and `workspace_changed` reason
+  `event_updated` pushed to accepted recipients when the owner syncs changes. Sol share dialog
+  shows a view-only event mode; recipients see shared events in Month/Upcoming and Shared with
+  me with a read-only viewer; owner edits refresh shared copies and revocation removes them.
+- [x] **Docs & scenes:** README, docs/SYNC.md, PLAN.md and ../sol-backend/README.md updated for
+  calendar/event features, shortcuts, sync kind, shared events, screenshots and counts;
+  `scripts/verify.sh` and `scripts/check_trees.py` add the four calendar scenes and assertions.
+- [x] **Tests:** Sol **159 unit + 44 integration = 203 tests** (new calendar occurrence/reminder/
+  ICS unit tests, calendar_event sync mapping test, tests/calendar.rs headless calendar UI/ICS/
+  reminders/shared-event tests, headless shortcut updates). Backend **35 feature + 6 unit tests**
+  including realtime event share create/force-read/shared workspace/update notification/revoke.
+- [x] **Verification:** Sol `scripts/verify.sh` green — fmt, clippy, **203 tests**, **56 scene
+  snapshots + 4 flows = 60 PNGs**, **1904 tree assertions across 44 scenes**, SEO
+  checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+  Backend `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`
+  green (41 tests). Calendar snapshots visually inspected (dark, light, Upcoming, editor).
+- [ ] **Push/release approval:** local only; no version bump, tag, push or GitHub Release.
