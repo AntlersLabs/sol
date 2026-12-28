@@ -1955,3 +1955,29 @@ used for live presence.
   `Sol-0.6.7-Windows-x64-Setup.exe`, `Sol-0.6.7-Windows-x64.exe`, `Sol-0.6.7-Windows-x64.zip`).
   Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
   and the live site reports `softwareVersion` `0.6.7`.
+
+## 50. Build & deployment speedups (December 28, 2026; version stays v0.6.7)
+
+- [x] **CI split:** Sol `ci.yml` on push/PR/manual now runs only fmt, clippy, the Linux headless
+  verification (tests/snapshots/flows/trees/SEO + screenshots artifact) and Windows fmt/clippy/
+  `cargo test`. Removed the `linux-artifacts` job and the Windows release build/installer/package/
+  upload steps from CI; Linux and Windows artifacts are built only by `release.yml` on tags or
+  manual release dispatch.
+- [x] **sccache:** added `mozilla-actions/sccache-action@v0.0.11` with the GitHub Actions cache
+  backend (`SCCACHE_GHA_ENABLED=true`, `RUSTC_WRAPPER=sccache`) to both Sol CI test jobs and both
+  Release build jobs, plus the backend CI Rust job.
+- [x] **rust-cache hygiene:** Sol CI test jobs keep `Swatinem/rust-cache@v2` with explicit
+  `sol-<os>-debug` keys and `save-if` limited to `main`/tags (Windows too); Release build jobs no
+  longer restore debug target caches. Backend CI's rust-cache uses explicit
+  `sol-backend-linux-debug` key and `main`/tags `save-if`.
+- [x] **LTO review:** kept `lto = "thin"` in `Cargo.toml` to avoid trading runtime performance for
+  build time without benchmarks; config is unchanged and can be revisited if release builds still
+  dominate.
+- [x] **Backend Docker dependency layer:** `Dockerfile` builder now compiles third-party
+  dependencies against stubbed `src/main.rs` / empty `src/lib.rs` in a cached layer with a BuildKit
+  cache mount for `/usr/local/cargo/registry`; after `COPY src`/`COPY database` it touches source
+  files and runs the final release build, so source-only deployments recompile only the final
+  `sol-backend` crate.
+- [x] **Docs & verification:** README workflow table/caching notes and backend README Docker cache
+  note updated; both workflow YAML files parse, Sol SEO checks pass, backend `cargo fmt --check`
+  and full tests remain green. No version bump, tag, push or release.

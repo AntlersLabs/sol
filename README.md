@@ -921,11 +921,11 @@ environment variable), not its temporary mount path.
   on uninstall, and registers an uninstaller in **Settings → Apps**. It installs per-user without
   admin rights (`PrivilegesRequired=lowest`) and closes a running Sol via Restart Manager before
   replacing files.
-- On a Windows machine, `cargo build --release` produces `target\release\sol.exe`; CI runs
-  `scripts/windows-installer.ps1` (`unsigned` mode, or `prepare-signing` → `finish-signing` →
-  `install-setup` when signing is configured), which invokes `ISCC.exe installer\sol.iss
-  /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner doesn't already have
-  it) and packages the portable
+- On a Windows machine, `cargo build --release` produces `target\release\sol.exe`; the
+  Release workflow runs `scripts/windows-installer.ps1` (`unsigned` mode, or `prepare-signing` →
+  `finish-signing` → `install-setup` when signing is configured), which invokes `ISCC.exe
+  installer\sol.iss /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner
+  doesn't already have it) and packages the portable
   `Sol-0.6.7-Windows-x64.exe` + `Sol-0.6.7-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
@@ -933,13 +933,20 @@ environment variable), not its temporary mount path.
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh`, then builds the AppImage + standalone Linux binary, verifies the AppImage structure → artifact **Sol-Linux-x86_64** (`Sol-0.6.7-x86_64.AppImage`, `Sol-0.6.7-x86_64-linux`); screenshots artifact |
-| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test), `cargo build --release`, Inno Setup installer → artifact **Sol-Windows-x64** (`Sol-0.6.7-Windows-x64-Setup.exe`, `Sol-0.6.7-Windows-x64.exe`, `Sol-0.6.7-Windows-x64.zip`) |
-| `release.yml` | tag `v*` or manual dispatch with a tag | builds both on native runners (with `SOL_UPDATE_REPO` baked in), signs the Windows exe/uninstaller-engine/installer through SignPath when configured (`docs/SIGNPATH.md`), and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
+| `ci.yml` → Linux | push, PR, manual | fmt, clippy, `scripts/verify.sh` (tests, snapshots, flows, trees, SEO); uploads the docs screenshots artifact. No AppImage/binary build. |
+| `ci.yml` → Windows | push, PR, manual | fmt, clippy, `cargo test` (including the Windows startup registry test). No release build or installer. |
+| `release.yml` | tag `v*` or manual dispatch with a tag | builds the Linux AppImage + standalone binary and the Windows exe/installer on native runners (with `SOL_UPDATE_REPO` baked in), signs the Windows exe/uninstaller-engine/installer through SignPath when configured (`docs/SIGNPATH.md`), and creates/updates a GitHub Release with the AppImage, Linux binary, Windows installer, portable `.exe` and zip |
 
-The CI workflow runs on every push and uploads build artifacts to the Actions run page; the Release
-workflow runs on a `v*` tag (or manual **Release** dispatch) and publishes those files as downloadable
-GitHub Release assets. `v0.6.7` is the latest release (after `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+**Build caching:** CI and Release both wrap `rustc` with `sccache` using the GitHub Actions cache
+backend (`SCCACHE_GHA_ENABLED=true`, `RUSTC_WRAPPER=sccache`), so individual crates compile once
+across debug and release runs. CI test jobs also keep `Swatinem/rust-cache` with explicit
+per-OS `sol-<os>-debug` keys and `save-if` limited to `main`/tags; Release build jobs do not
+restore debug `target/` caches. Thin LTO remains enabled (`lto = "thin"`) to keep runtime
+performance; benchmark before changing it.
+
+The CI workflow runs tests/lints on every push and PR; artifact builds happen only in the Release
+workflow on a `v*` tag (or manual **Release** dispatch), which publishes the five files as
+downloadable GitHub Release assets. `v0.6.7` is the latest release (after `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly

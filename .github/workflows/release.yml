@@ -14,6 +14,11 @@ permissions:
   contents: write
   actions: read
 
+# sccache shares rustc outputs across release runs via the GitHub Actions cache.
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+
 jobs:
   linux-artifacts:
     name: Build Linux AppImage & binary
@@ -21,7 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
       - name: Install packaging tools
         run: |
           sudo apt-get update
@@ -58,7 +64,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
       - name: Build release executable
         env:
           SOL_UPDATE_REPO: ${{ github.repository }}
