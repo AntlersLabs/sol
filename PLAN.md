@@ -1916,3 +1916,35 @@ used for live presence.
 - [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **160 unit + 45 integration = 205
   tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1930 tree assertions across 44 scenes**,
   SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+
+- [x] **Publish v0.6.6:** pushed `main` (`9f5c094`) and annotated tag `v0.6.6`; CI run
+  `52206942066` and Release run `52206948847` both green; GitHub Release
+  https://github.com/AntlersLabs/sol/releases/tag/v0.6.6 published (not draft/prerelease) with all
+  five assets (`Sol-0.6.6-x86_64.AppImage`, `Sol-0.6.6-x86_64-linux`,
+  `Sol-0.6.6-Windows-x64-Setup.exe`, `Sol-0.6.6-Windows-x64.exe`, `Sol-0.6.6-Windows-x64.zip`).
+  Windows jobs used the unsigned path (SignPath variables not configured).
+
+## 49. Release v0.6.7 (December 28, 2026)
+
+- [x] **Fix:** shared-page header controls remain fixed when live permission changes add or remove
+  the Delete action; the header always reserves a 32px delete slot, and a regression assertion in
+  `tests/share_collab.rs` locks the Page history button rect across a live permission upgrade.
+  Updated shared-page snapshots (`shared-page-dark.png`, `shared-edit-dark.png`,
+  `shared-readonly-dark.png`, `shared-people-dark.png`, `comments-dark.png`).
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.6.7`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, and added the **v0.6.7** entry to `src/releases.rs`
+  (**Steady shared-page header**).
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (sixteen bundled
+  releases, v0.6.7 title/summary/highlights) and regenerated snapshots including
+  `releases-dark.png` with the new entry (visually inspected).
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.6.7-x86_64.AppImage` (25 MB, SHA-256
+  `12b547764a17bf9ff4966b8b76818dd6cf90b2baad5d2a815e1652f416669c38`) and
+  `dist/Sol-0.6.7-x86_64-linux` (57 MB, SHA-256
+  `504507d490c865403d0ced0ca606704a3216c673d5ce9d610cc82b15e6862669`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **160 unit + 45 integration = 205
+  tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1942 tree assertions across 44 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).

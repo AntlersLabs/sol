@@ -51,6 +51,21 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.7",
+        tag: "v0.6.7",
+        date: "December 28, 2026",
+        title: "Steady shared-page header",
+        summary: "Live permission changes on a shared page no longer slide the header controls — the optional Delete action now reserves its space so Live, Edit/Preview and page tools stay put.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[ReleaseSection {
+            heading: "Stable shared-page toolbar",
+            items: &[
+                "The shared-page header reserves the Delete button's footprint, so gaining or losing Can edit & delete access no longer shifts the Live presence pill, Edit/Preview tabs or comments, export and history buttons.",
+                "A regression test locks the Page history button position before and after a live delete-permission update.",
+            ],
+        }],
+    },
+    ReleaseNote {
         version: "0.6.6",
         tag: "v0.6.6",
         date: "December 28, 2026",
