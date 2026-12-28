@@ -1256,6 +1256,66 @@ mod tests {
     }
 
     #[test]
+    fn pushed_page_snapshots_do_not_overwrite_my_permission() {
+        let (mut state, note_id, key) = state_with_live_collab();
+        {
+            let session = state.shared.collab.as_mut().unwrap();
+            session.can_delete = false;
+            session.can_edit = true;
+            session.permission = "edit".into();
+        }
+        // Another viewer (an owner with delete permission) polls and broadcasts their snapshot.
+        let update = json!({
+            "type": "collab_page",
+            "owner_user_id": key.owner_user_id,
+            "page_id": key.page_id,
+            "page": collab_page(&key, "Owner title", "Owner body", 2),
+        });
+        assert!(state.handle_realtime_collab(&update, 1.0, 1_000));
+        assert_eq!(
+            state.note_drafts.get(&note_id).unwrap().body.text,
+            "Owner body"
+        );
+        let session = state.shared.collab.as_ref().unwrap();
+        assert_eq!(session.rev, 2);
+        assert!(session.can_edit);
+        assert!(!session.can_delete);
+        assert_eq!(session.permission, "edit");
+        assert!(!state.shared_page_can_delete());
+
+        // A direct response to our own poll is still allowed to update our permission.
+        state.shared.collab.as_mut().unwrap().pending_ws = Some((6, 1.0));
+        state.shared.collab.as_mut().unwrap().in_flight = true;
+        let direct = json!({
+            "type": "collab",
+            "request_id": 6,
+            "owner_user_id": key.owner_user_id,
+            "page_id": key.page_id,
+            "poll": {
+                "available": true,
+                "page": {
+                    "page_id": key.page_id,
+                    "owner_user_id": key.owner_user_id,
+                    "title": "Owner title",
+                    "body": "Owner body",
+                    "rev": 3,
+                    "updated_ms": 3000,
+                    "can_delete": true,
+                    "can_edit": true,
+                    "permission": "delete"
+                },
+                "presence": [],
+                "conflict_title": false,
+                "conflict_body": false
+            }
+        });
+        assert!(state.handle_realtime_collab(&direct, 1.0, 2_000));
+        let session = state.shared.collab.as_ref().unwrap();
+        assert!(session.can_delete);
+        assert_eq!(session.permission, "delete");
+    }
+
+    #[test]
     fn disconnect_and_collab_errors_fallback_to_http() {
         let (mut state, _note_id, _key) = state_with_live_collab();
         state.realtime.connected = true;

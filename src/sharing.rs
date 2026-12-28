@@ -1956,7 +1956,7 @@ impl State {
                 let Some(page_id) = value.get("page_id").and_then(Value::as_str) else {
                     return false;
                 };
-                let Some(page) = value
+                let Some(mut page) = value
                     .get("page")
                     .cloned()
                     .and_then(|raw| serde_json::from_value::<sync::CollabPage>(raw).ok())
@@ -1977,6 +1977,12 @@ impl State {
                     self.shared.collab = Some(session);
                     return false;
                 }
+                // A pushed page snapshot comes from another participant's collab poll, so its
+                // permission fields describe *that* viewer. Keep our own effective permission;
+                // only our direct poll response is allowed to change edit/delete access.
+                page.can_delete = session.can_delete;
+                page.can_edit = session.can_edit;
+                page.permission = session.permission.clone();
                 let poll = sync::CollabPoll {
                     available: true,
                     page,
