@@ -417,6 +417,14 @@ pub struct State {
     pub note_drafts: HashMap<u64, NoteDraft>,
     pub note_search: TextEdit,
     pub note_preview: bool,
+    /// In-page find bar state while reading or editing a note (`Ctrl/Cmd+F`).
+    pub find: Option<crate::find::NoteFind>,
+    /// Ctrl/Cmd+K quick open over actions, pages, to-dos, events and alarms.
+    pub command_palette: Option<crate::palette::CommandPalette>,
+    /// Tray/global quick capture overlay state.
+    pub quick_capture: Option<crate::quick_capture::QuickCapture>,
+    /// Set by the tray command thread; consumed on the next poll to focus the overlay.
+    pub pending_quick_capture: bool,
     /// Page export menu popover.
     pub note_menu_open: bool,
     /// Decoded local attachment images keyed by attachment id.
@@ -547,6 +555,8 @@ pub struct State {
     /// Last wall-clock second seen by `poll`, used to tick countdowns live.
     pub last_second: i64,
     pub toast: Option<(String, f64)>,
+    /// When true the current toast offers an Undo button for the last store change.
+    pub toast_undo: bool,
 }
 
 impl State {
@@ -672,6 +682,10 @@ impl State {
             note_drafts: drafts,
             note_search: TextEdit::default(),
             note_preview: true,
+            find: None,
+            command_palette: None,
+            quick_capture: None,
+            pending_quick_capture: false,
             note_menu_open: false,
             attachment_images: HashMap::new(),
             attempted_images: std::collections::HashSet::new(),
@@ -749,6 +763,7 @@ impl State {
             last_minute: now.div_euclid(60_000),
             last_second: now.div_euclid(1000),
             toast: None,
+            toast_undo: false,
         }
     }
 
@@ -861,6 +876,11 @@ impl State {
         match command {
             TrayCommand::Open { token } => {
                 self.open_window(token);
+                true
+            }
+            TrayCommand::QuickCapture => {
+                self.open_window(None);
+                self.pending_quick_capture = true;
                 true
             }
             TrayCommand::ToggleMute => {
@@ -1968,6 +1988,13 @@ impl State {
     pub fn toast(&mut self, message: impl Into<String>) {
         let until = self.last_clock + TOAST_SECONDS;
         self.toast = Some((message.into(), until));
+        self.toast_undo = false;
+    }
+
+    /// Shows a toast with an inline Undo button for the most recent undoable store change.
+    pub fn toast_undo(&mut self, message: impl Into<String>) {
+        self.toast(message);
+        self.toast_undo = true;
     }
 
     pub fn touch(&mut self) {
@@ -2392,6 +2419,11 @@ impl State {
                 changed = true;
             }
         }
+        if self.pending_quick_capture {
+            self.pending_quick_capture = false;
+            self.open_quick_capture(tx);
+            changed = true;
+        }
         for click in tray::drain_clicks() {
             if self.handle_notification_click(&click) {
                 changed = true;
@@ -2407,6 +2439,7 @@ impl State {
             && clock > *until
         {
             self.toast = None;
+            self.toast_undo = false;
             changed = true;
         }
         if let Some(since) = self.saved_flash
@@ -2664,6 +2697,7 @@ impl State {
             self.calendar.editor = None;
             self.calendar.date_picker = None;
             self.calendar.day_date = None;
+            self.find = None;
             if section != Section::Calendar {
                 self.calendar.shared_view = None;
             }
@@ -2730,6 +2764,7 @@ impl State {
         self.note_menu_open = false;
         // Existing pages open in the formatted Preview; Edit is one click (or Ctrl+Shift+P) away.
         self.note_preview = true;
+        self.find = None;
         self.alarm_editor = None;
         self.todo_edit = None;
         self.group_editor = None;
@@ -3073,7 +3108,7 @@ impl State {
             self.commit_change("delete group", before);
             self.touch();
             self.nudge_sync();
-            self.toast(format!("Group '{name}' deleted · {} kept", kind.plural()));
+            self.toast_undo(format!("Group '{name}' deleted · {} kept", kind.plural()));
         }
     }
 
@@ -3214,6 +3249,7 @@ impl State {
         self.trash_open = true;
         self.history_open = false;
         self.trash_confirm = None;
+        self.find = None;
         self.leave_shared_page();
         self.sidebar_arrange = None;
         self.note_search.replace_text("");
@@ -3358,7 +3394,147 @@ impl State {
             && (self.selected_note.is_some() || self.selected_shared.is_some())
         {
             tx.focus("note-body", false);
+            if self.find.is_some() {
+                self.select_find_current();
+            }
         }
+    }
+
+    // ----- in-page find ------------------------------------------------------
+
+    /// Body text of the page currently open in Notes (local draft or shared draft).
+    pub fn active_note_body(&self) -> Option<&str> {
+        if self.selected_shared.is_some() {
+            return self.shared.draft.as_ref().map(|d| d.body.text.as_str());
+        }
+        let id = self.selected_note?;
+        self.store.note(id).filter(|note| !note.is_trashed())?;
+        self.note_drafts.get(&id).map(|d| d.body.text.as_str())
+    }
+
+    fn active_note_body_mut(&mut self) -> Option<&mut TextEdit> {
+        if self.selected_shared.is_some() {
+            return self.shared.draft.as_mut().map(|d| &mut d.body);
+        }
+        let id = self.selected_note?;
+        if self.store.note(id).is_none_or(|note| note.is_trashed()) {
+            return None;
+        }
+        self.note_drafts.get_mut(&id).map(|d| &mut d.body)
+    }
+
+    pub fn find_matches(&self) -> Vec<(usize, usize)> {
+        let Some(find) = self.find.as_ref() else {
+            return Vec::new();
+        };
+        let Some(body) = self.active_note_body() else {
+            return Vec::new();
+        };
+        crate::find::find_matches(body, &find.query.text)
+    }
+
+    /// 1-based active match and total count for the find bar.
+    pub fn find_summary(&self) -> (usize, usize) {
+        let total = self.find_matches().len();
+        let current = self
+            .find
+            .as_ref()
+            .map(|find| {
+                if total == 0 {
+                    0
+                } else {
+                    find.current.min(total - 1) + 1
+                }
+            })
+            .unwrap_or(0);
+        (current, total)
+    }
+
+    pub fn open_find(&mut self, tx: &mut Tx) {
+        if self.section != Section::Notes
+            || self.trash_open
+            || (self.selected_note.is_none() && self.selected_shared.is_none())
+        {
+            return;
+        }
+        if self.find.is_none() {
+            self.find = Some(crate::find::NoteFind::new());
+        }
+        self.select_find_current();
+        tx.focus("note-find-input", true);
+    }
+
+    pub fn close_find(&mut self, tx: &mut Tx) {
+        self.find = None;
+        if let Some(body) = self.active_note_body_mut() {
+            let (_, end) = body.range();
+            body.set_selection(end, end);
+        }
+        if self.section == Section::Notes
+            && !self.trash_open
+            && (self.selected_note.is_some() || self.selected_shared.is_some())
+        {
+            let editable = self.selected_shared.is_none() || self.shared_page_can_edit();
+            let target = if self.note_preview || !editable {
+                "note-title"
+            } else {
+                "note-body"
+            };
+            tx.focus(target, false);
+        }
+    }
+
+    pub fn find_query_changed(&mut self) {
+        if let Some(find) = self.find.as_mut() {
+            find.current = 0;
+        }
+        self.select_find_current();
+    }
+
+    fn select_find_current(&mut self) {
+        let query = match self.find.as_ref() {
+            Some(find) => find.query.text.clone(),
+            None => return,
+        };
+        let matches = match self.active_note_body() {
+            Some(body) => crate::find::find_matches(body, &query),
+            None => return,
+        };
+        let total = matches.len();
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        if total == 0 {
+            find.current = 0;
+            return;
+        }
+        let current = find.current.min(total - 1);
+        find.current = current;
+        if self.note_preview {
+            return;
+        }
+        let (start, end) = matches[current];
+        if let Some(body) = self.active_note_body_mut() {
+            body.set_selection(start, end);
+        }
+    }
+
+    pub fn find_next_match(&mut self, forward: bool) {
+        let total = self.find_matches().len();
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        if total == 0 {
+            find.current = 0;
+            return;
+        }
+        let current = find.current.min(total - 1);
+        find.current = if forward {
+            (current + 1) % total
+        } else {
+            (current + total - 1) % total
+        };
+        self.select_find_current();
     }
 
     /// Applies one of the formatting bar commands to the selected note's body draft.
@@ -3390,6 +3566,10 @@ impl State {
     /// Key handler mounted on the body editor: catches the formatting shortcuts before the
     /// text field treats Ctrl+B/I/E as caret movement/editing, plus Ctrl+Shift+P for Preview.
     pub fn handle_editor_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.is_command('f') && !ev.mods.shift && !ev.mods.alt {
+            self.open_find(tx);
+            return true;
+        }
         if self.handle_history_key(ev, tx) {
             return true;
         }
@@ -3462,6 +3642,48 @@ impl State {
         } else if inserted > 1 {
             self.toast(format!("Inserted {inserted} attachments"));
         }
+    }
+
+    /// Handles an image or file paste into the open note body. Returns true when the clipboard
+    /// carried an image or files so the text editor does not also paste a placeholder path.
+    pub fn attach_clipboard_content(&mut self, content: &rune::ClipboardContent) -> bool {
+        let files = content.files();
+        let image = content.image();
+        if files.is_empty() && image.is_none() {
+            return false;
+        }
+        let mut inserted = 0usize;
+        let mut last_error: Option<String> = None;
+        for path in files {
+            let Ok(bytes) = std::fs::read(path) else {
+                last_error = Some(format!("Couldn't read {}", path.display()));
+                continue;
+            };
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let mime = attachments::mime_from_name(&name);
+            match self.insert_attachment(&name, mime, &bytes) {
+                Ok(true) => inserted += 1,
+                Ok(false) => {}
+                Err(err) => last_error = Some(err),
+            }
+        }
+        if let Some(image) = image {
+            match self.insert_attachment("Pasted image.png", "image/png", image.png()) {
+                Ok(true) => inserted += 1,
+                Ok(false) => {}
+                Err(err) => last_error = Some(err),
+            }
+        }
+        if let Some(err) = last_error {
+            self.toast(err);
+        } else if inserted > 1 {
+            self.toast(format!("Inserted {inserted} attachments"));
+        }
+        true
     }
 
     pub fn attach_handles(&mut self, handles: &[rune::FileHandle]) {
@@ -4608,7 +4830,7 @@ impl State {
                 self.todo_edit = None;
             }
             self.touch();
-            self.toast("To-do deleted");
+            self.toast_undo("To-do deleted");
         }
     }
 
@@ -4654,7 +4876,7 @@ impl State {
                 self.todo_edit = None;
             }
             self.touch();
-            self.toast(format!(
+            self.toast_undo(format!(
                 "Cleared {removed} completed {}",
                 if removed == 1 { "to-do" } else { "to-dos" }
             ));
@@ -4979,7 +5201,7 @@ impl State {
                 self.alarm_editor = None;
             }
             self.touch();
-            self.toast("Alarm deleted");
+            self.toast_undo("Alarm deleted");
         }
     }
 
@@ -5101,14 +5323,328 @@ impl State {
         self.touch();
     }
 
+    // ----- quick capture -----------------------------------------------------
+
+    pub fn open_quick_capture(&mut self, tx: &mut Tx) {
+        self.quick_capture = Some(crate::quick_capture::QuickCapture::new());
+        self.pending_quick_capture = false;
+        self.command_palette = None;
+        self.note_menu_open = false;
+        self.shared.people_open = false;
+        self.social.notifications_open = false;
+        self.format_shortcuts_open = false;
+        tx.focus("quick-capture-input", true);
+    }
+
+    pub fn close_quick_capture(&mut self) {
+        self.quick_capture = None;
+    }
+
+    pub fn set_quick_capture_mode(&mut self, mode: crate::quick_capture::QuickCaptureMode) {
+        if let Some(capture) = self.quick_capture.as_mut() {
+            capture.mode = mode;
+            capture.error = None;
+        }
+    }
+
+    pub fn quick_capture_changed(&mut self) {
+        if let Some(capture) = self.quick_capture.as_mut() {
+            capture.error = None;
+        }
+    }
+
+    pub fn save_quick_capture(&mut self, _tx: &mut Tx) -> bool {
+        use crate::quick_capture::{QuickCaptureMode, parse_natural};
+        let Some(capture) = self.quick_capture.as_ref() else {
+            return false;
+        };
+        let mode = capture.mode;
+        let raw = capture.text.text.trim().to_string();
+        if raw.is_empty() {
+            if let Some(capture) = self.quick_capture.as_mut() {
+                capture.error = Some(match mode {
+                    QuickCaptureMode::Note => "Write something to capture.".into(),
+                    QuickCaptureMode::Todo => "Give this to-do a title.".into(),
+                    QuickCaptureMode::Event => "Give this event a title.".into(),
+                });
+            }
+            return false;
+        }
+        let now = self.now_ms();
+        let today = today_local(now);
+        let parsed = parse_natural(&raw, today);
+        if mode != QuickCaptureMode::Note && parsed.title.trim().is_empty() {
+            if let Some(capture) = self.quick_capture.as_mut() {
+                capture.error = Some(match mode {
+                    QuickCaptureMode::Todo => "Give this to-do a title.".into(),
+                    QuickCaptureMode::Event => "Give this event a title.".into(),
+                    QuickCaptureMode::Note => "Write something to capture.".into(),
+                });
+            }
+            return false;
+        }
+        let before = self.begin_change();
+        let message = match mode {
+            QuickCaptureMode::Note => {
+                let id = self.store.add_note(now, raw, "");
+                if let Some(note) = self.store.note(id).cloned() {
+                    self.note_drafts.insert(id, NoteDraft::from_note(&note));
+                }
+                self.commit_change("quick page", before);
+                "Page added"
+            }
+            QuickCaptureMode::Todo => {
+                let id = self
+                    .store
+                    .add_todo_with_priority(parsed.title, Priority::Medium, now);
+                let due_ms = (parsed.date.is_some() || parsed.time.is_some()).then(|| {
+                    let date = parsed.date.unwrap_or(today);
+                    let (hour, minute) = parsed.time.unwrap_or((9, 0));
+                    local_datetime_ms(date, hour, minute)
+                });
+                if let Some(due) = due_ms
+                    && let Some(todo) = self.store.todo_mut(id)
+                {
+                    todo.due_ms = Some(due);
+                    todo.reminded_for_ms = None;
+                }
+                self.commit_change("quick to-do", before);
+                "To-do added"
+            }
+            QuickCaptureMode::Event => {
+                let all_day = parsed.date.is_some() && parsed.time.is_none();
+                let (start_ms, end_ms) = if all_day {
+                    let date = parsed.date.unwrap_or(today);
+                    (
+                        local_midnight_ms(date),
+                        local_midnight_ms(date + chrono::Duration::days(1)),
+                    )
+                } else {
+                    let date = parsed.date.unwrap_or(today);
+                    let (hour, minute) = parsed.time.unwrap_or((9, 0));
+                    let start = local_datetime_ms(date, hour, minute);
+                    (start, start + 3_600_000)
+                };
+                self.store.add_event(CalendarEvent {
+                    id: 0,
+                    title: parsed.title,
+                    notes: String::new(),
+                    location: String::new(),
+                    start_ms,
+                    end_ms,
+                    all_day,
+                    repeat: CalendarRepeat::None,
+                    reminder_offset_min: Some(10),
+                    color: CalendarColor::Blue,
+                    created_ms: now,
+                    updated_ms: now,
+                    reminded_for_ms: None,
+                    excluded_ms: Vec::new(),
+                });
+                self.commit_change("quick event", before);
+                "Event added"
+            }
+        };
+        self.quick_capture = None;
+        self.touch();
+        self.nudge_sync();
+        self.toast(message);
+        true
+    }
+
+    // ----- command palette ---------------------------------------------------
+
+    pub fn open_command_palette(&mut self, tx: &mut Tx) {
+        self.command_palette = Some(crate::palette::CommandPalette::new());
+        self.note_menu_open = false;
+        self.shared.people_open = false;
+        self.social.notifications_open = false;
+        tx.focus("command-palette-input", true);
+    }
+
+    pub fn close_command_palette(&mut self) {
+        self.command_palette = None;
+    }
+
+    pub fn command_palette_reset_selection(&mut self) {
+        if let Some(palette) = self.command_palette.as_mut() {
+            palette.selected = 0;
+        }
+    }
+
+    pub fn move_command_palette_selection(&mut self, delta: i32) {
+        let len = crate::palette::entries(self).len();
+        let Some(palette) = self.command_palette.as_mut() else {
+            return;
+        };
+        if len == 0 {
+            palette.selected = 0;
+            return;
+        }
+        let current = palette.selected.min(len - 1) as i32;
+        palette.selected = (current + delta).rem_euclid(len as i32) as usize;
+    }
+
+    pub fn handle_command_palette_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        match ev.key {
+            rune::Key::Escape => {
+                self.close_command_palette();
+                true
+            }
+            rune::Key::Up => {
+                self.move_command_palette_selection(-1);
+                true
+            }
+            rune::Key::Down => {
+                self.move_command_palette_selection(1);
+                true
+            }
+            rune::Key::Enter => {
+                self.run_command_palette_selected(tx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn run_command_palette_selected(&mut self, tx: &mut Tx) {
+        let selected = self
+            .command_palette
+            .as_ref()
+            .map(|palette| palette.selected)
+            .unwrap_or(0);
+        self.run_command_palette_entry(selected, tx);
+    }
+
+    pub fn run_command_palette_entry(&mut self, index: usize, tx: &mut Tx) {
+        let action = crate::palette::entries(self)
+            .get(index)
+            .map(|entry| entry.action.clone());
+        let Some(action) = action else {
+            return;
+        };
+        self.command_palette = None;
+        self.run_palette_action(action, tx);
+    }
+
+    fn run_palette_action(&mut self, action: crate::palette::PaletteAction, tx: &mut Tx) {
+        use crate::palette::PaletteAction;
+        match action {
+            PaletteAction::NewNote => self.new_note(tx),
+            PaletteAction::NewTodo => {
+                self.set_section(Section::Todos);
+                self.todo_filter = TodoFilter::Active;
+                tx.focus("todo-input", false);
+            }
+            PaletteAction::NewEvent => {
+                self.set_section(Section::Calendar);
+                self.open_new_event(tx);
+            }
+            PaletteAction::NewAlarm => {
+                self.set_section(Section::Alarms);
+                self.open_new_alarm();
+            }
+            PaletteAction::QuickCapture => self.open_quick_capture(tx),
+            PaletteAction::GoNotes => self.set_section(Section::Notes),
+            PaletteAction::GoTodos => self.set_section(Section::Todos),
+            PaletteAction::GoCalendar => self.set_section(Section::Calendar),
+            PaletteAction::GoAlarms => self.set_section(Section::Alarms),
+            PaletteAction::GoReleases => self.set_section(Section::Releases),
+            PaletteAction::OpenSettings => self.open_settings(),
+            PaletteAction::OpenAccount => self.open_account(),
+            PaletteAction::ToggleTheme => self.cycle_theme_tx(tx),
+            PaletteAction::OpenNote(id) => self.select_note(id, tx),
+            PaletteAction::OpenTodo(id) => {
+                let done = self.store.todo(id).is_some_and(|todo| todo.done);
+                self.set_section(Section::Todos);
+                self.todo_filter = if done {
+                    TodoFilter::Completed
+                } else {
+                    TodoFilter::Active
+                };
+                self.begin_todo_edit(id, tx);
+            }
+            PaletteAction::OpenEvent(id) => {
+                self.set_section(Section::Calendar);
+                if let Some(event) = self.store.event(id).cloned() {
+                    let date = crate::model::local_date_of(event.start_ms);
+                    self.calendar.year = chrono::Datelike::year(&date);
+                    self.calendar.month = chrono::Datelike::month(&date);
+                    self.calendar.selected_date = date;
+                }
+                self.open_edit_event(id, tx);
+            }
+            PaletteAction::OpenAlarm(id) => {
+                self.set_section(Section::Alarms);
+                self.open_edit_alarm(id);
+            }
+        }
+    }
+
     // ----- keyboard shortcuts ------------------------------------------------
 
     pub fn handle_shortcut(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.is_command('k') && !ev.mods.alt {
+            if self.command_palette.is_some() {
+                self.close_command_palette();
+                return true;
+            }
+            if self.quick_capture.is_none()
+                && self.ring.is_none()
+                && !self.settings_open
+                && self.calendar.scope_prompt.is_none()
+                && !self
+                    .alarm_editor
+                    .as_ref()
+                    .is_some_and(|ed| ed.calendar_open)
+                && self.group_editor.is_none()
+                && self.group_picker.is_none()
+                && self.shared.dialog.is_none()
+                && self.calendar.editor.is_none()
+                && self.calendar.day_date.is_none()
+            {
+                self.open_command_palette(tx);
+                return true;
+            }
+        }
         if ev.is_command('s') {
             if self.save_now() {
                 self.toast("Saved");
             }
             return true;
+        }
+        if ev.is_command('f')
+            && !ev.mods.shift
+            && !ev.mods.alt
+            && self.section == Section::Notes
+            && !self.trash_open
+            && (self.selected_note.is_some() || self.selected_shared.is_some())
+            && self.ring.is_none()
+            && !self.settings_open
+            && self.command_palette.is_none()
+            && self.quick_capture.is_none()
+            && self.alarm_editor.is_none()
+            && self.group_editor.is_none()
+            && self.group_picker.is_none()
+            && self.shared.dialog.is_none()
+            && !self.shared.people_open
+            && self.calendar.editor.is_none()
+        {
+            self.open_find(tx);
+            return true;
+        }
+        if ev.is_command(' ') && ev.mods.shift {
+            if self.quick_capture.is_some() {
+                self.close_quick_capture();
+                return true;
+            }
+            if self.ring.is_none()
+                && self.command_palette.is_none()
+                && self.calendar.scope_prompt.is_none()
+            {
+                self.open_quick_capture(tx);
+                return true;
+            }
         }
         if self.handle_history_key(ev, tx) {
             return true;
@@ -5116,6 +5652,7 @@ impl State {
         // Navigation and creation shortcuts stay behind modals and a ringing alarm.
         if self.ring.is_some()
             || self.settings_open
+            || self.calendar.scope_prompt.is_some()
             || self.alarm_editor.is_some()
             || self.group_editor.is_some()
             || self.group_picker.is_some()
@@ -5123,6 +5660,10 @@ impl State {
             || self.shared.people_open
         {
             return false;
+        }
+        if self.find.is_some() && ev.mods.is_empty() && ev.key == rune::Key::Escape {
+            self.close_find(tx);
+            return true;
         }
         // Double-click rearrange mode: arrows move the chosen sidebar row, Escape leaves.
         if self.sidebar_arrange.is_some() && ev.mods.is_empty() {

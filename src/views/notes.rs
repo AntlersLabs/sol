@@ -4,7 +4,7 @@
 use rune::tok::{TextStyle, motion};
 use rune::{
     Align, Color, Cursor, Curve, Easing, El, KeyEvent, Link, LinkPaint, ScrollSpec, Side, Span,
-    SurfaceFit, Transition, Tx, col, el, rich, row, text, text_input,
+    SurfaceFit, TextHighlight, Transition, Tx, col, el, rich, row, text, text_input,
 };
 
 use chrono::{Local, TimeZone};
@@ -367,8 +367,12 @@ pub fn view(s: &State, p: &Palette) -> El {
                         &draft.body.text,
                         p,
                     ))
+                    .text_highlights(edit_find_highlights(s, &draft.body.text, p))
                     .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
                         s.handle_editor_key(ev, tx)
+                    })
+                    .on_input_paste(|s: &mut State, content, _tx| {
+                        s.attach_clipboard_content(content)
                     })
                     .w_full()
                     .min_h(420.0)
@@ -381,31 +385,34 @@ pub fn view(s: &State, p: &Palette) -> El {
         );
     }
 
-    col()
+    let mut shell = col()
         .key("notes-view")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(header)
-        .child(
-            col()
-                .key("notes-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(
-                    col()
-                        .w_full()
-                        .items_center()
-                        .px(48.0)
-                        .pt(34.0)
-                        .pb(72.0)
-                        .child(page),
-                ),
-        )
+        .child(header);
+    if let Some(bar) = find_bar(s, p) {
+        shell = shell.child(bar);
+    }
+    shell.child(
+        col()
+            .key("notes-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .w_full()
+                    .items_center()
+                    .px(48.0)
+                    .pt(34.0)
+                    .pb(72.0)
+                    .child(page),
+            ),
+    )
 }
 
 fn trash_time(at_ms: i64) -> String {
@@ -1073,8 +1080,12 @@ fn shared_view(s: &State, p: &Palette) -> El {
                         &draft.body.text,
                         p,
                     ))
+                    .text_highlights(edit_find_highlights(s, &draft.body.text, p))
                     .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
                         s.handle_editor_key(ev, tx)
+                    })
+                    .on_input_paste(|s: &mut State, content, _tx| {
+                        s.attach_clipboard_content(content)
                     })
                     .w_full()
                     .min_h(420.0)
@@ -1085,31 +1096,34 @@ fn shared_view(s: &State, p: &Palette) -> El {
         );
     }
 
-    col()
+    let mut shell = col()
         .key("notes-view")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(header)
-        .child(
-            col()
-                .key("notes-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(
-                    col()
-                        .w_full()
-                        .items_center()
-                        .px(48.0)
-                        .pt(34.0)
-                        .pb(72.0)
-                        .child(page_col),
-                ),
-        )
+        .child(header);
+    if let Some(bar) = find_bar(s, p) {
+        shell = shell.child(bar);
+    }
+    shell.child(
+        col()
+            .key("notes-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .w_full()
+                    .items_center()
+                    .px(48.0)
+                    .pt(34.0)
+                    .pb(72.0)
+                    .child(page_col),
+            ),
+    )
 }
 
 fn mode_tabs(preview: bool, p: &Palette) -> El {
@@ -1241,6 +1255,202 @@ fn block_plain_text(block: &Block) -> String {
 }
 
 /// Renders Markdown blocks for Preview mode.
+fn find_highlight_color(active: bool, p: &Palette) -> Color {
+    if active {
+        p.accent.alpha(if p.dark { 0.42 } else { 0.30 })
+    } else {
+        p.accent.alpha(if p.dark { 0.20 } else { 0.14 })
+    }
+}
+
+fn find_bar(s: &State, p: &Palette) -> Option<El> {
+    let find = s.find.as_ref()?;
+    let query_active = !find.query.text.trim().is_empty();
+    let (current, total) = s.find_summary();
+    let count_label = if !query_active {
+        "Find in page".to_string()
+    } else if total == 0 {
+        "No matches".to_string()
+    } else {
+        format!("{current} of {total}")
+    };
+    let count_color = if query_active && total == 0 {
+        p.danger
+    } else {
+        p.text_tertiary
+    };
+    Some(
+        row().w_full().px(48.0).pt(10.0).justify_end().child(
+            row()
+                .key("note-find")
+                .role("search")
+                .label("Find in page")
+                .h(38.0)
+                .px(8.0)
+                .gap(4.0)
+                .center_y()
+                .radius(10.0)
+                .fill(p.panel)
+                .border(1.0, p.border_strong)
+                .shadow(4.0, 12.0, p.shadow)
+                .child(icon(Icon::Search, 14.0, p.text_tertiary))
+                .child(
+                    text_input(&find.query, BODY_MD)
+                        .key("note-find-input")
+                        .label("Find in page")
+                        .placeholder("Find in page", p.text_tertiary)
+                        .color(p.text)
+                        .caret(p.accent, p.accent_soft)
+                        .single_line()
+                        .align_y(Align::Center)
+                        .w(210.0)
+                        .h(30.0)
+                        .px(4.0)
+                        .fill(Color::TRANSPARENT)
+                        .border(0.0, Color::TRANSPARENT)
+                        .on_edit_opt(|s: &mut State| s.find.as_mut().map(|f| &mut f.query))
+                        .on_input_change(|s: &mut State, _tx: &mut Tx| s.find_query_changed())
+                        .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                            rune::Key::Escape => {
+                                s.close_find(tx);
+                                true
+                            }
+                            rune::Key::Enter => {
+                                s.find_next_match(!ev.mods.shift);
+                                true
+                            }
+                            _ => false,
+                        }),
+                )
+                .child(
+                    text(count_label.clone())
+                        .key("note-find-count")
+                        .label(count_label)
+                        .font(CAPTION)
+                        .color(count_color)
+                        .min_w(64.0)
+                        .align(Align::Center),
+                )
+                .child(
+                    icon_button(
+                        "note-find-prev",
+                        "Previous match",
+                        Icon::ChevronUp,
+                        26.0,
+                        14.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.find_next_match(false)),
+                )
+                .child(
+                    icon_button(
+                        "note-find-next",
+                        "Next match",
+                        Icon::ChevronDown,
+                        26.0,
+                        14.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.find_next_match(true)),
+                )
+                .child(
+                    icon_button(
+                        "note-find-close",
+                        "Close find",
+                        Icon::Close,
+                        26.0,
+                        14.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.close_find(tx);
+                        tx.instant();
+                    }),
+                ),
+        ),
+    )
+}
+
+fn edit_find_highlights(s: &State, body: &str, p: &Palette) -> Vec<TextHighlight> {
+    let Some(find) = s.find.as_ref() else {
+        return Vec::new();
+    };
+    if find.query.text.trim().is_empty() {
+        return Vec::new();
+    }
+    let matches = crate::find::find_matches(body, &find.query.text);
+    if matches.is_empty() {
+        return Vec::new();
+    }
+    let current = find.current.min(matches.len() - 1);
+    matches
+        .into_iter()
+        .enumerate()
+        .map(|(index, (start, end))| {
+            let active = index == current;
+            let mut highlight =
+                TextHighlight::new(start..end, find_highlight_color(active, p)).pad(2.0);
+            if active {
+                highlight = highlight.ring(p.accent, 1.0).pad(2.5);
+            }
+            highlight
+        })
+        .collect()
+}
+
+struct FindPaint {
+    query: String,
+    active: usize,
+    seen: usize,
+}
+
+impl FindPaint {
+    fn from_state(s: &State) -> Option<Self> {
+        let find = s.find.as_ref()?;
+        if find.query.text.trim().is_empty() {
+            return None;
+        }
+        let (current, total) = s.find_summary();
+        if total == 0 {
+            return None;
+        }
+        Some(Self {
+            query: find.query.text.trim().to_string(),
+            active: current.saturating_sub(1),
+            seen: 0,
+        })
+    }
+
+    fn paint(&mut self, el: El, rendered: &str, p: &Palette) -> El {
+        let matches = crate::find::find_matches(rendered, &self.query);
+        if matches.is_empty() {
+            return el;
+        }
+        let mut highlights = Vec::with_capacity(matches.len());
+        for (start, end) in matches {
+            let active = self.seen == self.active;
+            let mut highlight =
+                TextHighlight::new(start..end, find_highlight_color(active, p)).pad(2.0);
+            if active {
+                highlight = highlight.ring(p.accent, 1.0).pad(2.5);
+            }
+            highlights.push(highlight);
+            self.seen += 1;
+        }
+        el.text_highlights(highlights)
+    }
+}
+
+fn paint_find(el: El, rendered: &str, find: &mut Option<FindPaint>, p: &Palette) -> El {
+    match find.as_mut() {
+        Some(paint) => paint.paint(el, rendered, p),
+        None => el,
+    }
+}
+
 fn preview(
     s: &State,
     body: &str,
@@ -1248,6 +1458,7 @@ fn preview(
     session: Option<&crate::sharing::CollabSession>,
 ) -> El {
     let blocks = markdown::parse(body);
+    let mut find_paint = FindPaint::from_state(s);
     if blocks.is_empty() {
         return col()
             .key("note-preview")
@@ -1292,8 +1503,8 @@ fn preview(
             Block::Bullet(items) => {
                 let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
-                if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(s, block, p, index).key(key));
+                if item_markers.iter().all(Vec::is_empty) && find_paint.is_none() {
+                    out = out.child(render_block(s, block, p, index, &mut find_paint).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(5.0);
                     for (item_index, item) in items.iter().enumerate() {
@@ -1313,6 +1524,7 @@ fn preview(
                         if !highlights.is_empty() {
                             content = content.text_highlights(highlights);
                         }
+                        content = paint_find(content, &item.text.text, &mut find_paint, p);
                         let mut content = content
                             .grow(1.0)
                             .shrink()
@@ -1342,8 +1554,8 @@ fn preview(
             Block::Numbered(items) => {
                 let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
-                if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(s, block, p, index).key(key));
+                if item_markers.iter().all(Vec::is_empty) && find_paint.is_none() {
+                    out = out.child(render_block(s, block, p, index, &mut find_paint).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(5.0);
                     for (item_index, item) in items.iter().enumerate() {
@@ -1363,6 +1575,7 @@ fn preview(
                         if !highlights.is_empty() {
                             content = content.text_highlights(highlights);
                         }
+                        content = paint_find(content, &item.text.text, &mut find_paint, p);
                         let mut content = content.grow(1.0).shrink().min_w(0.0).copy_prefix(
                             format!("{}{}. ", "  ".repeat(item.depth as usize), item.number),
                         );
@@ -1389,8 +1602,8 @@ fn preview(
             Block::Checklist(items) => {
                 let texts: Vec<String> = items.iter().map(|item| item.text.text.clone()).collect();
                 let item_markers = sharing::body_block_markers(session, &texts, body, p);
-                if item_markers.iter().all(Vec::is_empty) {
-                    out = out.child(render_block(s, block, p, index).key(key));
+                if item_markers.iter().all(Vec::is_empty) && find_paint.is_none() {
+                    out = out.child(render_block(s, block, p, index, &mut find_paint).key(key));
                 } else {
                     let mut list = col().key(key).w_full().gap(6.0);
                     for (item_index, item) in items.iter().enumerate() {
@@ -1415,6 +1628,7 @@ fn preview(
                         if !highlights.is_empty() {
                             content = content.text_highlights(highlights);
                         }
+                        content = paint_find(content, &item.text.text, &mut find_paint, p);
                         let mut content =
                             content.grow(1.0).shrink().min_w(0.0).copy_prefix(format!(
                                 "{}{}",
@@ -1440,7 +1654,7 @@ fn preview(
                 let text = block_plain_text(block);
                 let markers =
                     sharing::body_block_markers(session, std::slice::from_ref(&text), body, p);
-                let rendered = render_block(s, block, p, index);
+                let rendered = render_block(s, block, p, index, &mut find_paint);
                 if markers.first().is_none_or(Vec::is_empty) {
                     out = out.child(rendered.key(key));
                 } else {
@@ -1785,7 +1999,13 @@ pub(crate) fn format_shortcuts_overlay(_s: &State, p: &Palette) -> El {
         )
 }
 
-fn render_block(s: &State, block: &Block, p: &Palette, block_index: usize) -> El {
+fn render_block(
+    s: &State,
+    block: &Block,
+    p: &Palette,
+    block_index: usize,
+    find: &mut Option<FindPaint>,
+) -> El {
     match block {
         Block::Heading { level, text: inl } => {
             let (style, top) = match level {
@@ -1796,9 +2016,13 @@ fn render_block(s: &State, block: &Block, p: &Palette, block_index: usize) -> El
                 5 => (H5, 3.0),
                 _ => (H6, 3.0),
             };
-            inline_el(inl, style, p.text, p).mt(top).copy_breaks(2, 2)
+            paint_find(inline_el(inl, style, p.text, p), &inl.text, find, p)
+                .mt(top)
+                .copy_breaks(2, 2)
         }
-        Block::Paragraph(inl) => inline_el(inl, BODY_EDIT, p.text, p).copy_breaks(2, 2),
+        Block::Paragraph(inl) => {
+            paint_find(inline_el(inl, BODY_EDIT, p.text, p), &inl.text, find, p).copy_breaks(2, 2)
+        }
         Block::Bullet(items) => {
             let mut list = col().w_full().gap(5.0);
             for (item_index, item) in items.iter().enumerate() {
@@ -1891,15 +2115,23 @@ fn render_block(s: &State, block: &Block, p: &Palette, block_index: usize) -> El
             .border_sides([0.0, 0.0, 0.0, 3.0], p.quote_bar)
             .pl(14.0)
             .py(3.0)
-            .child(inline_el(inl, QUOTE_TEXT, p.text_secondary, p).copy_breaks(2, 2)),
+            .child(
+                paint_find(
+                    inline_el(inl, QUOTE_TEXT, p.text_secondary, p),
+                    &inl.text,
+                    find,
+                    p,
+                )
+                .copy_breaks(2, 2),
+            ),
         Block::Code { language, code } => {
-            render_code_block(language.as_deref(), code, block_index, p)
+            render_code_block(language.as_deref(), code, block_index, p, find)
         }
         Block::Table {
             headers,
             rows,
             aligns,
-        } => render_table(headers, rows, aligns, p, block_index),
+        } => render_table(headers, rows, aligns, p, block_index, find),
         Block::Rule => el().w_full().h(1.0).fill(p.border).my(6.0),
         Block::Image { alt, attachment_id } => render_attachment_image(s, alt, attachment_id, p),
     }
@@ -1919,7 +2151,13 @@ fn syntax_color(kind: HighlightKind, p: &Palette) -> Color {
     }
 }
 
-fn render_code_block(language: Option<&str>, code: &str, block_index: usize, p: &Palette) -> El {
+fn render_code_block(
+    language: Option<&str>,
+    code: &str,
+    block_index: usize,
+    p: &Palette,
+    find: &mut Option<FindPaint>,
+) -> El {
     let label = highlight::language_label(language).unwrap_or_else(|| "Code".to_string());
     let highlighted = highlight::highlight(code, language);
     let mut body = col().w_full().gap(0.0).px(14.0).pt(10.0).pb(12.0);
@@ -1957,6 +2195,7 @@ fn render_code_block(language: Option<&str>, code: &str, block_index: usize, p: 
                 .selectable(true)
                 .selection_color(p.accent_soft)
         };
+        let code_el = paint_find(code_el, line, find, p);
         let line_number = text(format!("{:>2}", line_index + 1))
             .font(MONO_SMALL)
             .color(p.text_tertiary)
@@ -2034,11 +2273,12 @@ fn table_row(
     cells: &[Inline],
     columns: usize,
     aligns: &[TableAlign],
-    header: bool,
     row_index: usize,
     p: &Palette,
     block_index: usize,
+    find: &mut Option<FindPaint>,
 ) -> El {
+    let header = row_index == 0;
     let mut output = row()
         .key(format!("table-{block_index}-row-{row_index}"))
         .role("row")
@@ -2056,7 +2296,7 @@ fn table_row(
             } else {
                 BODY_MD
             };
-            inline_el(inline, style, p.text, p)
+            paint_find(inline_el(inline, style, p.text, p), &inline.text, find, p)
         } else {
             text(" ").font(BODY_MD).color(p.text)
         };
@@ -2083,6 +2323,7 @@ fn render_table(
     aligns: &[TableAlign],
     p: &Palette,
     block_index: usize,
+    find: &mut Option<FindPaint>,
 ) -> El {
     let columns = headers
         .len()
@@ -2101,20 +2342,20 @@ fn render_table(
             headers,
             columns,
             &normalized_aligns,
-            true,
             0,
             p,
             block_index,
+            find,
         ));
     for (row_index, cells) in rows.iter().enumerate() {
         table = table.child(table_row(
             cells,
             columns,
             &normalized_aligns,
-            false,
             row_index + 1,
             p,
             block_index,
+            find,
         ));
     }
     table

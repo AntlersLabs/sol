@@ -196,6 +196,20 @@ pub fn event_occurrences(
         range_start_ms,
         range_end_ms,
     )
+    .into_iter()
+    .filter(|occ| !event.excluded_ms.contains(&occ.start_ms))
+    .collect()
+}
+
+/// Returns the occurrence of `event` starting exactly at `occurrence_ms`, if present.
+pub fn event_occurrence_at(event: &CalendarEvent, occurrence_ms: i64) -> Option<Occurrence> {
+    event_occurrences(
+        event,
+        occurrence_ms.saturating_sub(1),
+        occurrence_ms.saturating_add(1),
+    )
+    .into_iter()
+    .find(|occ| occ.start_ms == occurrence_ms)
 }
 
 /// All scheduled occurrences of an enabled alarm in the range.
@@ -657,6 +671,7 @@ fn parse_ics_event(block: &[(String, String, String)], now_ms: i64) -> Option<Ca
         created_ms: now_ms,
         updated_ms: now_ms,
         reminded_for_ms: None,
+        excluded_ms: Vec::new(),
     })
 }
 
@@ -800,6 +815,7 @@ mod tests {
             created_ms: 0,
             updated_ms: 0,
             reminded_for_ms: None,
+            excluded_ms: Vec::new(),
         }
     }
 

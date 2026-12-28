@@ -380,6 +380,8 @@ struct CalendarEventPayload {
     updated_ms: i64,
     #[serde(default)]
     reminded_for_ms: Option<i64>,
+    #[serde(default)]
+    excluded_ms: Vec<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -873,6 +875,7 @@ fn snapshot_records(store: &Store, ws: &WorkspaceSync) -> BTreeMap<String, Value
                     created_ms: event.created_ms,
                     updated_ms: event.updated_ms,
                     reminded_for_ms: event.reminded_for_ms,
+                    excluded_ms: event.excluded_ms.clone(),
                 }),
             );
         }
@@ -1311,6 +1314,7 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                 event.created_ms = payload.created_ms;
                 event.updated_ms = payload.updated_ms;
                 event.reminded_for_ms = payload.reminded_for_ms;
+                event.excluded_ms = payload.excluded_ms;
             } else {
                 store.events.push(CalendarEvent {
                     id: local_id,
@@ -1326,6 +1330,7 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                     created_ms: payload.created_ms,
                     updated_ms: payload.updated_ms,
                     reminded_for_ms: payload.reminded_for_ms,
+                    excluded_ms: payload.excluded_ms,
                 });
             }
             true
@@ -3569,6 +3574,7 @@ mod recurrence_sync_tests {
             created_ms: 100,
             updated_ms: 200,
             reminded_for_ms: None,
+            excluded_ms: vec![1_000],
         });
         let plan = prepare_sync(&store, &mut ws, 1_000);
         let pushed = plan
@@ -3579,6 +3585,7 @@ mod recurrence_sync_tests {
         assert!(!pushed.deleted);
         assert_eq!(pushed.data.as_ref().unwrap()["title"], "Design review");
         assert_eq!(pushed.data.as_ref().unwrap()["repeat"], "weekly");
+        assert_eq!(pushed.data.as_ref().unwrap()["excluded_ms"][0], 1_000);
         let remote = pushed.id.clone();
         assert_eq!(
             mapped_remote_id(&ws, SyncKind::CalendarEvent, id).as_deref(),
@@ -3611,6 +3618,7 @@ mod recurrence_sync_tests {
                     "created_ms": 50,
                     "updated_ms": 60,
                     "reminded_for_ms": null,
+                    "excluded_ms": [20_000],
                 })),
                 deleted_at: None,
                 device_id: "remote-device".into(),
@@ -3641,6 +3649,7 @@ mod recurrence_sync_tests {
         assert_eq!(pulled.repeat, CalendarRepeat::Monthly);
         assert_eq!(pulled.color, CalendarColor::Green);
         assert_eq!(pulled.reminder_offset_min, Some(30));
+        assert_eq!(pulled.excluded_ms, vec![20_000]);
         assert_eq!(
             mapped_remote_id(&ws, SyncKind::CalendarEvent, pulled.id).as_deref(),
             Some(remote_id)

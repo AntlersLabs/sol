@@ -2042,3 +2042,45 @@ used for live presence.
   `Sol-0.6.9-Windows-x64-Setup.exe`, `Sol-0.6.9-Windows-x64.exe`, `Sol-0.6.9-Windows-x64.zip`).
   Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
   and the live site reports `softwareVersion` `0.6.9`.
+
+## 53. UX top picks (December 28, 2026; unreleased, version stays v0.6.9)
+
+- [x] **Command palette (Ctrl/Cmd+K):** new `palette.rs` + overlay with actions (Quick capture,
+  new page/to-do/event/alarm, go to sections, Settings/Account, toggle theme, What's New) and live
+  filtering across pages, to-dos, events and alarms; Up/Down/Enter/Esc keyboard navigation, modal
+  focus trap, result kinds and calm Sol styling; `command-palette` snapshot/tree scene.
+- [x] **Quick Capture:** `quick_capture.rs` natural date/time parser (today/tomorrow/tonight,
+  weekdays, month names, ISO dates, in N days/weeks, 24-hour and am/pm times) + capture overlay
+  with Note / To-do / Event tabs, live parsed preview and inline errors; saves notes, to-dos and
+  timed/all-day events. Opens from **Ctrl/Cmd+Shift+Space** or tray **Quick capture…** (processed
+  on the next poll even while hidden/settings are open; rendered above other dialogs).
+  `quick-capture` snapshot/tree scene and parser/headless/tray tests.
+- [x] **Clipboard image/file paste:** Edit body `on_input_paste` routes files and PNG images
+  through the existing 2 MB attachment pipeline (local and shared editable pages), keeping the
+  snippet insertion/caret behavior and falling back to normal text paste; end-to-end headless
+  test pastes a file + PNG together and verifies snippets, metadata and plain-text paste.
+- [x] **Undo toasts:** `toast_undo` + inline **Undo** button on delete to-do, clear completed,
+  delete alarm/group, calendar event delete/save/move and repeat-occurrence splits; undo slices
+  now include `CalendarEvent` so event deletes/moves/exclusions restore precisely. Added
+  `undo-toast` scene and todo/event undo tests.
+- [x] **Richer global search + in-page find:** sidebar search keeps page results (title/body)
+  and adds grouped to-do, event and alarm hits with icons/captions and click-to-open; header/
+  placeholder updated, Esc clears. In-page find (**Ctrl/Cmd+F**) adds a compact bar with live
+  `N of M` count, Enter/Shift+Enter and prev/next buttons, matches highlighted in Preview
+  (paragraphs, headings, quotes, lists, code lines and table cells) and Edit body highlights +
+  active TextEdit selection, plus mode-switch sync and per-page reset; `note-find` and
+  `search` scenes and headless tests.
+- [x] **Calendar drag-and-drop + repeat scope:** Month day cells (and Upcoming day groups)
+  accept personal event drags with source dimming and accent target highlight; timed events keep
+  local wall time, all-day events keep length, cross-day drops toast with Undo. Repeating event
+  save/delete/drag prompts **This occurrence / All events / Cancel**: This occurrence adds the
+  occurrence start to synced `excluded_ms` and creates/updates a standalone event (or hides a
+  dropped occurrence); All events updates/moves the series and shifts exclusions. Added
+  `CalendarEvent.excluded_ms` to model/sync payloads and backend validation (max 512), with
+  local sync round-trip coverage. `calendar-drag` / `calendar-scope` scenes and full headless
+  drag + scope edit/move/delete/undo test.
+- [x] **Verification & docs:** Sol `scripts/verify.sh` green — fmt, clippy, **167 unit + 53
+  integration = 220 tests**, **63 scene snapshots + 4 scripted flows = 67 PNGs**, **2117 tree
+  assertions across 51 scenes**, SEO checks; new screenshots visually inspected. Backend
+  `cargo fmt --check`, clippy and tests clean (41 tests including excluded_ms validation). README/SYNC/PLAN
+  updated. No version bump, release-note entry, tag, push or release.

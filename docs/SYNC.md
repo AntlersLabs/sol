@@ -138,9 +138,14 @@ Sol has a native local-first **Calendar** section (sidebar, Ctrl/Cmd+3) with **M
 **Upcoming** views (Agenda renamed to Upcoming). It stores personal `CalendarEvent` records in
 `store.json` and syncs them as the `calendar_event` kind through the same LWW pipeline and
 tombstones as every other record. Events support title, notes, location, start/end times,
-all-day/multi-day ranges, five palette tints, repeat (none/daily/weekly/monthly/yearly) and one
-reminder offset (at start, 5/10/15/30 min, 1 hour, 1 day). Date buttons open a month date picker;
-the editor validates title, times, end-after-start and field sizes.
+all-day/multi-day ranges, five palette tints, repeat (none/daily/weekly/monthly/yearly), one
+reminder offset (at start, 5/10/15/30 min, 1 hour, 1 day) and per-occurrence exclusions
+(`excluded_ms`). Date buttons open a month date picker; the editor validates title, times,
+end-after-start and field sizes. Personal event chips/rows can be dragged to another day in Month
+or Upcoming; repeating events prompt **This occurrence / All events** for save, delete and drag.
+*This occurrence* splits the occurrence into a standalone non-repeating event (or excludes it from
+the series) and stores its start timestamp in `excluded_ms` (capped at 512 entries by the backend
+sync validator); *All events* updates the series and shifts existing exclusions with it.
 
 - **Month grid:** Monday-first; up to three entries per day (events and shared events first, then
   dated to-dos, then alarms) with a +N more button and a day overlay. Clicking a day number opens
@@ -195,6 +200,8 @@ never leave the device) and a kind: `note`, `todo`, `alarm`, `calendar_event`, `
 - To-dos: title, done, priority, created/completed times, group id, list position.
 - Alarms: label, hour/minute, priority, weekly repeat mask, once/start date, enabled, snooze
   instant, created time, group id, list position.
+- Calendar events: title, notes, location, start/end times, all-day flag, repeat, reminder offset,
+  color, last reminded occurrence, and `excluded_ms` occurrence start timestamps.
 - Groups: name, collapsed, created time, list position.
 - Settings: theme, alarm volume, muted, open-at-startup, keep-alarms-running-when-closed, to-do
   sort mode.
@@ -419,17 +426,21 @@ the container filesystem.
   (`shared-readonly`), the Who's here popover (`shared-people`) and shared Edit mode (`shared-edit`)
   plus the compact Edit toolbar and its Formatting shortcuts sheet (`format-shortcuts`), and the
   native calendar Month (`calendar-dark`), Upcoming (`calendar-upcoming-dark`), light
-  (`calendar-light`) and event editor (`calendar-editor`); it checks 1966 tree assertions
-  across 44 scenes (56 scene snapshots + 4 flows = 60 PNGs). New scenes:
-  `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `trash`, `history`,
+  (`calendar-light`), event editor (`calendar-editor`), drag highlight (`calendar-drag`), repeat
+  scope (`calendar-scope`), command palette (`command-palette`), Quick Capture (`quick-capture`),
+  in-page find (`note-find`), global sidebar search (`search`) and Undo toast (`undo-toast`); it
+  checks 2117 tree assertions across 51 scenes (63 scene snapshots + 4 flows = 67 PNGs). New scenes:
+  `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `calendar-drag`,
+  `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `trash`, `history`,
   `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `markdown`,
   `markdown-light` (tables, nested lists, strikethrough and highlighted code) and `update-ready`
   (quiet automatic-update ready banner).
 - Calendar coverage also includes `src/calendar.rs` unit tests (occurrence expansion, month-end
   clamping, multi-day all-day, alarm aggregation, reminders, ICS round-trip/error), the
-  `calendar_event` sync mapping/apply unit test and `tests/calendar.rs` headless integration tests
-  (Month/Upcoming, day plus/overlay, validation, date picker, repeats/tints, ICS, reminders and the
-  read-only shared-event viewer/share dialog).
+  `calendar_event` sync mapping/apply unit test (including `excluded_ms`) and `tests/calendar.rs`
+  headless integration tests (Month/Upcoming, day plus/overlay, validation, date picker,
+  repeats/tints, drag/drop and repeat scope edit/move/delete, ICS, reminders and the read-only
+  shared-event viewer/share dialog).
 - A one-off local compatibility run started the real Laravel for Rust backend (PostgreSQL 18 +
   local Ocean stub), completed Ocean sign-in/PKCE through Sol's `sync` client functions, uploaded,
   edited, pulled across two simulated devices (including group mappings, alarm deletion, list order

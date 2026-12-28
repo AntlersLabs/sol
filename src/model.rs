@@ -475,6 +475,9 @@ pub struct CalendarEvent {
     /// Most recent occurrence start already announced (prevents repeat notifications).
     #[serde(default)]
     pub reminded_for_ms: Option<i64>,
+    /// Individual occurrence start instants excluded from a repeating series (This occurrence).
+    #[serde(default)]
+    pub excluded_ms: Vec<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

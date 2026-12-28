@@ -3,10 +3,12 @@
 pub mod account;
 pub mod alarms;
 pub mod calendar;
+pub mod capture;
 pub mod comments;
 pub mod groups;
 pub mod history;
 pub mod notes;
+pub mod palette;
 pub mod releases;
 pub mod sharing;
 pub mod todos;
@@ -101,32 +103,42 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
     }
 
     if let Some((message, _)) = &s.toast {
-        root = root.child(
-            row()
-                .key("toast")
-                .role("status")
-                .pin(None, None, Some(24.0), Some(24.0))
-                .px(14.0)
-                .py(9.0)
-                .gap(8.0)
-                .center_y()
-                .radius(9.0)
-                .fill(p.panel)
-                .border(1.0, p.border_strong)
-                .shadow(6.0, 18.0, p.shadow)
-                .transition(
-                    Transition::offset(0.0, 14.0)
-                        .combined(Transition::scale(0.96))
-                        .combined(Transition::opacity()),
-                )
-                .transition_motion(
-                    Curve::tween(0.22, Easing::EASE_OUT),
-                    Curve::tween(0.14, Easing::EASE_IN),
-                )
-                .enter_in_instant()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent))
-                .child(text(message.clone()).font(LABEL).color(p.text)),
-        );
+        let mut toast = row()
+            .key("toast")
+            .role("status")
+            .pin(None, None, Some(24.0), Some(24.0))
+            .px(14.0)
+            .py(9.0)
+            .gap(8.0)
+            .center_y()
+            .radius(9.0)
+            .fill(p.panel)
+            .border(1.0, p.border_strong)
+            .shadow(6.0, 18.0, p.shadow)
+            .transition(
+                Transition::offset(0.0, 14.0)
+                    .combined(Transition::scale(0.96))
+                    .combined(Transition::opacity()),
+            )
+            .transition_motion(
+                Curve::tween(0.22, Easing::EASE_OUT),
+                Curve::tween(0.14, Easing::EASE_IN),
+            )
+            .enter_in_instant()
+            .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent))
+            .child(text(message.clone()).font(LABEL).color(p.text));
+        if s.toast_undo {
+            toast = toast.child(
+                ghost_button("toast-undo", "Undo", None, p.accent, &p)
+                    .h(26.0)
+                    .px(8.0)
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.undo_action();
+                        tx.instant();
+                    }),
+            );
+        }
+        root = root.child(toast);
     }
 
     if s.shared.people_open && s.active_collab_session().is_some() {
@@ -170,6 +182,9 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
             root = root.child(calendar::date_picker_overlay(s, &p));
         }
     }
+    if s.calendar.scope_prompt.is_some() {
+        root = root.child(calendar::scope_prompt_overlay(s, &p));
+    }
     if s.calendar.day_date.is_some() {
         root = root.child(calendar::day_overlay(s, &p));
     }
@@ -196,6 +211,13 @@ pub fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
     }
     if s.todo_schedule.is_some() {
         root = root.child(todos::todo_schedule_overlay(s, &p));
+    }
+    // Global quick surfaces stay above page-level dialogs so tray capture always works.
+    if s.command_palette.is_some() {
+        root = root.child(palette::overlay(s, &p));
+    }
+    if s.quick_capture.is_some() {
+        root = root.child(capture::overlay(s, &p));
     }
     if let Some(ring) = &s.ring {
         root = root.child(alarms::ring_overlay(s, ring, &p));
@@ -244,7 +266,7 @@ fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {
         .child(brand(s, p))
         .child(nav)
         .child(divider_wrap(p))
-        .child(pages_header(p))
+        .child(pages_header(s, p))
         .child(search_box(s, p))
         .child(pages_list(s, p));
     // A visible Update button whenever a newer GitHub release is known (available, downloading
@@ -600,14 +622,15 @@ fn divider_wrap(p: &Palette) -> El {
     row().w_full().px(14.0).py(8.0).child(divider(p))
 }
 
-fn pages_header(p: &Palette) -> El {
+fn pages_header(s: &State, p: &Palette) -> El {
+    let searching = !s.note_search.text.trim().is_empty();
     row()
         .w_full()
         .px(16.0)
         .pb(6.0)
         .center_y()
         .justify_between()
-        .child(section_label("Pages", p))
+        .child(section_label(if searching { "Search" } else { "Pages" }, p))
         .child(
             row()
                 .gap(2.0)
@@ -644,8 +667,8 @@ fn search_box(s: &State, p: &Palette) -> El {
     row().w_full().px(8.0).pb(8.0).child(
         text_input(&s.note_search, BODY_MD)
             .key("note-search")
-            .label("Search pages")
-            .placeholder("Search pages", p.text_tertiary)
+            .label("Search notes, to-dos, events and alarms")
+            .placeholder("Search everything", p.text_tertiary)
             .color(p.text)
             .caret(p.accent, p.accent_soft)
             .single_line()
@@ -661,7 +684,15 @@ fn search_box(s: &State, p: &Palette) -> El {
             })
             .border(1.0, p.border)
             .focus_border(p.accent)
-            .on_edit(|s: &mut State| &mut s.note_search),
+            .on_edit(|s: &mut State| &mut s.note_search)
+            .on_input_key(|s: &mut State, ev: &rune::KeyEvent, _tx: &mut Tx| {
+                if ev.key == rune::Key::Escape && !s.note_search.text.is_empty() {
+                    s.note_search.replace_text("");
+                    true
+                } else {
+                    false
+                }
+            }),
     )
 }
 
@@ -1099,24 +1130,124 @@ fn group_block(s: &State, group: &crate::model::PageGroup, p: &Palette) -> El {
     block
 }
 
+fn search_section_label(label: &str, key: &str, p: &Palette) -> El {
+    row()
+        .key(format!("search-section-{key}"))
+        .w_full()
+        .px(9.0)
+        .pt(9.0)
+        .pb(2.0)
+        .child(
+            text(label.to_uppercase())
+                .font(SECTION)
+                .color(p.text_tertiary),
+        )
+}
+
+fn search_hit_row(hit: &crate::search::SearchHit, p: &Palette) -> El {
+    use crate::search::SearchHitKind;
+    let kind = hit.kind.clone();
+    row()
+        .key(hit.key.clone())
+        .role("button")
+        .label(format!("{}: {}", hit.kind_label, hit.title))
+        .description(hit.description.clone())
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(30.0)
+        .px(9.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .hover_fill(p.subtle)
+        .press_fill(p.panel_press)
+        .on_press(move |s: &mut State, tx: &mut Tx| match kind {
+            SearchHitKind::Todo(id) => {
+                let done = s.store.todo(id).is_some_and(|todo| todo.done);
+                s.set_section(Section::Todos);
+                s.todo_filter = if done {
+                    crate::model::TodoFilter::Completed
+                } else {
+                    crate::model::TodoFilter::Active
+                };
+                s.begin_todo_edit(id, tx);
+            }
+            SearchHitKind::Event(id) => {
+                s.set_section(Section::Calendar);
+                if let Some(event) = s.store.event(id).cloned() {
+                    let date = crate::model::local_date_of(event.start_ms);
+                    s.calendar.year = chrono::Datelike::year(&date);
+                    s.calendar.month = chrono::Datelike::month(&date);
+                    s.calendar.selected_date = date;
+                }
+                s.open_edit_event(id, tx);
+            }
+            SearchHitKind::Alarm(id) => {
+                s.set_section(Section::Alarms);
+                s.open_edit_alarm(id);
+            }
+        })
+        .child(icon(hit.icon, 14.0, p.text_tertiary))
+        .child(
+            text(hit.title.clone())
+                .font(SIDEBAR)
+                .color(p.text_secondary)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            text(hit.caption.clone())
+                .font(CAPTION)
+                .color(p.text_tertiary),
+        )
+}
+
 fn pages_list(s: &State, p: &Palette) -> El {
     let searching = !s.note_search.text.trim().is_empty();
     let mut list = col().w_full().gap(1.0);
     if searching {
-        // Search stays flat across all groups (including collapsed ones).
+        // Search stays flat across all groups (including collapsed ones) and includes matching
+        // to-dos, events and alarms so the sidebar search works across Sol.
         let notes = s.visible_notes();
-        if notes.is_empty() {
+        let hits = crate::search::search_hits(s);
+        if notes.is_empty() && hits.is_empty() {
             list = list.child(
-                col().px(10.0).py(14.0).child(
-                    text("No pages match your search.")
-                        .font(CAPTION)
-                        .color(p.text_tertiary)
-                        .wrap(),
-                ),
+                col()
+                    .px(10.0)
+                    .py(14.0)
+                    .gap(3.0)
+                    .child(text("No matches").font(LABEL).color(p.text_secondary))
+                    .child(
+                        text("Try a page, to-do, event or alarm name.")
+                            .font(CAPTION)
+                            .color(p.text_tertiary)
+                            .wrap(),
+                    ),
             );
         } else {
-            for note in notes {
-                list = list.child(page_row(s, note, p, false, false));
+            if !notes.is_empty() {
+                if !hits.is_empty() {
+                    list = list.child(search_section_label("Pages", "pages", p));
+                }
+                for note in notes {
+                    list = list.child(page_row(s, note, p, false, false));
+                }
+            }
+            let mut last_kind: Option<&'static str> = None;
+            for hit in hits {
+                if last_kind != Some(hit.kind_label) {
+                    let (label, key) = match hit.kind_label {
+                        "To-do" => ("To-dos", "todos"),
+                        "Event" => ("Events", "events"),
+                        _ => ("Alarms", "alarms"),
+                    };
+                    list = list.child(search_section_label(label, key, p));
+                    last_kind = Some(hit.kind_label);
+                }
+                list = list.child(search_hit_row(&hit, p));
             }
         }
     } else {

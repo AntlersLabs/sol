@@ -269,6 +269,10 @@ fn calendar_month_upcoming_views_create_edit_delete_and_dated_items() {
     rt.frame(DT);
     rt.click("event-delete");
     rt.frame(DT);
+    assert!(rt.find("event-scope").is_some());
+    assert!(rt.state.store.event(event.id).is_some());
+    rt.click("event-scope-all");
+    rt.frame(DT);
     assert!(rt.state.store.event(event.id).is_none());
 
     // Create from a day cell plus button, then Upcoming view.
@@ -349,6 +353,7 @@ fn calendar_ics_roundtrip_and_reminders_fire_once() {
         created_ms: now,
         updated_ms: now,
         reminded_for_ms: None,
+        excluded_ms: Vec::new(),
     });
     state.toast = None;
     let mut rt = start(state);
@@ -408,6 +413,7 @@ fn calendar_shared_event_viewer_and_event_share_dialog_are_read_only() {
         created_ms: 1,
         updated_ms: 1,
         reminded_for_ms: None,
+        excluded_ms: Vec::new(),
     });
     state
         .sync
@@ -611,4 +617,320 @@ fn calendar_time_inputs_shape_and_validate_like_alarm_and_todo_fields() {
         .expect("event saved after guarded time entry");
     assert_eq!(event.start_ms, local_ms(2026, 12, 25, 9, 45));
     assert_eq!(event.end_ms, local_ms(2026, 12, 25, 10, 30));
+}
+
+#[test]
+fn calendar_drag_drop_and_repeat_scope_edit_move_delete() {
+    let now = local_ms(2026, 12, 25, 8, 0);
+    let mut state = State::demo_at(now);
+    for alarm in &mut state.store.alarms {
+        alarm.enabled = false;
+    }
+    let dec25 = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+    let dec26 = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+    let dec27 = chrono::NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+    let dec28 = chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+    let dec29 = chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+    let single_start = local_ms(2026, 12, 25, 10, 0);
+    let single_end = local_ms(2026, 12, 25, 11, 0);
+    let single_id = state.store.add_event(CalendarEvent {
+        id: 0,
+        title: "One-off".into(),
+        notes: String::new(),
+        location: String::new(),
+        start_ms: single_start,
+        end_ms: single_end,
+        all_day: false,
+        repeat: CalendarRepeat::None,
+        reminder_offset_min: None,
+        color: CalendarColor::Blue,
+        created_ms: now,
+        updated_ms: now,
+        reminded_for_ms: None,
+        excluded_ms: Vec::new(),
+    });
+    let all_day_start = local_midnight_ms(dec25);
+    let all_day_end = local_midnight_ms(dec26);
+    let all_day_id = state.store.add_event(CalendarEvent {
+        id: 0,
+        title: "Offsite".into(),
+        notes: String::new(),
+        location: String::new(),
+        start_ms: all_day_start,
+        end_ms: all_day_end,
+        all_day: true,
+        repeat: CalendarRepeat::None,
+        reminder_offset_min: None,
+        color: CalendarColor::Green,
+        created_ms: now,
+        updated_ms: now,
+        reminded_for_ms: None,
+        excluded_ms: Vec::new(),
+    });
+    let weekly_start = local_ms(2026, 12, 25, 14, 0);
+    let weekly_end = local_ms(2026, 12, 25, 15, 0);
+    let weekly_id = state.store.add_event(CalendarEvent {
+        id: 0,
+        title: "Weekly sync".into(),
+        notes: String::new(),
+        location: String::new(),
+        start_ms: weekly_start,
+        end_ms: weekly_end,
+        all_day: false,
+        repeat: CalendarRepeat::Weekly,
+        reminder_offset_min: None,
+        color: CalendarColor::Violet,
+        created_ms: now,
+        updated_ms: now,
+        reminded_for_ms: None,
+        excluded_ms: Vec::new(),
+    });
+
+    let mut rt = start(state);
+    rt.frame(DT);
+    rt.click("nav-calendar");
+    rt.frame(DT);
+
+    let drag = |rt: &mut Runtime<State>, from: &str, to: &str| {
+        let (sx, sy) = rt
+            .find(from)
+            .unwrap_or_else(|| panic!("missing drag source {from}"));
+        rt.pointer_down(sx, sy);
+        rt.pointer_move(sx + 14.0, sy + 14.0);
+        rt.frame(DT);
+        assert!(rt.is_app_dragging(), "drag from {from} should start");
+        let (tx, ty) = rt
+            .find(to)
+            .unwrap_or_else(|| panic!("missing drop target {to}"));
+        rt.pointer_move(tx, ty + 16.0);
+        rt.frame(DT);
+        rt.pointer_up(tx, ty + 16.0);
+        rt.frame(DT);
+        for _ in 0..12 {
+            rt.frame(DT);
+        }
+        assert!(!rt.is_app_dragging());
+        assert!(rt.state.calendar.dragging.is_none());
+        assert!(rt.state.calendar.drop_date.is_none());
+    };
+
+    let single_chip = format!("calendar-chip-2026-12-25-event-{single_id}-{single_start}");
+    let all_day_chip = format!("calendar-chip-2026-12-25-event-{all_day_id}-{all_day_start}");
+    let weekly_chip = format!("calendar-chip-2026-12-25-event-{weekly_id}-{weekly_start}");
+
+    // Drag a one-off event two days later: local time is kept and hover highlights the day.
+    let (sx, sy) = rt.find(&single_chip).expect("single chip");
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx + 14.0, sy + 14.0);
+    rt.frame(DT);
+    assert!(rt.is_app_dragging());
+    let (tx, ty) = rt.find("calendar-day-2026-12-27").expect("target day");
+    rt.pointer_move(tx, ty + 16.0);
+    rt.frame(DT);
+    assert_eq!(rt.state.calendar.drop_date, Some(dec27));
+    rt.pointer_up(tx, ty + 16.0);
+    rt.frame(DT);
+    let moved = rt.state.store.event(single_id).cloned().unwrap();
+    assert_eq!(local_date_of(moved.start_ms), dec27);
+    assert_eq!(moved.start_ms, local_ms(2026, 12, 27, 10, 0));
+    assert_eq!(moved.end_ms, local_ms(2026, 12, 27, 11, 0));
+    assert!(rt.find("toast-undo").is_some());
+    rt.click("toast-undo");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.store.event(single_id).unwrap().start_ms,
+        single_start
+    );
+
+    // Drag an all-day event, keeping it all-day.
+    drag(&mut rt, &all_day_chip, "calendar-day-2026-12-28");
+    let moved = rt.state.store.event(all_day_id).cloned().unwrap();
+    assert!(moved.all_day);
+    assert_eq!(local_date_of(moved.start_ms), dec28);
+    assert_eq!(local_date_of(moved.end_ms), dec29);
+
+    // Dragging a repeating occurrence asks for scope; cancel leaves the series alone.
+    drag(&mut rt, &weekly_chip, "calendar-day-2026-12-26");
+    assert!(rt.find("event-scope").is_some());
+    assert_eq!(
+        rt.state.calendar.scope_prompt.map(|prompt| prompt.action),
+        Some(sol::calendar_ui::EventScopeAction::Move)
+    );
+    rt.click("event-scope-cancel");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.store.event(weekly_id).unwrap().excluded_ms,
+        Vec::<i64>::new()
+    );
+    assert_eq!(
+        rt.state
+            .store
+            .events
+            .iter()
+            .filter(|e| e.title == "Weekly sync")
+            .count(),
+        1
+    );
+
+    // Choosing "This occurrence" splits the dragged occurrence into a standalone event.
+    drag(&mut rt, &weekly_chip, "calendar-day-2026-12-26");
+    rt.click("event-scope-occurrence");
+    rt.frame(DT);
+    let series = rt.state.store.event(weekly_id).cloned().unwrap();
+    assert_eq!(series.excluded_ms, vec![weekly_start]);
+    assert_eq!(series.repeat, CalendarRepeat::Weekly);
+    let standalone: Vec<_> = rt
+        .state
+        .store
+        .events
+        .iter()
+        .filter(|event| event.title == "Weekly sync")
+        .collect();
+    assert_eq!(standalone.len(), 2);
+    let moved_once = standalone
+        .iter()
+        .find(|event| event.id != weekly_id)
+        .expect("standalone occurrence event");
+    assert_eq!(moved_once.repeat, CalendarRepeat::None);
+    assert_eq!(moved_once.start_ms, local_ms(2026, 12, 26, 14, 0));
+    assert!(
+        rt.find(&format!(
+            "calendar-chip-2026-12-26-event-{}-{}",
+            moved_once.id, moved_once.start_ms
+        ))
+        .is_some()
+    );
+    // Undo restores the untouched series and removes the split event.
+    rt.click("toast-undo");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state
+            .store
+            .events
+            .iter()
+            .filter(|e| e.title == "Weekly sync")
+            .count(),
+        1
+    );
+    assert!(
+        rt.state
+            .store
+            .event(weekly_id)
+            .unwrap()
+            .excluded_ms
+            .is_empty()
+    );
+
+    // Saving an edit to the series updates every occurrence.
+    rt.click(&weekly_chip);
+    rt.frame(DT);
+    rt.state
+        .calendar
+        .editor
+        .as_mut()
+        .unwrap()
+        .title
+        .replace_text("Weekly sync edited");
+    rt.frame(DT);
+    rt.click("event-save");
+    rt.frame(DT);
+    assert!(rt.find("event-scope").is_some());
+    rt.click("event-scope-all");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.store.event(weekly_id).unwrap().title,
+        "Weekly sync edited"
+    );
+
+    // Saving an edit to one occurrence keeps the series and creates a one-off.
+    let edited_chip = format!("calendar-chip-2026-12-25-event-{weekly_id}-{weekly_start}");
+    rt.click(&edited_chip);
+    rt.frame(DT);
+    rt.state
+        .calendar
+        .editor
+        .as_mut()
+        .unwrap()
+        .title
+        .replace_text("Weekly one-off");
+    rt.frame(DT);
+    rt.click("event-save");
+    rt.frame(DT);
+    rt.click("event-scope-occurrence");
+    rt.frame(DT);
+    let series = rt.state.store.event(weekly_id).cloned().unwrap();
+    assert_eq!(series.title, "Weekly sync edited");
+    assert_eq!(series.excluded_ms, vec![weekly_start]);
+    let one_off = rt
+        .state
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Weekly one-off")
+        .cloned()
+        .expect("edited occurrence saved standalone");
+    assert_eq!(one_off.repeat, CalendarRepeat::None);
+    assert_eq!(one_off.start_ms, weekly_start);
+
+    // Deleting one occurrence adds an exclusion; undo clears it again.
+    let daily_start = local_ms(2026, 12, 25, 16, 0);
+    let daily_end = local_ms(2026, 12, 25, 16, 30);
+    rt.update(|s, tx| {
+        s.store.add_event(CalendarEvent {
+            id: 0,
+            title: "Daily standup".into(),
+            notes: String::new(),
+            location: String::new(),
+            start_ms: daily_start,
+            end_ms: daily_end,
+            all_day: false,
+            repeat: CalendarRepeat::Daily,
+            reminder_offset_min: None,
+            color: CalendarColor::Amber,
+            created_ms: now,
+            updated_ms: now,
+            reminded_for_ms: None,
+            excluded_ms: Vec::new(),
+        });
+        tx.instant();
+    });
+    rt.frame(DT);
+    let daily_id = rt
+        .state
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Daily standup")
+        .map(|event| event.id)
+        .unwrap();
+    let daily_chip = format!("calendar-chip-2026-12-25-event-{daily_id}-{daily_start}");
+    rt.click(&daily_chip);
+    rt.frame(DT);
+    rt.click("event-delete");
+    rt.frame(DT);
+    assert!(rt.find("event-scope").is_some());
+    rt.click("event-scope-occurrence");
+    rt.frame(DT);
+    let daily = rt.state.store.event(daily_id).cloned().unwrap();
+    assert_eq!(daily.excluded_ms, vec![daily_start]);
+    assert!(rt.find("toast-undo").is_some());
+    rt.click("toast-undo");
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .store
+            .event(daily_id)
+            .unwrap()
+            .excluded_ms
+            .is_empty()
+    );
+
+    // Reopen that occurrence and delete the whole series.
+    rt.click(&daily_chip);
+    rt.frame(DT);
+    rt.click("event-delete");
+    rt.frame(DT);
+    rt.click("event-scope-all");
+    rt.frame(DT);
+    assert!(rt.state.store.event(daily_id).is_none());
 }

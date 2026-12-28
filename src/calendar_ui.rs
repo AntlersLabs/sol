@@ -23,6 +23,49 @@ pub enum EventDateField {
     End,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventScope {
+    Occurrence,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventScopeAction {
+    Save,
+    Delete,
+    Move,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventScopePrompt {
+    pub action: EventScopeAction,
+    pub event_id: u64,
+    pub occurrence_ms: i64,
+    pub target_date: Option<NaiveDate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalendarDrag {
+    pub event_id: u64,
+    pub occurrence_ms: i64,
+}
+
+struct EventDraft {
+    id: Option<u64>,
+    occurrence_ms: Option<i64>,
+    title: String,
+    notes: String,
+    location: String,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+    start_ms: i64,
+    end_ms: i64,
+    all_day: bool,
+    repeat: CalendarRepeat,
+    reminder_offset_min: Option<i32>,
+    color: CalendarColor,
+}
+
 pub struct EventDatePicker {
     pub target: EventDateField,
     pub year: i32,
@@ -43,6 +86,8 @@ pub struct EventEditor {
     pub reminder_offset_min: Option<i32>,
     pub color: CalendarColor,
     pub error: Option<String>,
+    /// Original occurrence being edited when the event repeats (None for new events).
+    pub occurrence_ms: Option<i64>,
 }
 
 pub struct CalendarUi {
@@ -54,6 +99,86 @@ pub struct CalendarUi {
     pub date_picker: Option<EventDatePicker>,
     pub day_date: Option<NaiveDate>,
     pub shared_view: Option<sync::SharedEvent>,
+    pub scope_prompt: Option<EventScopePrompt>,
+    pub dragging: Option<CalendarDrag>,
+    pub drop_date: Option<NaiveDate>,
+}
+
+fn shifted_local_ms(ms: i64, target_date: NaiveDate, time_from_ms: i64) -> i64 {
+    let Some(anchor) = Local.timestamp_millis_opt(time_from_ms).single() else {
+        return ms;
+    };
+    let naive = target_date.and_time(anchor.time());
+    crate::alarm::resolve_local(&Local, naive).unwrap_or(ms)
+}
+
+/// Shifts an event's start and end to another local date, preserving the local wall-clock time
+/// (all-day midnights stay midnights) across DST changes.
+fn shift_event_by_days(event: &CalendarEvent, delta_days: i64) -> (i64, i64) {
+    let start_date = local_date_of(event.start_ms) + chrono::Duration::days(delta_days);
+    let end_date = local_date_of(event.end_ms) + chrono::Duration::days(delta_days);
+    let new_start = shifted_local_ms(event.start_ms, start_date, event.start_ms);
+    let new_end = shifted_local_ms(event.end_ms, end_date, event.end_ms);
+    if new_end > new_start {
+        (new_start, new_end)
+    } else {
+        (new_start, new_end.max(new_start + 1))
+    }
+}
+
+fn shifted_exclusions(event: &CalendarEvent, new_start: i64, all_day: bool) -> Vec<i64> {
+    if event.excluded_ms.is_empty() {
+        return Vec::new();
+    }
+    if all_day {
+        let old_start_date = local_date_of(event.start_ms);
+        let new_start_date = local_date_of(new_start);
+        let delta_days = (new_start_date - old_start_date).num_days();
+        if delta_days == 0 {
+            return event.excluded_ms.clone();
+        }
+        event
+            .excluded_ms
+            .iter()
+            .map(|&ms| {
+                shifted_local_ms(
+                    ms,
+                    local_date_of(ms) + chrono::Duration::days(delta_days),
+                    ms,
+                )
+            })
+            .collect()
+    } else {
+        let delta_ms = new_start.saturating_sub(event.start_ms);
+        if delta_ms == 0 {
+            return event.excluded_ms.clone();
+        }
+        event
+            .excluded_ms
+            .iter()
+            .map(|ms| ms.saturating_add(delta_ms))
+            .collect()
+    }
+}
+
+fn shift_occurrence_to_date(
+    occurrence: &calendar::Occurrence,
+    target_date: NaiveDate,
+) -> (i64, i64) {
+    let start_date = local_date_of(occurrence.start_ms);
+    let end_date = local_date_of(occurrence.end_ms);
+    let delta_days = (target_date - start_date).num_days();
+    let new_start = shifted_local_ms(occurrence.start_ms, target_date, occurrence.start_ms);
+    let new_end = shifted_local_ms(
+        occurrence.end_ms,
+        end_date + chrono::Duration::days(delta_days),
+        occurrence.end_ms,
+    );
+    if new_end > new_start {
+        (new_start, new_end)
+    } else {
+        (new_start, new_end.max(new_start + 1))
+    }
 }
 
 impl CalendarUi {
@@ -68,6 +193,9 @@ impl CalendarUi {
             date_picker: None,
             day_date: None,
             shared_view: None,
+            scope_prompt: None,
+            dragging: None,
+            drop_date: None,
         }
     }
 }
@@ -121,8 +249,10 @@ impl State {
             reminder_offset_min: Some(10),
             color: CalendarColor::Blue,
             error: None,
+            occurrence_ms: None,
         });
         self.calendar.date_picker = None;
+        self.calendar.scope_prompt = None;
         self.calendar.shared_view = None;
         self.settings_open = false;
         self.account_open = false;
@@ -138,23 +268,43 @@ impl State {
         }
     }
 
+    /// Opens the editor for one specific occurrence of a repeating event.
+    pub fn open_edit_event_occurrence(&mut self, id: u64, occurrence_ms: i64, tx: &mut Tx) {
+        if self.show_edit_event_at(id, Some(occurrence_ms)) {
+            tx.focus("event-title", true);
+        }
+    }
+
     /// Populates the event editor without moving focus (used by headless scenes/tests).
     pub fn show_edit_event(&mut self, id: u64) -> bool {
+        self.show_edit_event_at(id, None)
+    }
+
+    pub fn show_edit_event_at(&mut self, id: u64, occurrence_ms: Option<i64>) -> bool {
         let Some(event) = self.store.event(id).cloned() else {
             return false;
         };
-        let start_date = local_date_of(event.start_ms);
-        let end_date = if event.all_day {
-            local_date_of(event.end_ms.saturating_sub(1).max(event.start_ms))
+        let occ_ms = occurrence_ms.unwrap_or(event.start_ms);
+        let occurrence =
+            calendar::event_occurrence_at(&event, occ_ms).unwrap_or(calendar::Occurrence {
+                start_ms: event.start_ms,
+                end_ms: event.end_ms,
+                all_day: event.all_day,
+                series_start_ms: event.start_ms,
+            });
+        let all_day = event.all_day;
+        let start_date = local_date_of(occurrence.start_ms);
+        let end_date = if all_day {
+            local_date_of(occurrence.end_ms.saturating_sub(1).max(occurrence.start_ms))
         } else {
-            local_date_of(event.end_ms)
+            local_date_of(occurrence.end_ms)
         };
-        let (start_time, end_time) = if event.all_day {
+        let (start_time, end_time) = if all_day {
             ("09:00".to_string(), "10:00".to_string())
         } else {
             (
-                local_time_text(event.start_ms),
-                local_time_text(event.end_ms),
+                local_time_text(occurrence.start_ms),
+                local_time_text(occurrence.end_ms),
             )
         };
         self.calendar.year = start_date.year();
@@ -162,6 +312,7 @@ impl State {
         self.calendar.selected_date = start_date;
         self.calendar.day_date = None;
         self.calendar.shared_view = None;
+        self.calendar.scope_prompt = None;
         self.calendar.editor = Some(EventEditor {
             id: Some(id),
             title: TextEdit::new(event.title),
@@ -171,11 +322,12 @@ impl State {
             end_date,
             start_time: TextEdit::new(start_time),
             end_time: TextEdit::new(end_time),
-            all_day: event.all_day,
+            all_day,
             repeat: event.repeat,
             reminder_offset_min: event.reminder_offset_min,
             color: event.color,
             error: None,
+            occurrence_ms: (event.repeat != CalendarRepeat::None).then_some(occ_ms),
         });
         self.calendar.date_picker = None;
         self.settings_open = false;
@@ -189,6 +341,7 @@ impl State {
     pub fn close_event_editor(&mut self) {
         self.calendar.editor = None;
         self.calendar.date_picker = None;
+        self.calendar.scope_prompt = None;
     }
 
     pub fn toggle_event_all_day(&mut self) {
@@ -295,16 +448,13 @@ impl State {
         }
     }
 
-    pub fn save_event_editor(&mut self, tx: &mut Tx) -> bool {
-        let now = self.now_ms();
-        let Some(editor) = self.calendar.editor.as_mut() else {
-            return false;
-        };
+    fn validate_event_editor(&mut self, tx: &mut Tx) -> Option<EventDraft> {
+        let editor = self.calendar.editor.as_mut()?;
         let title = editor.title.text.trim().to_string();
         if title.is_empty() {
             editor.error = Some("Give this event a title.".into());
             tx.focus("event-title", false);
-            return false;
+            return None;
         }
         let start_date = editor.start_date;
         let end_date = editor.end_date;
@@ -317,7 +467,7 @@ impl State {
         let (start_ms, end_ms) = if all_day {
             if end_date < start_date {
                 editor.error = Some("End date must be on or after the start date.".into());
-                return false;
+                return None;
             }
             (
                 local_midnight_ms(start_date),
@@ -326,99 +476,249 @@ impl State {
         } else {
             let Some((sh, sm)) = parse_time_hm(&editor.start_time.text) else {
                 editor.error = Some("Enter a start time between 00:00 and 23:59.".into());
-                return false;
+                return None;
             };
             let Some((eh, em)) = parse_time_hm(&editor.end_time.text) else {
                 editor.error = Some("Enter an end time between 00:00 and 23:59.".into());
-                return false;
+                return None;
             };
             let start_ms = local_datetime_ms(start_date, sh, sm);
             let end_ms = local_datetime_ms(end_date, eh, em);
             if end_ms <= start_ms {
                 editor.error = Some("End must be after start.".into());
-                return false;
+                return None;
             }
             if end_ms.saturating_sub(start_ms) > 3660 * 24 * 60 * 60 * 1000 {
                 editor.error = Some("That event is too long.".into());
-                return false;
+                return None;
             }
             (start_ms, end_ms)
         };
         if title.len() > 2000 {
             editor.error = Some("Title is too long.".into());
-            return false;
+            return None;
         }
         if notes.len() > 20 * 1024 {
             editor.error = Some("Notes are too long — keep them under 20 KB.".into());
-            return false;
+            return None;
         }
         if location.len() > 500 {
             editor.error = Some("Location is too long.".into());
+            return None;
+        }
+        Some(EventDraft {
+            id: editor.id,
+            occurrence_ms: editor.occurrence_ms,
+            title,
+            notes,
+            location,
+            start_date,
+            end_date,
+            start_ms,
+            end_ms,
+            all_day,
+            repeat,
+            reminder_offset_min,
+            color,
+        })
+    }
+
+    fn create_event_from_draft(&mut self, draft: EventDraft) {
+        let now = self.now_ms();
+        let start_date = draft.start_date;
+        let before = self.begin_change();
+        self.store.add_event(CalendarEvent {
+            id: 0,
+            title: draft.title,
+            notes: draft.notes,
+            location: draft.location,
+            start_ms: draft.start_ms,
+            end_ms: draft.end_ms,
+            all_day: draft.all_day,
+            repeat: draft.repeat,
+            reminder_offset_min: draft.reminder_offset_min,
+            color: draft.color,
+            created_ms: now,
+            updated_ms: now,
+            reminded_for_ms: None,
+            excluded_ms: Vec::new(),
+        });
+        self.commit_change("new event", before);
+        self.calendar.editor = None;
+        self.calendar.date_picker = None;
+        self.calendar.scope_prompt = None;
+        self.calendar.selected_date = start_date;
+        self.calendar.year = start_date.year();
+        self.calendar.month = start_date.month();
+        self.touch();
+        self.nudge_sync();
+        self.toast("Event added");
+    }
+
+    fn apply_save_event(&mut self, id: u64, draft: EventDraft, scope: EventScope) {
+        let Some(existing) = self.store.event(id).cloned() else {
+            return;
+        };
+        let now = self.now_ms();
+        let repeats = existing.repeat != CalendarRepeat::None;
+        let before = self.begin_change();
+        if repeats && scope == EventScope::Occurrence {
+            let occurrence_ms = draft.occurrence_ms.unwrap_or(existing.start_ms);
+            if let Some(event) = self.store.event_mut(id) {
+                if !event.excluded_ms.contains(&occurrence_ms) {
+                    event.excluded_ms.push(occurrence_ms);
+                    event.excluded_ms.sort_unstable();
+                }
+                event.updated_ms = now;
+            }
+            self.store.add_event(CalendarEvent {
+                id: 0,
+                title: draft.title,
+                notes: draft.notes,
+                location: draft.location,
+                start_ms: draft.start_ms,
+                end_ms: draft.end_ms,
+                all_day: draft.all_day,
+                repeat: CalendarRepeat::None,
+                reminder_offset_min: draft.reminder_offset_min,
+                color: draft.color,
+                created_ms: now,
+                updated_ms: now,
+                reminded_for_ms: None,
+                excluded_ms: Vec::new(),
+            });
+            self.commit_change("edit occurrence", before);
+            self.calendar.editor = None;
+            self.calendar.date_picker = None;
+            self.calendar.scope_prompt = None;
+            self.calendar.selected_date = draft.start_date;
+            self.calendar.year = draft.start_date.year();
+            self.calendar.month = draft.start_date.month();
+            self.touch();
+            self.nudge_sync();
+            self.toast_undo("Event updated");
+            return;
+        }
+        let (new_start, new_end) =
+            if repeats && scope == EventScope::All && draft.occurrence_ms.is_some() {
+                let occurrence_ms = draft.occurrence_ms.unwrap_or(existing.start_ms);
+                if existing.all_day {
+                    let delta_days = (draft.start_date - local_date_of(occurrence_ms)).num_days();
+                    let new_start_date =
+                        local_date_of(existing.start_ms) + chrono::Duration::days(delta_days);
+                    let duration_days = (draft.end_date - draft.start_date).num_days().max(0) + 1;
+                    (
+                        local_midnight_ms(new_start_date),
+                        local_midnight_ms(new_start_date + chrono::Duration::days(duration_days)),
+                    )
+                } else {
+                    let delta_ms = draft.start_ms - occurrence_ms;
+                    let new_start = existing.start_ms.saturating_add(delta_ms);
+                    let duration = draft.end_ms.saturating_sub(draft.start_ms);
+                    (new_start, new_start.saturating_add(duration))
+                }
+            } else {
+                (draft.start_ms, draft.end_ms)
+            };
+        let schedule_changed = existing.start_ms != new_start
+            || existing.end_ms != new_end
+            || existing.all_day != draft.all_day
+            || existing.repeat != draft.repeat
+            || existing.reminder_offset_min != draft.reminder_offset_min;
+        let shifted_exclusions = if schedule_changed {
+            shifted_exclusions(&existing, new_start, draft.all_day)
+        } else {
+            existing.excluded_ms.clone()
+        };
+        if let Some(event) = self.store.event_mut(id) {
+            event.title = draft.title;
+            event.notes = draft.notes;
+            event.location = draft.location;
+            event.start_ms = new_start;
+            event.end_ms = new_end;
+            event.all_day = draft.all_day;
+            event.repeat = draft.repeat;
+            event.reminder_offset_min = draft.reminder_offset_min;
+            event.color = draft.color;
+            event.updated_ms = now;
+            event.excluded_ms = shifted_exclusions;
+            if schedule_changed {
+                event.reminded_for_ms = None;
+            }
+        }
+        self.commit_change("edit event", before);
+        self.calendar.editor = None;
+        self.calendar.date_picker = None;
+        self.calendar.scope_prompt = None;
+        let selected = local_date_of(new_start);
+        self.calendar.selected_date = selected;
+        self.calendar.year = selected.year();
+        self.calendar.month = selected.month();
+        self.touch();
+        self.nudge_sync();
+        self.toast_undo("Event saved");
+    }
+
+    pub fn save_event_editor(&mut self, tx: &mut Tx) -> bool {
+        let Some(draft) = self.validate_event_editor(tx) else {
+            return false;
+        };
+        let Some(id) = draft.id else {
+            self.create_event_from_draft(draft);
+            return true;
+        };
+        let repeats = self
+            .store
+            .event(id)
+            .is_some_and(|event| event.repeat != CalendarRepeat::None);
+        if repeats && self.calendar.scope_prompt.is_none() {
+            let occurrence_ms = draft
+                .occurrence_ms
+                .or_else(|| self.store.event(id).map(|event| event.start_ms))
+                .unwrap_or(draft.start_ms);
+            self.calendar.scope_prompt = Some(EventScopePrompt {
+                action: EventScopeAction::Save,
+                event_id: id,
+                occurrence_ms,
+                target_date: None,
+            });
             return false;
         }
-        let id = editor.id;
+        self.apply_save_event(id, draft, EventScope::All);
+        true
+    }
+
+    fn apply_delete_event(&mut self, id: u64, occurrence_ms: i64, scope: EventScope) {
+        let Some(existing) = self.store.event(id).cloned() else {
+            return;
+        };
+        let now = self.now_ms();
         let before = self.begin_change();
-        match id {
-            Some(id) => {
-                if let Some(event) = self.store.event_mut(id) {
-                    let schedule_changed = event.start_ms != start_ms
-                        || event.end_ms != end_ms
-                        || event.all_day != all_day
-                        || event.repeat != repeat
-                        || event.reminder_offset_min != reminder_offset_min;
-                    event.title = title;
-                    event.notes = notes;
-                    event.location = location;
-                    event.start_ms = start_ms;
-                    event.end_ms = end_ms;
-                    event.all_day = all_day;
-                    event.repeat = repeat;
-                    event.reminder_offset_min = reminder_offset_min;
-                    event.color = color;
-                    event.updated_ms = now;
-                    if schedule_changed {
-                        event.reminded_for_ms = None;
-                    }
+        if existing.repeat != CalendarRepeat::None && scope == EventScope::Occurrence {
+            if let Some(event) = self.store.event_mut(id) {
+                if !event.excluded_ms.contains(&occurrence_ms) {
+                    event.excluded_ms.push(occurrence_ms);
+                    event.excluded_ms.sort_unstable();
                 }
-                self.commit_change("edit event", before);
-                self.calendar.editor = None;
-                self.calendar.date_picker = None;
-                self.calendar.selected_date = start_date;
-                self.calendar.year = start_date.year();
-                self.calendar.month = start_date.month();
-                self.touch();
-                self.nudge_sync();
-                self.toast("Event saved");
-                true
+                event.updated_ms = now;
             }
-            None => {
-                let new_id = self.store.add_event(CalendarEvent {
-                    id: 0,
-                    title,
-                    notes,
-                    location,
-                    start_ms,
-                    end_ms,
-                    all_day,
-                    repeat,
-                    reminder_offset_min,
-                    color,
-                    created_ms: now,
-                    updated_ms: now,
-                    reminded_for_ms: None,
-                });
-                let _ = new_id;
-                self.commit_change("new event", before);
-                self.calendar.editor = None;
-                self.calendar.date_picker = None;
-                self.calendar.selected_date = start_date;
-                self.calendar.year = start_date.year();
-                self.calendar.month = start_date.month();
-                self.touch();
-                self.nudge_sync();
-                self.toast("Event added");
-                true
-            }
+            self.commit_change("delete occurrence", before);
+            self.calendar.editor = None;
+            self.calendar.date_picker = None;
+            self.calendar.scope_prompt = None;
+            self.touch();
+            self.nudge_sync();
+            self.toast_undo("Occurrence deleted");
+            return;
+        }
+        if self.store.delete_event(id).is_some() {
+            self.commit_change("delete event", before);
+            self.calendar.editor = None;
+            self.calendar.date_picker = None;
+            self.calendar.scope_prompt = None;
+            self.touch();
+            self.nudge_sync();
+            self.toast_undo("Event deleted");
         }
     }
 
@@ -426,15 +726,192 @@ impl State {
         let Some(id) = self.calendar.editor.as_ref().and_then(|editor| editor.id) else {
             return;
         };
+        let Some(event) = self.store.event(id).cloned() else {
+            return;
+        };
+        if event.repeat != CalendarRepeat::None && self.calendar.scope_prompt.is_none() {
+            let occurrence_ms = self
+                .calendar
+                .editor
+                .as_ref()
+                .and_then(|editor| editor.occurrence_ms)
+                .unwrap_or(event.start_ms);
+            self.calendar.scope_prompt = Some(EventScopePrompt {
+                action: EventScopeAction::Delete,
+                event_id: id,
+                occurrence_ms,
+                target_date: None,
+            });
+            return;
+        }
+        let occurrence_ms = self
+            .calendar
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.occurrence_ms)
+            .unwrap_or(event.start_ms);
+        self.apply_delete_event(id, occurrence_ms, EventScope::All);
+    }
+
+    pub fn cancel_event_scope(&mut self) {
+        self.calendar.scope_prompt = None;
+    }
+
+    pub fn confirm_event_scope(&mut self, scope: EventScope, tx: &mut Tx) {
+        let Some(prompt) = self.calendar.scope_prompt.take() else {
+            return;
+        };
+        match prompt.action {
+            EventScopeAction::Save => {
+                if let Some(draft) = self.validate_event_editor(tx) {
+                    self.apply_save_event(prompt.event_id, draft, scope);
+                }
+            }
+            EventScopeAction::Delete => {
+                self.apply_delete_event(prompt.event_id, prompt.occurrence_ms, scope);
+            }
+            EventScopeAction::Move => {
+                if let Some(target_date) = prompt.target_date {
+                    self.apply_move_event(
+                        prompt.event_id,
+                        prompt.occurrence_ms,
+                        target_date,
+                        scope,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn begin_calendar_drag(&mut self, drag: CalendarDrag) {
+        self.calendar.dragging = Some(drag);
+        self.calendar.drop_date = None;
+    }
+
+    pub fn hover_calendar_drop(&mut self, date: NaiveDate) {
+        if self.calendar.dragging.is_some() {
+            self.calendar.drop_date = Some(date);
+        }
+    }
+
+    pub fn clear_calendar_drop(&mut self, date: NaiveDate) {
+        if self.calendar.drop_date == Some(date) {
+            self.calendar.drop_date = None;
+        }
+    }
+
+    pub fn finish_calendar_drag(&mut self) {
+        self.calendar.dragging = None;
+        self.calendar.drop_date = None;
+    }
+
+    pub fn drop_calendar_event(&mut self, drag: CalendarDrag, date: NaiveDate, _tx: &mut Tx) {
+        self.finish_calendar_drag();
+        let Some(event) = self.store.event(drag.event_id).cloned() else {
+            return;
+        };
+        if local_date_of(drag.occurrence_ms) == date {
+            return;
+        }
+        if event.repeat != CalendarRepeat::None {
+            self.calendar.scope_prompt = Some(EventScopePrompt {
+                action: EventScopeAction::Move,
+                event_id: drag.event_id,
+                occurrence_ms: drag.occurrence_ms,
+                target_date: Some(date),
+            });
+            return;
+        }
+        self.apply_move_event(drag.event_id, drag.occurrence_ms, date, EventScope::All);
+    }
+
+    fn apply_move_event(
+        &mut self,
+        id: u64,
+        occurrence_ms: i64,
+        target_date: NaiveDate,
+        scope: EventScope,
+    ) {
+        let Some(existing) = self.store.event(id).cloned() else {
+            return;
+        };
+        let now = self.now_ms();
         let before = self.begin_change();
-        if self.store.delete_event(id).is_some() {
-            self.commit_change("delete event", before);
-            self.calendar.editor = None;
-            self.calendar.date_picker = None;
+        if existing.repeat != CalendarRepeat::None && scope == EventScope::Occurrence {
+            let occurrence = calendar::event_occurrence_at(&existing, occurrence_ms).unwrap_or(
+                calendar::Occurrence {
+                    start_ms: existing.start_ms,
+                    end_ms: existing.end_ms,
+                    all_day: existing.all_day,
+                    series_start_ms: existing.start_ms,
+                },
+            );
+            let (new_start, new_end) = shift_occurrence_to_date(&occurrence, target_date);
+            if let Some(event) = self.store.event_mut(id) {
+                if !event.excluded_ms.contains(&occurrence_ms) {
+                    event.excluded_ms.push(occurrence_ms);
+                    event.excluded_ms.sort_unstable();
+                }
+                event.updated_ms = now;
+            }
+            self.store.add_event(CalendarEvent {
+                id: 0,
+                title: existing.title,
+                notes: existing.notes,
+                location: existing.location,
+                start_ms: new_start,
+                end_ms: new_end,
+                all_day: existing.all_day,
+                repeat: CalendarRepeat::None,
+                reminder_offset_min: existing.reminder_offset_min,
+                color: existing.color,
+                created_ms: now,
+                updated_ms: now,
+                reminded_for_ms: None,
+                excluded_ms: Vec::new(),
+            });
+            self.commit_change("move occurrence", before);
+            self.calendar.scope_prompt = None;
+            self.calendar.selected_date = target_date;
+            self.calendar.year = target_date.year();
+            self.calendar.month = target_date.month();
             self.touch();
             self.nudge_sync();
-            self.toast("Event deleted");
+            self.toast_undo("Event moved");
+            return;
         }
+        let delta_days = (target_date - local_date_of(occurrence_ms)).num_days();
+        let (new_start, new_end) = shift_event_by_days(&existing, delta_days);
+        let shifted_exclusions = if existing.repeat != CalendarRepeat::None && delta_days != 0 {
+            existing
+                .excluded_ms
+                .iter()
+                .map(|&ms| {
+                    shifted_local_ms(
+                        ms,
+                        local_date_of(ms) + chrono::Duration::days(delta_days),
+                        ms,
+                    )
+                })
+                .collect()
+        } else {
+            existing.excluded_ms.clone()
+        };
+        if let Some(event) = self.store.event_mut(id) {
+            event.start_ms = new_start;
+            event.end_ms = new_end;
+            event.excluded_ms = shifted_exclusions;
+            event.updated_ms = now;
+            event.reminded_for_ms = None;
+        }
+        self.commit_change("move event", before);
+        self.calendar.scope_prompt = None;
+        self.calendar.selected_date = target_date;
+        self.calendar.year = target_date.year();
+        self.calendar.month = target_date.month();
+        self.touch();
+        self.nudge_sync();
+        self.toast_undo("Event moved");
     }
 
     pub fn calendar_set_view(&mut self, view: CalendarView) {

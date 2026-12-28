@@ -4365,9 +4365,10 @@ fn close_to_tray_keeps_alarms_running_and_handles_tray_commands() {
     rt.frame(DT);
     assert_eq!(rt.state.tray_host_shown, Some(false));
 
-    // The tray menu is the expected Open / Mute / Quit set.
+    // The tray menu is the expected Open / Quick capture / Mute / Quit set.
     let items = sol::tray::menu(true, false);
     assert!(matches!(&items[0], TrayItem::Action { label, .. } if label == "Open Sol"));
-    assert!(matches!(&items[1], TrayItem::Check { checked: true, .. }));
-    assert!(matches!(&items[3], TrayItem::Action { label, .. } if label == "Quit Sol"));
+    assert!(matches!(&items[1], TrayItem::Action { label, .. } if label == "Quick capture…"));
+    assert!(matches!(&items[2], TrayItem::Check { checked: true, .. }));
+    assert!(matches!(&items[4], TrayItem::Action { label, .. } if label == "Quit Sol"));
 }

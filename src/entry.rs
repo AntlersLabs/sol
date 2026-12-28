@@ -980,6 +980,99 @@ fn scene_notifications(s: &mut State) {
     s.toast = None;
 }
 
+fn scene_command_palette(s: &mut State) {
+    page(s, Section::Notes);
+    seed_calendar_demo(s);
+    s.selected_note = Some(1);
+    s.command_palette = Some(crate::palette::CommandPalette {
+        query: TextEdit::new("review"),
+        selected: 0,
+    });
+    s.toast = None;
+}
+
+fn scene_quick_capture(s: &mut State) {
+    page(s, Section::Notes);
+    s.selected_note = Some(1);
+    s.quick_capture = Some(crate::quick_capture::QuickCapture {
+        mode: crate::quick_capture::QuickCaptureMode::Event,
+        text: TextEdit::new("Dentist appointment tomorrow 3pm"),
+        error: None,
+    });
+    s.toast = None;
+}
+
+fn scene_note_find(s: &mut State) {
+    page(s, Section::Notes);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    s.find = Some(crate::find::NoteFind {
+        query: TextEdit::new("Sol"),
+        current: 0,
+    });
+    s.toast = None;
+}
+
+fn scene_search(s: &mut State) {
+    page(s, Section::Notes);
+    seed_calendar_demo(s);
+    s.selected_note = Some(1);
+    s.note_preview = true;
+    s.note_search = TextEdit::new("review");
+    s.toast = None;
+}
+
+fn scene_calendar_drag(s: &mut State) {
+    scene_calendar(s);
+    let today = crate::app::today_local(s.now_ms());
+    if let Some(event) = s
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Deep work block")
+        .cloned()
+    {
+        s.calendar.dragging = Some(crate::calendar_ui::CalendarDrag {
+            event_id: event.id,
+            occurrence_ms: event.start_ms,
+        });
+        s.calendar.drop_date = Some(today + chrono::Duration::days(2));
+    }
+}
+
+fn scene_calendar_scope(s: &mut State) {
+    scene_calendar(s);
+    if let Some(event) = s
+        .store
+        .events
+        .iter()
+        .find(|event| event.title == "Monthly review")
+        .cloned()
+    {
+        s.show_edit_event_at(event.id, Some(event.start_ms));
+        s.calendar.scope_prompt = Some(crate::calendar_ui::EventScopePrompt {
+            action: crate::calendar_ui::EventScopeAction::Save,
+            event_id: event.id,
+            occurrence_ms: event.start_ms,
+            target_date: None,
+        });
+    }
+}
+
+fn scene_undo_toast(s: &mut State) {
+    page(s, Section::Todos);
+    s.todo_filter = crate::model::TodoFilter::Active;
+    if let Some(id) = s
+        .store
+        .todos
+        .iter()
+        .find(|todo| !todo.done)
+        .map(|todo| todo.id)
+    {
+        s.delete_todo(id);
+    }
+}
+
 fn scene_empty(s: &mut State) {
     s.store = Store::empty();
     s.note_drafts.clear();
@@ -1120,6 +1213,7 @@ fn seed_calendar_demo(s: &mut State) {
             created_ms: now - 86_400_000,
             updated_ms: now - 3_600_000,
             reminded_for_ms: None,
+            excluded_ms: Vec::new(),
         });
     }
     if let Some(todo) = s
@@ -1335,6 +1429,13 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("image-preview", scene_image_preview),
     ("comments", scene_comments),
     ("notifications", scene_notifications),
+    ("command-palette", scene_command_palette),
+    ("quick-capture", scene_quick_capture),
+    ("note-find", scene_note_find),
+    ("search", scene_search),
+    ("calendar-drag", scene_calendar_drag),
+    ("calendar-scope", scene_calendar_scope),
+    ("undo-toast", scene_undo_toast),
     ("empty", scene_empty),
 ];
 

@@ -2,11 +2,13 @@
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use rune::tok::motion;
-use rune::{Align, Color, Cursor, El, ScrollSpec, Tx, col, el, row, text, text_input};
+use rune::{Align, Color, Cursor, DragPayload, El, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use crate::app::{Section, State, parse_time_hm, today_local};
 use crate::calendar::{self, alarm_occurrences, occurrences_for, reminder_label};
-use crate::calendar_ui::{CalendarView, EventDateField};
+use crate::calendar_ui::{
+    CalendarDrag, CalendarView, EventDateField, EventScope, EventScopeAction,
+};
 use crate::icons::{Icon, icon};
 use crate::model::{
     CalendarColor, CalendarRepeat, Priority, format_date_long, format_date_medium, format_time_hm,
@@ -32,7 +34,7 @@ enum EntryTint {
 
 #[derive(Clone)]
 enum EntryKind {
-    Event(u64),
+    Event(u64, i64),
     Shared(Box<SharedEvent>),
     Todo(u64),
     Alarm(u64),
@@ -102,7 +104,7 @@ impl Entry {
 
     fn icon(&self) -> Icon {
         match self.kind {
-            EntryKind::Event(_) => Icon::Calendar,
+            EntryKind::Event(..) => Icon::Calendar,
             EntryKind::Shared(_) => Icon::Share,
             EntryKind::Todo(_) => Icon::Checklist,
             EntryKind::Alarm(_) => Icon::Bell,
@@ -111,7 +113,7 @@ impl Entry {
 
     fn source_label(&self) -> &'static str {
         match self.kind {
-            EntryKind::Event(_) => "Event",
+            EntryKind::Event(..) => "Event",
             EntryKind::Shared(_) => "Shared event",
             EntryKind::Todo(_) => "To-do",
             EntryKind::Alarm(_) => "Alarm",
@@ -152,7 +154,7 @@ impl Entry {
     fn meta_text(&self) -> String {
         let mut parts = Vec::new();
         match &self.kind {
-            EntryKind::Event(_) => {
+            EntryKind::Event(..) => {
                 if !self.location.trim().is_empty() {
                     parts.push(self.location.trim().to_string());
                 }
@@ -201,7 +203,7 @@ fn collect_entries(
                     event.title.clone()
                 },
                 tint: EntryTint::Event(event.color),
-                kind: EntryKind::Event(event.id),
+                kind: EntryKind::Event(event.id, occ.start_ms),
                 repeat_label: (event.repeat != CalendarRepeat::None)
                     .then(|| event.repeat.short_label().to_string()),
                 location: event.location.clone(),
@@ -292,9 +294,9 @@ fn collect_entries(
 
 fn activate_entry(s: &mut State, kind: EntryKind, tx: &mut Tx) {
     match kind {
-        EntryKind::Event(id) => {
+        EntryKind::Event(id, occurrence_ms) => {
             s.calendar.day_date = None;
-            s.open_edit_event(id, tx);
+            s.open_edit_event_occurrence(id, occurrence_ms, tx);
         }
         EntryKind::Shared(event) => {
             s.open_shared_event_view(event.owner_user_id, &event.event_id);
@@ -322,6 +324,52 @@ fn clickable(el: El, kind: EntryKind) -> El {
         .press_fill(Color::WHITE.alpha(0.06))
         .motion(motion::SNAPPY)
         .on_press(move |s: &mut State, tx: &mut Tx| activate_entry(s, kind.clone(), tx))
+}
+
+fn event_drag(kind: &EntryKind) -> Option<CalendarDrag> {
+    match kind {
+        EntryKind::Event(id, occurrence_ms) => Some(CalendarDrag {
+            event_id: *id,
+            occurrence_ms: *occurrence_ms,
+        }),
+        _ => None,
+    }
+}
+
+fn calendar_drag_source(el: El, kind: &EntryKind) -> El {
+    let Some(drag) = event_drag(kind) else {
+        return el;
+    };
+    el.on_drag_payload(move |_: &State| Some(DragPayload::new(drag)))
+        .on_payload_drag_start(|s: &mut State, payload, _tx| {
+            if let Some(drag) = payload.downcast_ref::<CalendarDrag>() {
+                s.begin_calendar_drag(*drag);
+            }
+        })
+        .on_payload_drag_end(|s: &mut State, _outcome, _tx| s.finish_calendar_drag())
+}
+
+fn calendar_drop_target(el: El, date: NaiveDate) -> El {
+    el.accepts_payload(|s: &State, payload| {
+        payload
+            .downcast_ref::<CalendarDrag>()
+            .is_some_and(|drag| s.store.event(drag.event_id).is_some())
+    })
+    .on_payload_hover(move |s: &mut State, hover, _tx| {
+        if hover.downcast_ref::<CalendarDrag>().is_none() {
+            return;
+        }
+        if hover.over() {
+            s.hover_calendar_drop(date);
+        } else if hover.left() {
+            s.clear_calendar_drop(date);
+        }
+    })
+    .on_payload_drop(move |s: &mut State, payload, _point, tx| {
+        if let Some(drag) = payload.downcast_ref::<CalendarDrag>().copied() {
+            s.drop_calendar_event(drag, date, tx);
+        }
+    })
 }
 
 pub fn view(s: &State, p: &Palette) -> El {
@@ -611,7 +659,7 @@ fn day_cell(s: &State, date: NaiveDate, today: NaiveDate, entries: &[Entry], p: 
     };
     day_entries.sort_by(|a, b| {
         let rank = |entry: &Entry| match entry.kind {
-            EntryKind::Event(_) | EntryKind::Shared(_) => 0,
+            EntryKind::Event(..) | EntryKind::Shared(_) => 0,
             EntryKind::Todo(_) => 1,
             EntryKind::Alarm(_) => 2,
         };
@@ -622,6 +670,7 @@ fn day_cell(s: &State, date: NaiveDate, today: NaiveDate, entries: &[Entry], p: 
     });
     let visible_count = day_entries.len().min(3);
     let more = day_entries.len().saturating_sub(visible_count);
+    let drop_hover = s.calendar.drop_date == Some(date) && s.calendar.dragging.is_some();
 
     let mut cell = col()
         .key(format!("calendar-day-{}", date.format("%Y-%m-%d")))
@@ -632,7 +681,9 @@ fn day_cell(s: &State, date: NaiveDate, today: NaiveDate, entries: &[Entry], p: 
         .gap(2.0)
         .padding(5.0)
         .radius(10.0)
-        .fill(if selected {
+        .fill(if drop_hover {
+            p.accent_soft
+        } else if selected {
             p.selected
         } else if in_month {
             p.panel
@@ -640,8 +691,8 @@ fn day_cell(s: &State, date: NaiveDate, today: NaiveDate, entries: &[Entry], p: 
             p.panel.alpha(0.55)
         })
         .border(
-            1.0,
-            if is_today {
+            if drop_hover { 1.5 } else { 1.0 },
+            if drop_hover || is_today {
                 p.accent
             } else if selected {
                 p.accent.alpha(0.55)
@@ -736,7 +787,14 @@ fn day_cell(s: &State, date: NaiveDate, today: NaiveDate, entries: &[Entry], p: 
                     .color(if in_month { p.text } else { p.text_secondary })
                     .truncate(),
             );
-        cell = cell.child(clickable(chip, entry.kind.clone()));
+        let mut chip = clickable(chip, entry.kind.clone());
+        if let Some(drag) = event_drag(&entry.kind) {
+            if s.calendar.dragging == Some(drag) {
+                chip = chip.opacity(0.55);
+            }
+            chip = calendar_drag_source(chip, &entry.kind);
+        }
+        cell = cell.child(chip);
     }
     if more > 0 {
         cell = cell.child(
@@ -752,12 +810,12 @@ fn day_cell(s: &State, date: NaiveDate, today: NaiveDate, entries: &[Entry], p: 
             .on_press(move |s: &mut State| s.open_day_overlay(date)),
         );
     }
-    cell
+    calendar_drop_target(cell, date)
 }
 
 fn entry_key(entry: &Entry) -> String {
     match &entry.kind {
-        EntryKind::Event(id) => format!("event-{id}-{}", entry.start_ms),
+        EntryKind::Event(id, _) => format!("event-{id}-{}", entry.start_ms),
         EntryKind::Shared(event) => format!("shared-{}-{}", event.event_id, entry.start_ms),
         EntryKind::Todo(id) => format!("todo-{id}"),
         EntryKind::Alarm(id) => format!("alarm-{id}-{}", entry.start_ms),
@@ -810,8 +868,8 @@ fn upcoming_view(s: &State, today: NaiveDate, now: i64, p: &Palette) -> El {
             entry.start_date().max(today)
         };
         if current_date != Some(group_date) {
-            if current_date.is_some() {
-                list = list.child(group);
+            if let Some(previous_date) = current_date {
+                list = list.child(upcoming_drop_group(s, group, previous_date, p));
                 group = col().w_full().gap(6.0);
             }
             current_date = Some(group_date);
@@ -833,10 +891,10 @@ fn upcoming_view(s: &State, today: NaiveDate, now: i64, p: &Palette) -> El {
                     .pt(2.0),
             );
         }
-        group = group.child(upcoming_row(entry, shown, p));
+        group = group.child(upcoming_row(s, entry, shown, p));
     }
-    if current_date.is_some() {
-        list = list.child(group);
+    if let Some(last_date) = current_date {
+        list = list.child(upcoming_drop_group(s, group, last_date, p));
     }
     if total > UPCOMING_LIMIT {
         list = list.child(
@@ -850,7 +908,21 @@ fn upcoming_view(s: &State, today: NaiveDate, now: i64, p: &Palette) -> El {
     list
 }
 
-fn upcoming_row(entry: &Entry, index: usize, p: &Palette) -> El {
+fn upcoming_drop_group(s: &State, group: El, date: NaiveDate, p: &Palette) -> El {
+    let drop_hover = s.calendar.drop_date == Some(date) && s.calendar.dragging.is_some();
+    let group = if drop_hover {
+        group
+            .radius(10.0)
+            .fill(p.accent_soft)
+            .border(1.0, p.accent)
+            .padding(6.0)
+    } else {
+        group
+    };
+    calendar_drop_target(group, date)
+}
+
+fn upcoming_row(s: &State, entry: &Entry, index: usize, p: &Palette) -> El {
     let tint = tint_of(entry.tint, p);
     let (time_a, time_b) = entry.time_parts();
     let meta = entry.meta_text();
@@ -912,6 +984,12 @@ fn upcoming_row(entry: &Entry, index: usize, p: &Palette) -> El {
                 ),
         );
     row_el = clickable(row_el, entry.kind.clone());
+    if let Some(drag) = event_drag(&entry.kind) {
+        if s.calendar.dragging == Some(drag) {
+            row_el = row_el.opacity(0.55);
+        }
+        row_el = calendar_drag_source(row_el, &entry.kind);
+    }
     row_el
 }
 
@@ -1344,6 +1422,122 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
         .child(modal_card(dialog))
 }
 
+pub fn scope_prompt_overlay(s: &State, p: &Palette) -> El {
+    let Some(prompt) = s.calendar.scope_prompt else {
+        return el();
+    };
+    let (heading, description) = match prompt.action {
+        EventScopeAction::Save => (
+            "Edit repeating event",
+            "This event repeats. Apply your changes to this occurrence only, or to every event in the series?".to_string(),
+        ),
+        EventScopeAction::Delete => (
+            "Delete repeating event",
+            "This event repeats. Delete this occurrence only, or every event in the series?".to_string(),
+        ),
+        EventScopeAction::Move => {
+            let when = prompt
+                .target_date
+                .map(format_date_long)
+                .unwrap_or_else(|| "the new date".to_string());
+            (
+                "Move repeating event",
+                format!("Move this occurrence to {when}, or move every event in the series?"),
+            )
+        }
+    };
+    let all_primary = prompt.action != EventScopeAction::Delete;
+    let occurrence_button = button(
+        "event-scope-occurrence",
+        "This occurrence",
+        None,
+        !all_primary,
+        p,
+    )
+    .on_press(|s: &mut State, tx: &mut Tx| {
+        s.confirm_event_scope(EventScope::Occurrence, tx);
+        tx.instant();
+    });
+    let all_button = button("event-scope-all", "All events", None, all_primary, p).on_press(
+        |s: &mut State, tx: &mut Tx| {
+            s.confirm_event_scope(EventScope::All, tx);
+            tx.instant();
+        },
+    );
+
+    let dialog = col()
+        .key("event-scope")
+        .role("dialog")
+        .label(heading)
+        .w(460.0)
+        .padding(22.0)
+        .gap(12.0)
+        .radius(18.0)
+        .fill(p.canvas)
+        .border(1.0, p.border_strong)
+        .shadow(20.0, 60.0, p.shadow)
+        .modal_tx(true, |s: &mut State, _tx: &mut Tx| s.cancel_event_scope())
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.cancel_event_scope();
+            tx.instant();
+        })
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text(heading)
+                        .key("event-scope-heading")
+                        .role("heading")
+                        .level(2)
+                        .font(TITLE_MD)
+                        .color(p.text),
+                )
+                .child(
+                    icon_button(
+                        "event-scope-close",
+                        "Close repeat options",
+                        Icon::Close,
+                        30.0,
+                        16.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(|s: &mut State| s.cancel_event_scope()),
+                ),
+        )
+        .child(
+            text(description)
+                .key("event-scope-description")
+                .font(BODY_MD)
+                .color(p.text_secondary)
+                .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .pt(4.0)
+                .child(
+                    ghost_button("event-scope-cancel", "Cancel", None, p.text_secondary, p)
+                        .on_press(|s: &mut State| s.cancel_event_scope()),
+                )
+                .child(el().grow(1.0))
+                .child(occurrence_button)
+                .child(all_button),
+        );
+
+    modal_backdrop("event-scope-backdrop", p)
+        .on_escape(|s: &mut State, tx: &mut Tx| {
+            s.cancel_event_scope();
+            tx.instant();
+        })
+        .on_press(|s: &mut State| s.cancel_event_scope())
+        .child(modal_card(dialog))
+}
+
 pub fn date_picker_overlay(s: &State, p: &Palette) -> El {
     let Some(picker) = s.calendar.date_picker.as_ref() else {
         return el();
@@ -1557,7 +1751,7 @@ pub fn day_overlay(s: &State, p: &Palette) -> El {
         );
     } else {
         for (index, entry) in entries.iter().enumerate() {
-            list = list.child(upcoming_row(entry, index + 1000, p));
+            list = list.child(upcoming_row(s, entry, index + 1000, p));
         }
     }
     let dialog = col()

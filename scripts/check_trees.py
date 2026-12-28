@@ -102,7 +102,7 @@ check_node(t, "notes", "mode-write", role="button", label="Edit", not_state="sel
 check_node(t, "notes", "mode-preview", role="button", label="Preview", state="selected")
 check_node(t, "notes", "note-pin", role="button", label="Unpin page")
 check_node(t, "notes", "note-delete", role="button", label="Delete page")
-check_node(t, "notes", "note-search", role="text-input", label="Search pages")
+check_node(t, "notes", "note-search", role="text-input", label="Search notes, to-dos, events and alarms")
 check_node(t, "notes", "new-note", role="button", label="New page")
 check_node(t, "notes", "page-1", role="button", label="Welcome to Sol", state="selected")
 check_node(t, "notes", "page-4", role="button", label="Kyoto trip")
@@ -1057,9 +1057,92 @@ check_node(t, "markdown-light", "code-copy-6", role="button", label="Copy code")
 ok(any_a11y_contains(t, "SELECT id, title FROM pages WHERE pinned ORDER BY updated;"),
    "markdown-light: code blocks render in light mode too")
 
+# ----- command palette ---------------------------------------------------------------
+t = load("command-palette")
+require_keys(t, "command-palette", ["command-palette", "command-palette-results",
+                                     "command-palette-input", "palette-event-21",
+                                     "palette-todo-6", "palette-event-18"])
+check_node(t, "command-palette", "command-palette", role="dialog", label="Command palette", state="modal")
+check_node(t, "command-palette", "command-palette-input", role="text-input", value="review")
+check_node(t, "command-palette", "command-palette-results", role="list-box", label="Results")
+check_node(t, "command-palette", "palette-event-21", role="button", label="Monthly review")
+check_node(t, "command-palette", "palette-todo-6", role="button", label="Review launch checklist for Sol")
+check_node(t, "command-palette", "palette-action-new-note", present=False)
+ok(any_a11y_contains(t, "3 results"), "command-palette: result count is shown")
+
+# ----- quick capture -----------------------------------------------------------------
+t = load("quick-capture")
+require_keys(t, "quick-capture", ["quick-capture", "quick-capture-input",
+                                   "quick-capture-mode-note", "quick-capture-mode-todo",
+                                   "quick-capture-mode-event", "quick-capture-preview",
+                                   "quick-capture-cancel", "quick-capture-save"])
+check_node(t, "quick-capture", "quick-capture", role="dialog", label="Quick capture", state="modal")
+check_node(t, "quick-capture", "quick-capture-mode-event", role="button", label="Event", state="selected")
+check_node(t, "quick-capture", "quick-capture-mode-todo", role="button", label="To-do", state="unselected")
+check_node(t, "quick-capture", "quick-capture-input", role="text-input", label="Quick capture",
+           value="Dentist appointment tomorrow 3pm")
+check_node(t, "quick-capture", "quick-capture-save", role="button", label="Add event")
+check_node(t, "quick-capture", "quick-capture-cancel", role="button", label="Cancel")
+ok(any_a11y_contains(t, "Sat, Dec 26, 2026") and any_a11y_contains(t, "15:00"),
+   "quick-capture: natural date preview parses tomorrow 3pm")
+
+# ----- in-page find ------------------------------------------------------------------
+t = load("note-find")
+require_keys(t, "note-find", ["note-find", "note-find-input", "note-find-count",
+                               "note-find-prev", "note-find-next", "note-find-close",
+                               "note-preview"])
+check_node(t, "note-find", "note-find", role="search", label="Find in page")
+check_node(t, "note-find", "note-find-input", role="text-input", label="Find in page", value="Sol")
+check_node(t, "note-find", "note-find-count", role="label", label="1 of 2")
+check_node(t, "note-find", "note-find-prev", role="button", label="Previous match")
+check_node(t, "note-find", "note-find-next", role="button", label="Next match")
+check_node(t, "note-find", "note-find-close", role="button", label="Close find")
+check_node(t, "note-find", "note-preview", role="group")
+ok(any_a11y_contains(t, "Welcome to Sol"), "note-find: page still renders in Preview")
+
+# ----- richer sidebar search ---------------------------------------------------------
+t = load("search")
+require_keys(t, "search", ["note-search", "search-section-pages", "search-section-todos",
+                            "search-section-events", "page-1", "page-2",
+                            "search-todo-6", "search-event-21", "search-event-18"])
+check_node(t, "search", "note-search", role="text-input",
+           label="Search notes, to-dos, events and alarms", value="review")
+check_node(t, "search", "search-todo-6", role="button", contains="Review launch checklist")
+check_node(t, "search", "search-event-21", role="button", contains="Monthly review")
+check_node(t, "search", "search-event-18", role="button", contains="Team planning")
+check_node(t, "search", "page-1", role="button", label="Welcome to Sol")
+check_node(t, "search", "page-4", present=False)
+ok(any_a11y_contains(t, "SEARCH"), "search: sidebar header reflects active search")
+
+# ----- calendar drag highlight and repeat scope prompt -------------------------------
+t = load("calendar-drag")
+require_keys(t, "calendar-drag", ["calendar-month-grid", "calendar-day-2026-12-27",
+                                   "calendar-day-2026-12-25"])
+check_node(t, "calendar-drag", "calendar-day-2026-12-27", role="group")
+ok(by_key(t, "event-scope") is None, "calendar-drag: dragging alone does not open the scope prompt")
+
+t = load("calendar-scope")
+require_keys(t, "calendar-scope", ["event-editor", "event-scope", "event-scope-heading",
+                                    "event-scope-description", "event-scope-occurrence",
+                                    "event-scope-all", "event-scope-cancel",
+                                    "event-scope-close"])
+check_node(t, "calendar-scope", "event-scope", role="dialog", label="Edit repeating event", state="modal")
+check_node(t, "calendar-scope", "event-scope-occurrence", role="button", label="This occurrence")
+check_node(t, "calendar-scope", "event-scope-all", role="button", label="All events")
+check_node(t, "calendar-scope", "event-scope-cancel", role="button", label="Cancel")
+check_node(t, "calendar-scope", "event-scope-close", role="button", label="Close repeat options")
+ok(any_a11y_contains(t, "Apply your changes to this occurrence only"),
+   "calendar-scope: repeat scope explains the choice")
+
+# ----- undo toast --------------------------------------------------------------------
+t = load("undo-toast")
+require_keys(t, "undo-toast", ["toast", "toast-undo", "nav-todos"])
+check_node(t, "undo-toast", "toast", role="status", contains="To-do deleted")
+check_node(t, "undo-toast", "toast-undo", role="button", label="Undo")
+
 if failures:
     print(f"FAILED {len(failures)} of {checks} tree checks:")
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 44 scenes")
+print(f"OK: {checks} headless tree assertions passed across 51 scenes")

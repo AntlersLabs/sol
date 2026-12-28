@@ -19,8 +19,11 @@ a checklist page that is a joy to finish, collapsible groups for pages, to-dos a
 alarms whose **priority is something you can hear**: Low, Medium, High and Critical each have their
 own synthesized sound, cadence, loudness and colour. Safe editing comes built in — undo/redo,
 recoverable Trash and page history — alongside scheduled/repeating to-dos with reminders, inline
-images and file attachments, Markdown/zip/PDF import-export, page comments with @mentions and a
-notification inbox, and an installable mobile-friendly PWA companion at `/app` on the sync backend.
+images, pasted files and file attachments, Markdown/zip/PDF import-export, page comments with
+@mentions and a notification inbox, a **Ctrl/Cmd+K command palette**, tray/shortcut **Quick
+Capture**, calendar drag-and-drop with **This occurrence / All events** repeat editing, inline
+**Undo** toasts and **Ctrl/Cmd+F** in-page find, plus an installable mobile-friendly PWA companion
+at `/app` on the sync backend.
 
 **Quick links:** [Website](https://antlerslabs.github.io/sol/) · [Download the latest release](https://github.com/AntlersLabs/sol/releases/latest) · [Features](#features) · [Download](#download) · [Build & run](#build-and-run) · [FAQ](#frequently-asked-questions-faq)
 
@@ -49,6 +52,12 @@ notification inbox, and an installable mobile-friendly PWA companion at `/app` o
 | ![Markdown preview with nested lists, a table and highlighted Rust and SQL code blocks](docs/screenshots/markdown-dark.png) | ![Markdown preview in the light theme with the same highlighted code blocks](docs/screenshots/markdown-light.png) |
 | **Calendar — Month** | **Calendar — Upcoming** |
 | ![Native month calendar with events, dated to-dos, alarms and shared events](docs/screenshots/calendar-dark.png) | ![Upcoming list grouped by day](docs/screenshots/calendar-upcoming-dark.png) |
+| **Command palette** | **Quick Capture** |
+| ![Command palette searching actions, pages, to-dos and events](docs/screenshots/command-palette.png) | ![Quick Capture overlay with natural date parsing preview](docs/screenshots/quick-capture.png) |
+| **Find in page** | **Search across Sol** |
+| ![In-page find bar highlighting matches in Preview](docs/screenshots/note-find.png) | ![Sidebar search matching pages, to-dos and events](docs/screenshots/search.png) |
+| **Repeat event scope** | **Undo toast** |
+| ![Repeat scope prompt for editing a repeating event](docs/screenshots/calendar-scope.png) | ![Toast with inline Undo button after deleting a to-do](docs/screenshots/undo-toast.png) |
 | **Notification inbox** | **Shared page with live presence** |
 | ![Notification inbox popover with mentions and invitations](docs/screenshots/notifications-dark.png) | ![Shared page with inline collaborator flags, colored cursor bars and a compact live cluster](docs/screenshots/shared-page-dark.png) |
 | **Share a page or page group** | **Page groups** |
@@ -72,7 +81,10 @@ to-dos (`todo-due-dark.png`), the schedule dialog (`todo-schedule-dark.png`), im
 (`image-preview-dark.png`), the comments drawer (`comments-dark.png`) and notification inbox
 (`notifications-dark.png`)**, the **Calendar month grid (`calendar-dark.png`), Upcoming list
 (`calendar-upcoming-dark.png`), light month view (`calendar-light.png`) and event editor
-(`calendar-editor.png`)**, snoozed state, every ringing priority, settings and scripted flows.
+(`calendar-editor.png`), **calendar drag highlight (`calendar-drag.png`), repeat scope prompt
+(`calendar-scope.png`), command palette (`command-palette.png`), Quick Capture
+(`quick-capture.png`), in-page find (`note-find.png`), global sidebar search (`search.png`) and
+Undo toast (`undo-toast.png`)**, snoozed state, every ringing priority, settings and scripted flows.
 
 ## Download
 
@@ -86,7 +98,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
 ## Features
 
 ### Notes
-- Sidebar page list sorted pinned-first then most recently edited, with search across titles and bodies.
+- Sidebar page list sorted pinned-first then most recently edited, with **search across Sol**:
+  typing in the sidebar search box shows matching pages (title and body), to-dos, calendar events
+  and alarms as flat grouped results; click any result to open its page/editor directly. Escape
+  clears the search and returns the sidebar to the normal grouped page list.
 - Create (`+ New page`), pin/unpin and delete pages with automatic selection fallback.
 - **Page groups in the sidebar:** click **New group** (folder-plus button next to Pages) to create a
   named group. Groups show a page count and expand/collapse state (saved with your data). Start a
@@ -106,9 +121,11 @@ Detailed install steps and building from source are in [Build and run](#build-an
   with your data and survives edits, and search results stay flat without dragging or controls.
   Missing order fields in older stores default cleanly.
 - **Undo/redo, Trash and page history.** `Ctrl/Cmd+Z` undoes and `Ctrl/Cmd+Shift+Z` (or `Ctrl+Y`)
-  redoes text edits (coalesced into one step while typing), pins, moves, reorders, to-dos, alarms
-  and group changes; editable shared drafts use the same shortcuts while view-only pages refuse
-  calmly. Deleting a page moves it to **Trash** (recoverable for 30 days) instead of destroying it
+  redoes text edits (coalesced into one step while typing), pins, moves, reorders, to-dos, alarms,
+  calendar events and group changes; editable shared drafts use the same shortcuts while view-only
+  pages refuse calmly. Destructive and event actions show a calm toast with an inline **Undo**
+  button so a delete, clear-completed, group delete, event save/move or repeat-occurrence split can
+  be reversed with one click. Deleting a page moves it to **Trash** (recoverable for 30 days) instead of destroying it
   immediately; open Trash from the sidebar to **Restore** or confirm **Delete forever** / **Empty
   trash**. Deleted pages keep their group when possible (or fall back to Ungrouped), and recipient
   deletes with delete permission move the owner's page to the owner's Trash. The **Page history**
@@ -116,8 +133,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
   restores) and synced server revisions attributed by actor; select any version to preview it and
   **Restore this version** (undoable, and read-only shared pages hide Restore).
 - **Images, files and attachments.** Use the paperclip button in the Edit formatting bar, pick
-  files, or drop files onto the page. Every attachment — image (PNG/JPEG/GIF/WebP) or other file —
-  is capped at **2 MB**. Images render inline in Preview; other files show as attachment cards.
+  files, drop files onto the page, or **paste images or files from the clipboard** (`Ctrl/Cmd+V` in
+  the Edit body) to insert them as attachments. Every attachment — image (PNG/JPEG/GIF/WebP) or
+  other file — is capped at **2 MB**. Images render inline in Preview; other files show as
+  attachment cards.
   Synced attachments are uploaded to the backend's Cloudflare R2 bucket; Sol keeps only a local
   content-addressed cache by SHA-256 in `<data dir>/attachments` for offline/local-first use,
   uploaded automatically for signed-in pages and downloaded on demand for shared pages.
@@ -157,6 +176,12 @@ Detailed install steps and building from source are in [Build and run](#build-an
   **Formatting shortcuts** sheet listing every style with its `kbd` keycap (Text, Lists, Blocks) and
   closes with Escape-click/outside press or its close button. Hovering any toolbar button shows its
   shortcut in the tooltip, and Preview still shows a quiet `Ctrl+Shift+P` hint to switch to Edit.
+- **Find in page:** `Ctrl/Cmd+F` opens a compact find bar over the open page in both Preview and
+  Edit. A live `1 of N` / `No matches` count updates as you type; **Enter** / **Shift+Enter** (or
+  the up/down buttons) step through matches; all matches are highlighted in Preview and in the
+  Edit body, with the active match ringed/selected and kept in sync when switching modes. Escape
+  or the close button clears the bar and returns focus to the editor/title. Switching pages clears
+  find.
 - **Preview renderer:** clean Markdown rendering with `#`–`######` headings, paragraphs, `---`
   rules, nested `-`/`*` bullets and numbered lists, `- [ ]`/`- [x]` checklists, `>` quotes,
   strikethrough (`~~text~~`), GFM pipe tables with left/right/center column alignment, and fenced
@@ -186,6 +211,21 @@ Detailed install steps and building from source are in [Build and run](#build-an
 - **Clean fresh installs:** a brand-new data folder starts with just one **Welcome to Sol** page —
   no demo notes, pre-filled to-dos or sample alarms. (The richer 5-page/7-to-do/5-alarm fixture is
   only the headless/demo showcase used for screenshots and tests.) Existing data is never touched.
+
+### Command palette & Quick Capture
+- **Command palette (`Ctrl/Cmd+K`).** A centered, calm palette searches actions (**Quick capture**,
+  **New page / to-do / event / alarm**, **Go to Notes / To-dos / Calendar / Alarms**, **Open
+  Settings / Account**, **Toggle theme**, **What's New**) and every page, to-do, calendar event and
+  alarm together. Type to filter, use Up/Down to move through results, Enter to run/open, and Esc
+  or the backdrop to close. Result rows show their type icon, subtitle/date and kind, and opening a
+  to-do/event/alarm jumps to its section and editor.
+- **Quick Capture (`Ctrl/Cmd+Shift+Space` or tray → Quick capture…).** A compact capture overlay
+  with **Note**, **To-do** and **Event** tabs. Type naturally — `Book dentist tomorrow 3pm`,
+  `Lunch with Sam fri 12pm`, `Kyoto day trip Dec 31`, `Taxes Jan 2`, `Dentist in 2 weeks`,
+  `Movie tonight`, or ISO `2027-01-04 08:15` — and a live line previews the parsed title and date/time
+  before saving. Date-only events become all-day events, notes become new pages, to-dos without a
+  date stay plain to-dos, and missing titles show an inline hint. Enter saves, Esc cancels, and
+  the overlay floats above any open dialog (tray capture brings Sol forward).
 
 ### To-dos
 - **Due dates, reminders and repeating tasks.** The **Schedule** button on the add row or any
@@ -235,6 +275,18 @@ Detailed install steps and building from source are in [Build and run](#build-an
   **Monthly**, **Yearly**) and reminders (at start, 5/10/15/30 minutes, 1 hour, 1 day before).
   Date buttons open a month date-picker popup; calendar events sync across devices as the
   `calendar_event` record kind (LWW, tombstones) and appear in the realtime sync pipeline.
+- **Repeat scope when editing series.** Saving, deleting or dragging an occurrence of a repeating
+  event asks **This occurrence** or **All events** in a calm modal instead of silently changing the
+  whole series. *This occurrence* splits the edited/moved occurrence into a standalone non-repeating
+  event (or hides a deleted one) and stores its timestamp in the series' synced `excluded_ms`
+  list; *All events* updates the series schedule (shifting existing exclusions with it). Cancel
+  returns to the editor untouched. Occurrence timestamps survive sync through Sol and the backend
+  payload validation.
+- **Drag events between days.** Drag a personal calendar event chip in Month or an event row in
+  Upcoming onto a day cell/group to move it: the source dims, the target day highlights with an
+  accent border, timed events keep their local start/end time, all-day events keep their length,
+  and the move is undoable from the toast. Repeating events open the repeat scope prompt; shared
+  events, dated to-dos and alarms stay read-only.
 - **Dated to-dos and alarms appear too.** Any to-do with a due date is shown as a read-only
   to-do entry (click jumps to its To-dos editor), and enabled alarms appear at their scheduled
   dates/times — one-shot dates, weekly schedules and legacy next occurrences (click opens the alarm
@@ -312,6 +364,8 @@ Detailed install steps and building from source are in [Build and run](#build-an
   `Shell_NotifyIcon` on Windows) with a native menu:
   - **Open Sol** — shows and focuses the window; a primary click on the icon also opens it (using the
     Wayland XDG activation token when the desktop provides one).
+  - **Quick capture…** — shows Sol and opens the Quick Capture overlay (`Ctrl/Cmd+Shift+Space`
+    also opens it in-app).
   - **Mute alarm sounds** — a checkable item kept in sync with Settings → Mute alarm sounds.
   - **Quit Sol** — the way to fully exit while close-to-tray is on; it saves and quits.
   - **While an alarm rings**, **Snooze 5 min** and **Dismiss alarm** jump to the top of the tray
@@ -969,31 +1023,31 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 206 tests, 56 scene snapshots, 4 scripted flows, 1966 tree assertions
+# one-shot full check: fmt, clippy, 220 tests, 63 scene snapshots, 4 scripted flows, 2117 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `alarms`, `alarm-groups`,
+Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `calendar-drag`, `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
 `ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `update-ready`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 161 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+- **`cargo test`:** 167 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
   seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety and multi-megabyte avatar downloads, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling with per-viewer permission preservation, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping**) + 45 headless integration
-  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 4 calendar UI/ICS/reminder/shared-event/time-guardrail tests in
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety and multi-megabyte avatar downloads, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling with per-viewer permission preservation, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping including `excluded_ms`), **in-page find match ranges, Quick Capture natural date/time parsing, tray Quick capture command, undo slices including calendar events**) + 53 headless integration
+  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 5 calendar UI/ICS/reminder/shared-event/time-guardrail/drag-and-repeat-scope tests in
   `tests/calendar.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
   reminders/recurrence, attachments/export/import/PDF and read-only/shared undo + 1 mock-backend
-  comments/mentions/notifications/history test in `tests/social.rs`):
+  comments/mentions/notifications/history test in `tests/social.rs` + 7 UX tests in `tests/ux.rs` for command palette keyboard/search/actions, Quick Capture modes + tray command, clipboard image/file paste, undo toasts restoring to-dos and events, richer sidebar search and in-page find Preview/Edit selection):
   **page groups (create via New group dialog + validation/Esc, new page in group, move via picker,
   create group from picker, rename, collapse/expand, search across collapsed groups, move to
   Ungrouped, delete group keeping pages)**, **drag-and-drop and double-click sidebar rearrange mode
@@ -1047,9 +1101,13 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   into drafts and the owner's store, popover/field flags, and revoking access while a page is open.
   The calendar integration tests cover Month/Upcoming navigation, day plus/day overlay, event
   validation, create/edit/delete, all-day multi-day date picker, repeats/colors/reminders, ICS
-  import/export, one-shot reminder toast/dedupe and the read-only shared-event viewer/share dialog.
-  All green.
-- **`scripts/verify.sh`:** renders every scene (56 snapshots + 4 scripted flows = 60 PNGs in
+  import/export, one-shot reminder toast/dedupe, the read-only shared-event viewer/share dialog,
+  and dragging one-off/all-day/repeating events between day cells with repeat-scope save, move,
+  delete, occurrence exclusions and undo. The UX integration tests cover the command palette,
+  Quick Capture natural-language parsing/creation, tray Quick capture, clipboard image/file
+  attachment paste, undo toasts restoring deleted to-dos/events, global sidebar search across
+  pages/to-dos/events/alarms and in-page find Preview counts plus Edit selection. All green.
+- **`scripts/verify.sh`:** renders every scene (63 snapshots + 4 scripted flows = 67 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
   accepted statuses, the permission picker and per-row permission pills, name/email search
@@ -1059,10 +1117,13 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   popover and shared Edit mode with remote highlights, plus rich Markdown in dark and light themes
   with tables, nested lists, strikethrough and highlighted Rust/SQL code blocks), the native
   **Calendar Month (`calendar-dark.png`), Upcoming (`calendar-upcoming-dark.png`), light
-  (`calendar-light.png`) and event editor (`calendar-editor.png`)**, runs four scripted input replays (typing a
+  (`calendar-light.png`), event editor (`calendar-editor.png`), drag highlight (`calendar-drag.png`)
+  and repeat scope prompt (`calendar-scope.png`)**, **command palette (`command-palette.png`),
+  Quick Capture (`quick-capture.png`), in-page find (`note-find.png`), global sidebar search
+  (`search.png`) and Undo toast (`undo-toast.png`)**, runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **1966** a11y/element-tree checks
-  across 44 scenes with `scripts/check_trees.py` (including the new calendar scenes, Trash, history, due/repeat,
+  and saving an alarm; snoozing a ringing alarm) and asserts **2117** a11y/element-tree checks
+  across 51 scenes with `scripts/check_trees.py` (including the new UX and calendar scenes, Trash, history, due/repeat,
   schedule dialog, image preview, comments, notifications, Markdown/code and quiet update-ready
   scenes). It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.

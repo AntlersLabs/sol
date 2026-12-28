@@ -88,6 +88,13 @@ snap todo-schedule todo-schedule-dark.png
 snap image-preview image-preview-dark.png
 snap comments comments-dark.png
 snap notifications notifications-dark.png
+snap command-palette command-palette.png
+snap quick-capture quick-capture.png
+snap note-find note-find.png
+snap search search.png
+snap calendar-drag calendar-drag.png
+snap calendar-scope calendar-scope.png
+snap undo-toast undo-toast.png
 
 echo "==> scripted input replays -> $SHOTS/flow-*.png"
 flow() {
@@ -101,7 +108,7 @@ flow alarms scripts/headless/alarm.json saved flow-alarm.png
 flow ring-high scripts/headless/ring-snooze.json snoozed flow-snoozed.png
 
 echo "==> element trees -> $TREES"
-for scene in notes notes-edit format-shortcuts links markdown markdown-light groups todos todo-groups calendar calendar-upcoming calendar-light calendar-editor alarms alarm-groups alarm-editor alarm-calendar settings settings-update settings-account account account-signin account-browser sharing sharing-search invitations arrange drag-reorder shared-page shared-readonly shared-people shared-edit update-available update-ready releases ring-critical empty trash history todo-due todo-schedule image-preview comments notifications; do
+for scene in notes notes-edit format-shortcuts links markdown markdown-light groups todos todo-groups calendar calendar-upcoming calendar-light calendar-editor alarms alarm-groups alarm-editor alarm-calendar settings settings-update settings-account account account-signin account-browser sharing sharing-search invitations arrange drag-reorder shared-page shared-readonly shared-people shared-edit update-available update-ready releases ring-critical empty trash history todo-due todo-schedule image-preview comments notifications command-palette quick-capture note-find search calendar-drag calendar-scope undo-toast; do
   "$BIN" --scene "$scene" --tree "$TREES/$scene.json" --settle >/dev/null 2>&1
 done
 python3 scripts/check_trees.py "$TREES"

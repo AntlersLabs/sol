@@ -1426,6 +1426,7 @@ impl State {
         self.selected_shared = Some(key);
         self.selected_note = None;
         self.section = crate::app::Section::Notes;
+        self.find = None;
         self.note_preview = true;
         self.format_shortcuts_open = false;
         self.alarm_editor = None;
@@ -1445,6 +1446,7 @@ impl State {
     pub(crate) fn leave_shared_page(&mut self) {
         if self.selected_shared.take().is_some() {
             self.shared.draft = None;
+            self.find = None;
             self.stop_collab_session();
         }
     }

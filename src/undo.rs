@@ -4,7 +4,7 @@
 //! restores a precise change without touching unrelated records or settings. Text edits are
 //! coalesced by the app before being handed to [`UndoStack::record`].
 
-use crate::model::{Alarm, Group, Note, Store, Todo};
+use crate::model::{Alarm, CalendarEvent, Group, Note, Store, Todo};
 
 const MAX_ENTRIES: usize = 80;
 
@@ -16,6 +16,7 @@ pub struct StoreSlice {
     groups: Vec<(usize, Group)>,
     todo_groups: Vec<(usize, Group)>,
     alarm_groups: Vec<(usize, Group)>,
+    events: Vec<(usize, CalendarEvent)>,
 }
 
 impl StoreSlice {
@@ -26,6 +27,7 @@ impl StoreSlice {
             && self.groups.is_empty()
             && self.todo_groups.is_empty()
             && self.alarm_groups.is_empty()
+            && self.events.is_empty()
     }
 
     /// Computes the changed items (before positions and after positions) across all record kinds.
@@ -40,6 +42,7 @@ impl StoreSlice {
             diff_vec(&before.todo_groups, &after.todo_groups, |g| g.id);
         (b.alarm_groups, a.alarm_groups) =
             diff_vec(&before.alarm_groups, &after.alarm_groups, |g| g.id);
+        (b.events, a.events) = diff_vec(&before.events, &after.events, |e| e.id);
         (b, a)
     }
 
@@ -50,6 +53,7 @@ impl StoreSlice {
         apply_vec(&mut store.groups, &self.groups, &[], |g| g.id);
         apply_vec(&mut store.todo_groups, &self.todo_groups, &[], |g| g.id);
         apply_vec(&mut store.alarm_groups, &self.alarm_groups, &[], |g| g.id);
+        apply_vec(&mut store.events, &self.events, &[], |e| e.id);
     }
 
     /// Restores this slice while also removing ids that only exist on the opposite side.
@@ -70,6 +74,7 @@ impl StoreSlice {
             &other.alarm_groups,
             |g| g.id,
         );
+        apply_vec(&mut store.events, &self.events, &other.events, |e| e.id);
     }
 }
 

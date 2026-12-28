@@ -14,6 +14,7 @@ use rune_notify::{Click, Identity, Notification, Urgency};
 /// Stable application id for the tray item (`Id` on Linux, accessibility id on macOS).
 pub const TRAY_ID: &str = "sol";
 pub const MENU_OPEN: &str = "open";
+pub const MENU_CAPTURE: &str = "capture";
 pub const MENU_MUTE: &str = "mute";
 pub const MENU_QUIT: &str = "quit";
 pub const MENU_SNOOZE: &str = "snooze";
@@ -40,6 +41,7 @@ pub enum TrayCommand {
     Open {
         token: Option<String>,
     },
+    QuickCapture,
     ToggleMute,
     Quit,
     /// Snooze / dismiss the currently ringing alarm from the tray menu or notification.
@@ -57,6 +59,7 @@ pub fn command_for_event(event: &TrayEvent) -> Option<TrayCommand> {
         }),
         TrayEvent::Menu(id) => match id.as_str() {
             MENU_OPEN => Some(TrayCommand::Open { token: None }),
+            MENU_CAPTURE => Some(TrayCommand::QuickCapture),
             MENU_MUTE => Some(TrayCommand::ToggleMute),
             MENU_QUIT => Some(TrayCommand::Quit),
             MENU_SNOOZE => Some(TrayCommand::SnoozeAlarm),
@@ -88,6 +91,11 @@ pub fn menu(muted: bool, ringing: bool) -> Vec<TrayItem> {
     items.push(TrayItem::Action {
         id: MENU_OPEN.to_string(),
         label: "Open Sol".to_string(),
+        enabled: true,
+    });
+    items.push(TrayItem::Action {
+        id: MENU_CAPTURE.to_string(),
+        label: "Quick capture…".to_string(),
         enabled: true,
     });
     items.push(TrayItem::Check {
@@ -299,6 +307,10 @@ mod tests {
             Some(TrayCommand::Open { token: None })
         );
         assert_eq!(
+            command_for_event(&TrayEvent::Menu(MENU_CAPTURE.into())),
+            Some(TrayCommand::QuickCapture)
+        );
+        assert_eq!(
             command_for_event(&TrayEvent::Menu(MENU_MUTE.into())),
             Some(TrayCommand::ToggleMute)
         );
@@ -326,20 +338,23 @@ mod tests {
     fn tray_menu_has_open_mute_and_quit_and_reflects_alarm_and_mute() {
         for muted in [false, true] {
             let items = menu(muted, false);
-            assert_eq!(items.len(), 4);
+            assert_eq!(items.len(), 5);
             assert!(
                 matches!(&items[0], TrayItem::Action { id, label, .. } if id == MENU_OPEN && label == "Open Sol")
             );
             assert!(
-                matches!(&items[1], TrayItem::Check { id, checked, .. } if id == MENU_MUTE && *checked == muted)
+                matches!(&items[1], TrayItem::Action { id, label, .. } if id == MENU_CAPTURE && label == "Quick capture…")
             );
-            assert!(matches!(items[2], TrayItem::Separator));
             assert!(
-                matches!(&items[3], TrayItem::Action { id, label, .. } if id == MENU_QUIT && label == "Quit Sol")
+                matches!(&items[2], TrayItem::Check { id, checked, .. } if id == MENU_MUTE && *checked == muted)
+            );
+            assert!(matches!(items[3], TrayItem::Separator));
+            assert!(
+                matches!(&items[4], TrayItem::Action { id, label, .. } if id == MENU_QUIT && label == "Quit Sol")
             );
         }
         let ringing = menu(false, true);
-        assert_eq!(ringing.len(), 7);
+        assert_eq!(ringing.len(), 8);
         assert!(
             matches!(&ringing[0], TrayItem::Action { id, label, .. } if id == MENU_SNOOZE && label == "Snooze 5 min")
         );
@@ -348,8 +363,9 @@ mod tests {
         );
         assert!(matches!(ringing[2], TrayItem::Separator));
         assert!(matches!(&ringing[3], TrayItem::Action { id, .. } if id == MENU_OPEN));
-        assert!(matches!(&ringing[5], TrayItem::Separator));
-        assert!(matches!(&ringing[6], TrayItem::Action { id, .. } if id == MENU_QUIT));
+        assert!(matches!(&ringing[4], TrayItem::Action { id, .. } if id == MENU_CAPTURE));
+        assert!(matches!(&ringing[6], TrayItem::Separator));
+        assert!(matches!(&ringing[7], TrayItem::Action { id, .. } if id == MENU_QUIT));
     }
 
     #[test]
