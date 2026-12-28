@@ -2013,3 +2013,25 @@ used for live presence.
   `Sol-0.6.8-x86_64-linux`, `Sol-0.6.8-Windows-x64-Setup.exe`, `Sol-0.6.8-Windows-x64.exe`,
   `Sol-0.6.8-Windows-x64.zip`). Windows jobs used the unsigned path (SignPath variables not
   configured). GitHub Pages updated and the live site reports `softwareVersion` `0.6.8`.
+
+## 52. Release v0.6.9 (December 28, 2026)
+
+- [x] **Fix:** Windows CI updater mock server now sets accepted streams back to blocking mode
+  (Windows inherited nonblocking state from the listener, causing intermittent empty reads/404s)
+  and reads complete HTTP headers before routing; update-check assertion now surfaces the error.
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.6.9`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, and added the **v0.6.9** entry to `src/releases.rs` (**Rock-solid Windows CI**).
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (eighteen bundled
+  releases, v0.6.9 title/summary/highlights) and regenerated snapshots including
+  `releases-dark.png` with the new entry.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.6.9-x86_64.AppImage` (25 MB, SHA-256
+  `813a0ab7524b38df5a1412f4a49d14ad4059f2dc0afde1e108ce4b44bf0b98e1`) and
+  `dist/Sol-0.6.9-x86_64-linux` (57 MB, SHA-256
+  `1727d119996275b28f4452527e056e2e4057647ce87b175ea5795e6d039f93b8`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **161 unit + 45 integration = 206
+  tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1966 tree assertions across 44 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).

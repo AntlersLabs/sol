@@ -51,6 +51,21 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.9",
+        tag: "v0.6.9",
+        date: "December 28, 2026",
+        title: "Rock-solid Windows CI",
+        summary: "Windows CI updater tests no longer flake on fresh connections, keeping main checks and release pipelines reliably green.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[ReleaseSection {
+            heading: "Windows CI reliability",
+            items: &[
+                "The updater mock server now switches accepted sockets back to blocking mode and waits for complete HTTP headers before routing, matching Windows socket inheritance behavior.",
+                "Update-check test failures now include the underlying error message for faster diagnosis.",
+            ],
+        }],
+    },
+    ReleaseNote {
         version: "0.6.8",
         tag: "v0.6.8",
         date: "December 28, 2026",

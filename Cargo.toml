@@ -1,6 +1,6 @@
 [package]
 name = "sol"
-version = "0.6.8"
+version = "0.6.9"
 edition = "2024"
 rust-version = "1.99"
 description = "Sol — Notion-like notes, to-dos and alarms, built with Rune"

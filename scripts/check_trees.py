@@ -218,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.6.8",
+                             "releases-title", "releases-meta", "release-author", "release-0.6.9",
+                             "release-tag-0.6.9", "release-title-0.6.9", "release-author-line-0.6.9",
+                             "release-0.6.8",
                              "release-tag-0.6.8", "release-title-0.6.8", "release-author-line-0.6.8",
                              "release-0.6.7",
                              "release-tag-0.6.7", "release-title-0.6.7", "release-author-line-0.6.7",
@@ -246,9 +248,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (17)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (18)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.6.9", label="v0.6.9")
+check_node(t, "releases", "release-title-0.6.9", label="Rock-solid Windows CI")
+check_node(t, "releases", "release-author-line-0.6.9", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.6.8", label="v0.6.8")
 check_node(t, "releases", "release-title-0.6.8", label="Calm shared-page permissions")
 check_node(t, "releases", "release-author-line-0.6.8", label="By Fahad Bhuiyan")
@@ -294,8 +299,10 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.6.8"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.6.8"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.6.9"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.6.9"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Windows CI updater tests no longer flake on fresh connections"), "releases: v0.6.9 CI summary should be listed")
+ok(any_a11y_contains(t, "The updater mock server now switches accepted sockets back to blocking mode"), "releases: v0.6.9 CI highlight should be listed")
 ok(any_a11y_contains(t, "Shared-page edit and delete permissions now stay consistent"), "releases: v0.6.8 permissions summary should be listed")
 ok(any_a11y_contains(t, "Pushed collaborative page snapshots now preserve your own effective access"), "releases: v0.6.8 permissions highlight should be listed")
 ok(any_a11y_contains(t, "Live permission changes on a shared page no longer slide"), "releases: v0.6.7 header summary should be listed")
