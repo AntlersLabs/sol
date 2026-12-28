@@ -3024,11 +3024,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+5 opens the What's New release-notes tab (fourteen bundled releases: 0.6.5 … 0.1.0).
+    // Ctrl+5 opens the What's New release-notes tab (fifteen bundled releases: 0.6.6 … 0.1.0).
     command(&mut rt, '5');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.6.6").is_some());
     assert!(rt.find("release-0.6.5").is_some());
     assert!(rt.find("release-0.6.4").is_some());
     assert!(rt.find("release-0.6.3").is_some());
@@ -3046,7 +3047,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (14)");
+    assert_eq!(name_of(nav), "What's New (15)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -3055,6 +3056,28 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "releases-title").expect("releases title")),
         "What's New"
     );
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.6.6").expect("v0.6.6 version pill"),
+        "v0.6.6"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.6.6").expect("v0.6.6 release title")),
+        "High-resolution Ocean avatars"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.6.6").expect("v0.6.6 release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.6.6"));
+    assert!(contains_text(&tree, "You're running Sol v0.6.6"));
+    assert!(contains_text(
+        &tree,
+        "Sol now accepts larger Ocean profile photos"
+    ));
+    assert!(contains_text(
+        &tree,
+        "Raised the avatar download limit from 2 MiB to 10 MiB"
+    ));
     assert!(contains_text(
         by_key(&tree, "release-tag-0.6.5").expect("v0.6.5 version pill"),
         "v0.6.5"
@@ -3067,8 +3090,6 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "release-author-line-0.6.5").expect("v0.6.5 release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.6.5"));
-    assert!(contains_text(&tree, "You're running Sol v0.6.5"));
     assert!(contains_text(
         &tree,
         "Sol now has a Month and Upcoming calendar for events"

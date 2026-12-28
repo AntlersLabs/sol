@@ -218,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.6.5",
+                             "releases-title", "releases-meta", "release-author", "release-0.6.6",
+                             "release-tag-0.6.6", "release-title-0.6.6", "release-author-line-0.6.6",
+                             "release-0.6.5",
                              "release-tag-0.6.5", "release-title-0.6.5", "release-author-line-0.6.5",
                              "release-0.6.4",
                              "release-tag-0.6.4", "release-title-0.6.4", "release-author-line-0.6.4",
@@ -240,9 +242,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (14)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (15)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.6.6", label="v0.6.6")
+check_node(t, "releases", "release-title-0.6.6", label="High-resolution Ocean avatars")
+check_node(t, "releases", "release-author-line-0.6.6", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.6.5", label="v0.6.5")
 check_node(t, "releases", "release-title-0.6.5", label="Native calendar, realtime push & fresh icons")
 check_node(t, "releases", "release-author-line-0.6.5", label="By Fahad Bhuiyan")
@@ -279,8 +284,10 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.6.5"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.6.5"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.6.6"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.6.6"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Sol now accepts larger Ocean profile photos"), "releases: v0.6.6 avatar summary should be listed")
+ok(any_a11y_contains(t, "Raised the avatar download limit from 2 MiB to 10 MiB"), "releases: v0.6.6 avatar highlight should be listed")
 ok(any_a11y_contains(t, "Sol now has a Month and Upcoming calendar for events"), "releases: v0.6.5 calendar summary should be listed")
 ok(any_a11y_contains(t, "A new Calendar section (Ctrl/Cmd+3) combines personal events"), "releases: v0.6.5 calendar highlight should be listed")
 ok(any_a11y_contains(t, "Signed-in Sol clients keep an authenticated WebSocket open"), "releases: v0.6.5 realtime highlight should be listed")

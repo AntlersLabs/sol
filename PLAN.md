@@ -1892,3 +1892,27 @@ used for live presence.
   `Sol-0.6.5-Windows-x64-Setup.exe`, `Sol-0.6.5-Windows-x64.exe`, `Sol-0.6.5-Windows-x64.zip`).
   Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages run
   `52202891141` succeeded and the live site reports `softwareVersion` `0.6.5`.
+
+## 48. Release v0.6.6 (December 28, 2026)
+
+- [x] **Fix:** avatar download cap raised from 2 MiB to 10 MiB with a regression test
+  (`sync::tests::avatar_download_accepts_multi_megabyte_photos`); Ocean profile photos up to
+  multi-megabyte sizes (3054×3109 JPEG ≈ 2.6 MB) now load in the sidebar and Account window.
+  HTTPS-only/credential-free/size-capped avatar rules remain intact.
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.6.6`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, and added the **v0.6.6** entry to `src/releases.rs`
+  (**High-resolution Ocean avatars**).
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (fifteen bundled
+  releases, v0.6.6 title/summary/highlights) and regenerated snapshots including
+  `releases-dark.png` with the new entry (visually inspected).
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.6.6-x86_64.AppImage` (25 MB, SHA-256
+  `2456ebc7e89c9f1f1d9255691cc7d400db1c98878517457aa0b39192b1d8552b`) and
+  `dist/Sol-0.6.6-x86_64-linux` (57 MB, SHA-256
+  `6c55796a4e789c21874bed59e3053f1e054f3809a6ae1375650ae7b8f71889ee`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **160 unit + 45 integration = 205
+  tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1930 tree assertions across 44 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).

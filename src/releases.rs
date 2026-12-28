@@ -51,6 +51,21 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.6",
+        tag: "v0.6.6",
+        date: "December 28, 2026",
+        title: "High-resolution Ocean avatars",
+        summary: "Sol now accepts larger Ocean profile photos — up to 10 MiB — so high-resolution account avatars load in the sidebar and Account window instead of falling back to initials.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[ReleaseSection {
+            heading: "Ocean profile photos",
+            items: &[
+                "Raised the avatar download limit from 2 MiB to 10 MiB so multi-megabyte Ocean CDN photos (for example 3054×3109 JPEGs around 2.6 MB) display correctly in the sidebar and Account window.",
+                "Avatar downloads remain HTTPS-only, credential-free and size-capped, with a regression test covering multi-megabyte photos.",
+            ],
+        }],
+    },
+    ReleaseNote {
         version: "0.6.5",
         tag: "v0.6.5",
         date: "December 28, 2026",
