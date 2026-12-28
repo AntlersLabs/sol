@@ -51,6 +51,39 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.6.5",
+        tag: "v0.6.5",
+        date: "December 28, 2026",
+        title: "Native calendar, realtime push & fresh icons",
+        summary: "Sol now has a Month and Upcoming calendar for events, dated to-dos and alarms with ICS import/export, reminders and view-only sharing, plus instant WebSocket push with polling fallback and Keyline Icons duotone artwork.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Calendar — Month & Upcoming",
+                items: &[
+                    "A new Calendar section (Ctrl/Cmd+3) combines personal events, dated to-dos and enabled alarms in a Monday-first month grid and an Upcoming timeline grouped by day.",
+                    "Create events with all-day ranges, guarded 24-hour start/end times, daily through yearly repeats, reminders, notes, location and five calm palette tints; date buttons open a month picker.",
+                    "Import and export RFC 5545-style .ics files with all-day dates, repeats and reminders; click a dated to-do or alarm chip to jump straight to its editor.",
+                    "Share events with other Sol accounts as view-only calendar entries; owner edits refresh shared copies, shared events appear under Shared with me, and revoking access removes them.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Realtime WebSocket push",
+                items: &[
+                    "Signed-in Sol clients keep an authenticated WebSocket open for live notifications, shares, comments, sync hints and collaborative page updates, falling back automatically to HTTP polling whenever it disconnects.",
+                    "Background reconnects with backoff, 15-second pings and polling catch-up keep edits reliable; the socket shares the existing HTTPS port at /api/ws with no separate hostname or port to configure.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Keyline icons & calendar polish",
+                items: &[
+                    "All app icons now use the two-tone Keyline Icons duotone set rendered as crisp Rune vector layers across dark and light themes.",
+                    "Event start/end time fields use the same live 24-hour guardrails as alarms and to-dos, with vertically centered text and clear inline validation.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.6.4",
         tag: "v0.6.4",
         date: "December 27, 2026",

@@ -1849,8 +1849,39 @@ used for live presence.
   reminders/shared-event/time-guardrail tests, headless shortcut updates). Backend **35 feature + 6 unit tests**
   including realtime event share create/force-read/shared workspace/update notification/revoke.
 - [x] **Verification:** Sol `scripts/verify.sh` green — fmt, clippy, **204 tests**, **56 scene
-  snapshots + 4 flows = 60 PNGs**, **1904 tree assertions across 44 scenes**, SEO
+  snapshots + 4 flows = 60 PNGs**, **1918 tree assertions across 44 scenes**, SEO
   checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
   Backend `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`
   green (41 tests). Calendar snapshots visually inspected (dark, light, Upcoming, editor).
 - [ ] **Push/release approval:** local only; no version bump, tag, push or GitHub Release.
+
+## 47. Release v0.6.5 (December 28, 2026)
+
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.6.5`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion` plus calendar/WebSocket features, JSON-LD,
+  screenshots and FAQ, `docs/llms.txt`, README release examples/What's New/latest references, and
+  added the **v0.6.5** entry to `src/releases.rs` (**Native calendar, realtime push & fresh icons**)
+  covering native calendar + ICS + view-only event sharing, WebSocket push with polling fallback,
+  Keyline Icons duotone artwork and guarded event time inputs.
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (fourteen bundled
+  releases, v0.6.5 title/summary/highlights) and regenerated snapshots including
+  `releases-dark.png` with the new entry (visually inspected).
+- [x] **Production backend WebSocket:** pushed `../sol-backend` main through `777ce97` (realtime
+  hub, operational logs, calendar/event-sharing sync, production deployment guide); set
+  `REALTIME_ENABLED=true` in the Dokploy SOL production app (single replica, no Redis needed) and
+  confirmed auto-deploy `pRWoDJB8jrQ3tQDKFA7nb` completed at 01:19 UTC. Verified
+  `GET /api/health` 200, `/api/ws` 401 unauthenticated, and authenticated
+  `wss://sol-backend.kprsoftware.com/api/ws?device_id=…` returned `101 Switching Protocols`,
+  `hello` and `pong` with startup log `fanout="local single-instance"` and client connect logs.
+  No separate `ws-` hostname or port is required: WebSocket shares the HTTPS origin on port 443
+  and the existing backend port 8000 behind Cloudflare/Traefik.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.6.5-x86_64.AppImage` (25 MB, SHA-256
+  `81fb2e1db4b0f57d0d4a63fb14884b54bde3b34d2e17eba2f806247d2b776680`) and
+  `dist/Sol-0.6.5-x86_64-linux` (57 MB, SHA-256
+  `3ffbc25d5c82230c7e72e19b04c6126d3b3ded159b4c1638c403feb6bca3f0f3`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **159 unit + 45 integration = 204
+  tests**, **56 scene snapshots + 4 flows = 60 PNGs**, **1918 tree assertions across 44 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).

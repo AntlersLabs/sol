@@ -1,6 +1,6 @@
 # Sol
 
-> Sol is a free, open-source, local-first Notion-style notes, to-do list and alarm app for Windows and Linux, built in Rust with Rune.
+> Sol is a free, open-source, local-first Notion-style notes, to-do list, calendar and alarm app for Windows and Linux, built in Rust with Rune.
 
 ## Quick links
 
@@ -16,12 +16,13 @@
 
 - Notion-style notes with formatted Markdown Preview by default and a visual Edit toolbar with keyboard shortcut hints.
 - Clickable http(s) and mailto links, selectable Preview text, copy with Ctrl/Cmd+C, headings, nested lists, checklists, quotes, strikethrough, GFM tables, code blocks with syntax highlighting and a Copy button, and nested inline styles.
+- Native Calendar with Month and Upcoming views for personal events, dated to-dos and enabled alarms, all-day ranges, repeats, reminders, RFC 5545-style .ics import/export and view-only event sharing across Sol accounts.
 - To-do lists with Low/Medium/High/Critical priorities, Active/Completed tabs, priority or manual sorting and progress meter.
 - Collapsible, reorderable groups for pages, to-dos and alarms; deleting a group keeps its items.
 - Real local-time alarms with weekly repeat, calendar date picker, live countdown and four priority-synthesized sounds (Low, Medium, High, Critical).
 - System tray background operation with Snooze 5 min / Dismiss alarm actions in notifications and tray.
 - In-app updater from GitHub Releases that checks at launch and every 6 hours, downloads and verifies releases automatically, and installs them on normal quit or next launch (optional Restart now; Settings toggle for manual Update / Restart & update), plus What's New release notes, dark and light themes, spring transitions, ringing glow and rolling digits.
-- Local-first JSON store: works fully offline with no account required and no telemetry. Optional Ocean accounts unlock interval sync and page/group sharing through a self-hosted Laravel + Rust backend (PostgreSQL): invite other internal Sol accounts to a page or whole group by name/email search, choose View only, Can edit, or Can edit & delete per person (delete off by default), let invitees accept or decline in Sol, change or revoke access anytime, see live presence (who is viewing, editing or typing where, with cursor/selection quotes), edit shared pages together, and let only the owner or someone explicitly given delete access remove a page.
+- Local-first JSON store: works fully offline with no account required and no telemetry. Optional Ocean accounts unlock interval sync with realtime WebSocket push (and automatic HTTP polling fallback), plus page/group/event sharing through a self-hosted Laravel + Rust backend (PostgreSQL): invite other internal Sol accounts to a page or whole group by name/email search, choose View only, Can edit, or Can edit & delete per person (delete off by default), let invitees accept or decline in Sol, change or revoke access anytime, see live presence (who is viewing, editing or typing where, with cursor/selection quotes), edit shared pages together, and let only the owner or someone explicitly given delete access remove a page.
 - Safe editing: Ctrl/Cmd+Z undo / Ctrl+Cmd+Shift+Z or Ctrl+Y redo (coalesced typing, structural changes and editable shared drafts), recoverable Trash for 30 days with restore and confirmed permanent delete, and local + synced page history with actor names and restore.
 - To-dos with optional due date/time, reminders (at due time / 10 min / 1 hour / 1 day before) with actionable Complete and Snooze 10 min desktop notifications, and repeating tasks (daily, weekdays, weekly masks, monthly, yearly) that spawn one next occurrence and dedupe across sync.
 - Images and files up to 2 MB each via paperclip picker or file drop, stored by SHA-256 locally and in Cloudflare R2 when synced, proxied with page permissions for shared pages, with inline image previews and attachment cards.

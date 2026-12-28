@@ -4,7 +4,7 @@
 ; Windows Search), an optional desktop shortcut and an uninstaller.
 
 #ifndef AppVersion
-  #define AppVersion "0.6.4"
+  #define AppVersion "0.6.5"
 #endif
 
 [Setup]

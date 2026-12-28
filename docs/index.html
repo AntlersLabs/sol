@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sol — Free open-source Notion-style notes, to-dos &amp; alarms</title>
-  <meta name="description" content="Sol is a free, open-source, local-first notes, to-do and alarm app for Windows and Linux with Markdown pages, groups, priority alarms and updates.">
-  <meta name="keywords" content="Sol, notes app, Notion alternative, open source notes, to-do app, alarm app, Windows notes app, Linux notes app, Rust desktop app, Rune, local-first, Markdown notes, priority alarms">
+  <title>Sol — Free open-source notes, to-dos, calendar &amp; alarms</title>
+  <meta name="description" content="Sol is a free, open-source, local-first notes, to-do, calendar and alarm app for Windows and Linux with Markdown pages, groups, priority alarms and updates.">
+  <meta name="keywords" content="Sol, notes app, Notion alternative, open source notes, to-do app, calendar app, event calendar, alarm app, Windows notes app, Linux notes app, Rust desktop app, Rune, local-first, Markdown notes, priority alarms">
   <meta name="theme-color" content="#1d1d1f">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <link rel="canonical" href="https://antlerslabs.github.io/sol/">
@@ -14,14 +14,14 @@
   <link rel="stylesheet" href="styles.css">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Sol">
-  <meta property="og:title" content="Sol — Notes, to-dos &amp; alarms for Windows and Linux">
-  <meta property="og:description" content="A free, open-source, local-first Notion-style workspace with Markdown pages, to-do lists, groups and priority alarms. Built in Rust on Rune.">
+  <meta property="og:title" content="Sol — Notes, to-dos, calendar &amp; alarms for Windows and Linux">
+  <meta property="og:description" content="A free, open-source, local-first Notion-style workspace with Markdown pages, to-do lists, a Month &amp; Upcoming calendar, groups and priority alarms. Built in Rust on Rune.">
   <meta property="og:url" content="https://antlerslabs.github.io/sol/">
   <meta property="og:image" content="https://antlerslabs.github.io/sol/screenshots/notes-dark.png">
   <meta property="og:image:alt" content="Sol notes app in dark mode showing the formatted Preview of the Welcome to Sol page">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Sol — Notes, to-dos &amp; alarms for Windows and Linux">
-  <meta name="twitter:description" content="Free, open-source, local-first Notion-style notes with to-dos, groups, priority alarms and auto-updates.">
+  <meta name="twitter:title" content="Sol — Notes, to-dos, calendar &amp; alarms for Windows and Linux">
+  <meta name="twitter:description" content="Free, open-source, local-first Notion-style notes with to-dos, a Month &amp; Upcoming calendar, groups, priority alarms and auto-updates.">
   <meta name="twitter:image" content="https://antlerslabs.github.io/sol/screenshots/notes-dark.png">
   <script type="application/ld+json">
   {
@@ -32,11 +32,11 @@
         "@id": "https://antlerslabs.github.io/sol/#app",
         "name": "Sol",
         "alternateName": "Sol — Notes, to-dos & alarms",
-        "description": "Free, open-source, local-first Notion-style notes app with to-do lists, alarm clock, collapsible groups, Markdown Preview and Edit modes, priority alarm sounds, system tray alarms and in-app updates for Windows and Linux.",
+        "description": "Free, open-source, local-first Notion-style notes app with to-do lists, a Month and Upcoming calendar, alarm clock, collapsible groups, Markdown Preview and Edit modes, priority alarm sounds, system tray alarms and in-app updates for Windows and Linux.",
         "applicationCategory": "ProductivityApplication",
         "applicationSubCategory": "Notes and task management",
         "operatingSystem": "Windows 10, Windows 11, Linux",
-        "softwareVersion": "0.6.4",
+        "softwareVersion": "0.6.5",
         "datePublished": "2026-12-25",
         "license": "https://opensource.org/licenses/MIT",
         "isAccessibleForFree": true,
@@ -47,6 +47,7 @@
           "https://antlerslabs.github.io/sol/screenshots/notes-dark.png",
           "https://antlerslabs.github.io/sol/screenshots/todo-groups-dark.png",
           "https://antlerslabs.github.io/sol/screenshots/alarms-groups-dark.png",
+          "https://antlerslabs.github.io/sol/screenshots/calendar-dark.png",
           "https://antlerslabs.github.io/sol/screenshots/ring-critical.png"
         ],
         "featureList": [
@@ -54,6 +55,7 @@
           "Nested lists, tables, strikethrough, highlighted code blocks with Copy, clickable links and selectable Preview text",
           "To-do lists with priorities, Active/Completed tabs and manual or priority sorting",
           "Collapsible, reorderable groups for pages, to-dos and alarms",
+          "Native Month and Upcoming calendar for events, dated to-dos and alarms with ICS import/export, reminders and view-only event sharing",
           "Real local-time alarms with weekly repeat, calendar date picker and priority sounds",
           "System tray background alarms with Snooze and Dismiss notifications",
           "Automatic GitHub Releases updater, install on quit/restart and What's New release notes",
@@ -62,6 +64,7 @@
           "To-do due dates, reminders and recurring tasks",
           "Images and file attachments plus Markdown, zip and PDF import/export",
           "Page comments with @mentions and a notification inbox",
+          "Instant WebSocket sync push with automatic HTTP polling fallback across signed-in devices",
           "Installable mobile-friendly PWA companion at /app for quick capture"
         ],
         "offers": {
@@ -115,6 +118,14 @@
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "Yes. Sign in with Ocean to invite other Sol accounts to pages and page groups by searching their name or email. Choose View only, Can edit, or Can edit & delete for each person — delete stays off by default. Invitees accept or decline in Sol, the sender can change or revoke access at any time, and only accepted members see live presence and edit together (view-only members get live Preview without editing). Sharing a group automatically shares every page in it, and only the owner or someone explicitly given delete access can delete a page."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Sol include a calendar?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. The native Calendar has Month and Upcoming views that combine personal events with dated to-dos and alarms, plus reminders, repeats, .ics import/export and view-only event sharing."
             }
           },
           {
@@ -184,8 +195,8 @@
     <section class="hero wrap">
       <div class="hero-copy">
         <p class="eyebrow">Free &amp; open source · Windows &amp; Linux · 100% Rust on Rune</p>
-        <h1>Notes, to-dos and alarms in one calm, local-first workspace</h1>
-        <p class="lede">Sol is a lightweight, Notion-style desktop app for Windows and Linux: clean Markdown pages that open in a formatted Preview, to-do lists and alarms you can organise into collapsible groups, and real alarm sounds whose priority you can hear.</p>
+        <h1>Notes, to-dos, calendar and alarms in one calm, local-first workspace</h1>
+        <p class="lede">Sol is a lightweight, Notion-style desktop app for Windows and Linux: clean Markdown pages that open in a formatted Preview, to-do lists, a native Month &amp; Upcoming calendar, alarms you can organise into collapsible groups, and real sounds whose priority you can hear.</p>
         <div class="actions">
           <a class="btn primary" href="https://github.com/AntlersLabs/sol/releases/latest">Download Sol</a>
           <a class="btn" href="https://github.com/AntlersLabs/sol">View on GitHub</a>
@@ -204,7 +215,7 @@
 
     <section id="features" class="wrap section">
       <p class="eyebrow">Everything in one quiet app</p>
-      <h2>Notes, to-dos, alarms and the details that make them pleasant</h2>
+      <h2>Notes, to-dos, calendar, alarms and the details that make them pleasant</h2>
       <div class="cards">
         <article class="card">
           <h3>Notion-style notes</h3>
@@ -217,6 +228,10 @@
         <article class="card">
           <h3>To-dos that finish</h3>
           <p>Priorities, Active and Completed tabs, priority or manual sorting, inline editing, inline progress meter and quick add with a target group. Completing a to-do fades it out of Active and into Completed.</p>
+        </article>
+        <article class="card">
+          <h3>A calendar that fits your day</h3>
+          <p>Month and Upcoming views combine personal events with dated to-dos and enabled alarms. Add all-day ranges, repeats and reminders, import or export <code>.ics</code> files, and share events view-only with other Sol accounts.</p>
         </article>
         <article class="card">
           <h3>Alarms you can hear</h3>
@@ -256,6 +271,10 @@
         <figure>
           <img src="screenshots/ring-critical.png" loading="lazy" width="1600" height="1328" alt="Sol critical priority alarm ringing overlay with Snooze 5 min and Dismiss buttons">
           <figcaption>Critical priority alarm ringing</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/calendar-dark.png" loading="lazy" width="1600" height="1328" alt="Sol native month calendar showing events, dated to-dos, alarms and shared events">
+          <figcaption>Native Month calendar with events, to-dos &amp; alarms</figcaption>
         </figure>
         <figure>
           <img src="screenshots/links-dark.png" loading="lazy" width="1600" height="1328" alt="Sol Preview showing clickable links, inline code, quote and numbered list">
@@ -308,6 +327,10 @@
         <details>
           <summary>Can I share pages or work on them together?</summary>
           <p>Yes. Sign in with Ocean to invite other Sol accounts to pages and page groups by searching their name or email. Choose View only, Can edit, or Can edit & delete for each person — delete stays off by default. Invitees accept or decline in Sol, the sender can change or revoke access at any time, and only accepted members see live presence and edit together (view-only members get live Preview without editing). Sharing a group automatically shares every page in it, and only the owner or someone explicitly given delete access can delete a page.</p>
+        </details>
+        <details>
+          <summary>Does Sol include a calendar?</summary>
+          <p>Yes. The native Calendar has Month and Upcoming views that combine personal events with dated to-dos and alarms, plus reminders, repeats, <code>.ics</code> import/export and view-only event sharing.</p>
         </details>
         <details>
           <summary>Which platforms does Sol support?</summary>
