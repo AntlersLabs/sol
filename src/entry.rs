@@ -1297,16 +1297,16 @@ fn scene_update_available(s: &mut State) {
     scene_notes(s);
     let platform = crate::updater::Platform::current();
     let asset_name = match platform {
-        crate::updater::Platform::WindowsExe => "Sol-0.7.0-Windows-x64.exe",
-        crate::updater::Platform::LinuxAppImage => "Sol-0.7.0-x86_64.AppImage",
-        crate::updater::Platform::LinuxBinary => "Sol-0.7.0-x86_64-linux",
+        crate::updater::Platform::WindowsExe => "Sol-0.7.1-Windows-x64.exe",
+        crate::updater::Platform::LinuxAppImage => "Sol-0.7.1-x86_64.AppImage",
+        crate::updater::Platform::LinuxBinary => "Sol-0.7.1-x86_64-linux",
     };
     s.update.info = Some(crate::updater::UpdateInfo {
-        tag: "v0.7.0".into(),
-        version: "0.7.0".into(),
-        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.0".into(),
+        tag: "v0.7.1".into(),
+        version: "0.7.1".into(),
+        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.1".into(),
         asset_name: asset_name.into(),
-        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.7.0/asset".into(),
+        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.7.1/asset".into(),
         asset_size: 23_000_000,
         asset_digest: None,
         platform,
@@ -1320,7 +1320,7 @@ fn scene_update_ready(s: &mut State) {
     scene_update_available(s);
     s.update.phase = UpdatePhase::Ready;
     s.update.downloaded = Some(std::path::PathBuf::from(
-        "/home/you/.local/share/sol/updates/Sol-0.7.0",
+        "/home/you/.local/share/sol/updates/Sol-0.7.1",
     ));
 }
 

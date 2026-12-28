@@ -51,6 +51,37 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.7.0",
+        tag: "v0.7.0",
+        date: "December 28, 2026",
+        title: "Command palette, Quick Capture & calendar polish",
+        summary: "Sol now has a Ctrl/Cmd+K command palette, tray/shortcut Quick Capture with natural dates, calendar drag-and-drop with repeat scope, richer search and find, clipboard attachments and inline Undo toasts.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Command palette & Quick Capture",
+                items: &[
+                    "Press Ctrl/Cmd+K for a calm command palette that searches actions, pages, to-dos, events and alarms; arrow keys move, Enter opens and Esc closes.",
+                    "Open Quick Capture with Ctrl/Cmd+Shift+Space or the tray menu's Quick capture… item to add a note, to-do or event in one line, with natural hints like tomorrow 3pm or Dec 31 previewed live before saving.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Calendar drag-and-drop & repeat scope",
+                items: &[
+                    "Drag personal events between days in Month or Upcoming while keeping local times and all-day lengths; the target day highlights and moves are undoable.",
+                    "Editing, moving or deleting a repeating occurrence now asks This occurrence or All events; per-occurrence exclusions sync across devices and are validated by the backend.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Search, paste & undo",
+                items: &[
+                    "Sidebar search now finds matching pages, to-dos, events and alarms in grouped results, while Ctrl/Cmd+F adds in-page find with live counts and Preview/Edit highlights.",
+                    "Paste images or files straight into a note's Edit body as attachments, and use the inline Undo button on delete, clear, event and repeat-occurrence toasts.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.6.9",
         tag: "v0.6.9",
         date: "December 28, 2026",

@@ -2043,7 +2043,7 @@ used for live presence.
   Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
   and the live site reports `softwareVersion` `0.6.9`.
 
-## 53. UX top picks (December 28, 2026; unreleased, version stays v0.6.9)
+## 53. UX top picks (December 28, 2026; shipped in v0.7.0)
 
 - [x] **Command palette (Ctrl/Cmd+K):** new `palette.rs` + overlay with actions (Quick capture,
   new page/to-do/event/alarm, go to sections, Settings/Account, toggle theme, What's New) and live
@@ -2080,7 +2080,37 @@ used for live presence.
   local sync round-trip coverage. `calendar-drag` / `calendar-scope` scenes and full headless
   drag + scope edit/move/delete/undo test.
 - [x] **Verification & docs:** Sol `scripts/verify.sh` green — fmt, clippy, **167 unit + 53
-  integration = 220 tests**, **63 scene snapshots + 4 scripted flows = 67 PNGs**, **2117 tree
+  integration = 220 tests**, **63 scene snapshots + 4 scripted flows = 67 PNGs**, **2129 tree
   assertions across 51 scenes**, SEO checks; new screenshots visually inspected. Backend
   `cargo fmt --check`, clippy and tests clean (41 tests including excluded_ms validation). README/SYNC/PLAN
-  updated. No version bump, release-note entry, tag, push or release.
+  updated. Shipped in v0.7.0 (section 54).
+
+## 54. Release v0.7.0 (December 28, 2026)
+
+- [x] **Features shipped:** the UX top picks from section 53 — **Ctrl/Cmd+K command palette**
+  (actions, pages, to-dos, events, alarms), **Quick Capture** from `Ctrl/Cmd+Shift+Space` or the
+  tray menu with natural date/time parsing and live preview, **calendar drag-and-drop** in Month
+  and Upcoming plus **This occurrence / All events** repeat scope backed by synced
+  `excluded_ms`, **richer sidebar search** across pages/to-dos/events/alarms, **`Ctrl/Cmd+F` in-page find** with Preview/Edit highlights and counts, **clipboard image/file paste** in the
+  Edit body, and **inline Undo toasts** covering deletes, clears, groups, calendar events and
+  repeat-occurrence splits.
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.7.0`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, and added the **v0.7.0** entry to `src/releases.rs`
+  (**Command palette, Quick Capture & calendar polish**); updated landing-page feature list/card
+  and `docs/llms.txt` with the new UX features.
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (nineteen bundled
+  releases, v0.7.0 title/summary/highlights) and moved updater mock fixtures/scenes to v0.7.1;
+  regenerated all snapshots (sidebar What's New count 19, new `releases-dark.png` entry) and
+  visually inspected the release tab, update banner and UX scenes.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.7.0-x86_64.AppImage` (25 MB, SHA-256
+  `7b331f8e6c2349ff545a373d3c4e4821ca774ebfdc157da01f02b392b518f268`) and
+  `dist/Sol-0.7.0-x86_64-linux` (57 MB, SHA-256
+  `480c225964a2d128236cd73b0c7dbad427e3dd48285fe60d3dd2f8de0ee6c002`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **167 unit + 53 integration = 220
+  tests**, **63 scene snapshots + 4 flows = 67 PNGs**, **2129 tree assertions across 51 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+  Backend `cargo fmt --check`, clippy and 41 tests pass.

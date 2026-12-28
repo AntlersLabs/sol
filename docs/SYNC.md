@@ -429,7 +429,7 @@ the container filesystem.
   (`calendar-light`), event editor (`calendar-editor`), drag highlight (`calendar-drag`), repeat
   scope (`calendar-scope`), command palette (`command-palette`), Quick Capture (`quick-capture`),
   in-page find (`note-find`), global sidebar search (`search`) and Undo toast (`undo-toast`); it
-  checks 2117 tree assertions across 51 scenes (63 scene snapshots + 4 flows = 67 PNGs). New scenes:
+  checks 2129 tree assertions across 51 scenes (63 scene snapshots + 4 flows = 67 PNGs). New scenes:
   `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `calendar-drag`,
   `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `trash`, `history`,
   `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `markdown`,

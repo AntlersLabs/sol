@@ -218,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.6.9",
+                             "releases-title", "releases-meta", "release-author", "release-0.7.0",
+                             "release-tag-0.7.0", "release-title-0.7.0", "release-author-line-0.7.0",
+                             "release-0.6.9",
                              "release-tag-0.6.9", "release-title-0.6.9", "release-author-line-0.6.9",
                              "release-0.6.8",
                              "release-tag-0.6.8", "release-title-0.6.8", "release-author-line-0.6.8",
@@ -248,9 +250,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (18)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (19)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.7.0", label="v0.7.0")
+check_node(t, "releases", "release-title-0.7.0", label="Command palette, Quick Capture & calendar polish")
+check_node(t, "releases", "release-author-line-0.7.0", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.6.9", label="v0.6.9")
 check_node(t, "releases", "release-title-0.6.9", label="Rock-solid Windows CI")
 check_node(t, "releases", "release-author-line-0.6.9", label="By Fahad Bhuiyan")
@@ -299,8 +304,10 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.6.9"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.6.9"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.7.0"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.7.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Sol now has a Ctrl/Cmd+K command palette"), "releases: v0.7.0 summary should be listed")
+ok(any_a11y_contains(t, "Press Ctrl/Cmd+K for a calm command palette"), "releases: v0.7.0 palette highlight should be listed")
 ok(any_a11y_contains(t, "Windows CI updater tests no longer flake on fresh connections"), "releases: v0.6.9 CI summary should be listed")
 ok(any_a11y_contains(t, "The updater mock server now switches accepted sockets back to blocking mode"), "releases: v0.6.9 CI highlight should be listed")
 ok(any_a11y_contains(t, "Shared-page edit and delete permissions now stay consistent"), "releases: v0.6.8 permissions summary should be listed")
@@ -619,14 +626,14 @@ for banned in ["Sync server", "local-first", "30 seconds", "127.0.0.1"]:
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.0 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.1 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.0")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.1")
 
 # ----- update ready for automatic install on quit/restart -------------------------------------
 t = load("update-ready")
 require_keys(t, "update-ready", ["update-banner", "update-restart-banner", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.0 ready"), "update-ready: quiet ready title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.1 ready"), "update-ready: quiet ready title should be visible")
 ok(any_a11y_contains(t, "Installs when Sol quits or restarts."),
    "update-ready: automatic install hint should be visible")
 check_node(t, "update-ready", "update-restart-banner", role="button", label="Restart now")
@@ -638,7 +645,7 @@ t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings",
                                      "auto-update-switch"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.7.0 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.7.1 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
 
 # ----- settings with a signed-in Ocean account (compact account card) ----------------------

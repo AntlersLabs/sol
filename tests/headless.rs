@@ -1744,20 +1744,20 @@ fn scroll_settings_down(rt: &mut Runtime<State>) {
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.7.0-Windows-x64.exe",
+            "Sol-0.7.1-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.7.0-x86_64-linux",
+            "Sol-0.7.1-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.7.0",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.7.0",
+            "tag_name": "v0.7.1",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.7.1",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1806,8 +1806,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error
     );
     let info = rt.state.update.info.clone().expect("update info");
-    assert_eq!(info.tag, "v0.7.0");
-    assert_eq!(info.version, "0.7.0");
+    assert_eq!(info.tag, "v0.7.1");
+    assert_eq!(info.version, "0.7.1");
     assert_eq!(info.asset_name, asset_name);
     assert_eq!(info.asset_size, payload.len() as u64);
 
@@ -1817,8 +1817,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     let button = by_key(&tree, "update-install").expect("Update button in a11y tree");
     assert_eq!(button.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(button), "Update to v0.7.0");
-    assert!(contains_text(&tree, "Update v0.7.0 available"));
+    assert_eq!(name_of(button), "Update to v0.7.1");
+    assert!(contains_text(&tree, "Update v0.7.1 available"));
 
     // Settings shows the update section with the same status and its own action button.
     rt.click("open-settings");
@@ -1826,7 +1826,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     assert_eq!(
         name_of(by_key(&tree, "update-status").expect("update status")),
-        "Sol v0.7.0 is available."
+        "Sol v0.7.1 is available."
     );
     let settings_button = by_key(&tree, "update-install-settings").expect("settings update button");
     assert_eq!(
@@ -1883,20 +1883,20 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
 fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.7.0-Windows-x64.exe",
+            "Sol-0.7.1-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.7.0-x86_64-linux",
+            "Sol-0.7.1-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.7.0",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.7.0",
+            "tag_name": "v0.7.1",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.7.1",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1954,7 +1954,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     let downloaded = dir.join(asset_name);
     assert_eq!(fs::read(&downloaded).unwrap(), payload);
     let pending = updater::read_pending(&dir).expect("pending install marker should be written");
-    assert_eq!(pending.info.tag, "v0.7.0");
+    assert_eq!(pending.info.tag, "v0.7.1");
     assert_eq!(pending.source, downloaded);
     assert!(
         pending
@@ -1967,7 +1967,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     // With automatic updates on, the sidebar shows a quiet ready state and an optional Restart now.
     rt.frame(DT);
     let tree = rt.accessibility_json();
-    assert!(contains_text(&tree, "Update v0.7.0 ready"));
+    assert!(contains_text(&tree, "Update v0.7.1 ready"));
     assert!(contains_text(&tree, "Installs when Sol quits or restarts."));
     assert_eq!(
         name_of(by_key(&tree, "update-restart-banner").expect("quiet restart button")),
@@ -1989,7 +1989,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     ));
     assert!(contains_text(
         &tree,
-        "Sol v0.7.0 is ready — installs when Sol quits or restarts."
+        "Sol v0.7.1 is ready — installs when Sol quits or restarts."
     ));
     rt.click("auto-update-switch");
     rt.frame(DT);
@@ -2005,7 +2005,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     );
     assert!(contains_text(
         &tree,
-        "Sol v0.7.0 is downloaded — restart to finish updating."
+        "Sol v0.7.1 is downloaded — restart to finish updating."
     ));
     scroll_settings_down(&mut rt);
     rt.click("auto-update-switch");
@@ -3040,11 +3040,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+5 opens the What's New release-notes tab (eighteen bundled releases: 0.6.9 … 0.1.0).
+    // Ctrl+5 opens the What's New release-notes tab (nineteen bundled releases: 0.7.0 … 0.1.0).
     command(&mut rt, '5');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.7.0").is_some());
     assert!(rt.find("release-0.6.9").is_some());
     assert!(rt.find("release-0.6.8").is_some());
     assert!(rt.find("release-0.6.7").is_some());
@@ -3066,7 +3067,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (18)");
+    assert_eq!(name_of(nav), "What's New (19)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -3075,6 +3076,28 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "releases-title").expect("releases title")),
         "What's New"
     );
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.7.0").expect("v0.7.0 version pill"),
+        "v0.7.0"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.7.0").expect("v0.7.0 release title")),
+        "Command palette, Quick Capture & calendar polish"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.7.0").expect("v0.7.0 release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.7.0"));
+    assert!(contains_text(&tree, "You're running Sol v0.7.0"));
+    assert!(contains_text(
+        &tree,
+        "Sol now has a Ctrl/Cmd+K command palette"
+    ));
+    assert!(contains_text(
+        &tree,
+        "Press Ctrl/Cmd+K for a calm command palette"
+    ));
     assert!(contains_text(
         by_key(&tree, "release-tag-0.6.9").expect("v0.6.9 version pill"),
         "v0.6.9"
@@ -3087,8 +3110,6 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "release-author-line-0.6.9").expect("v0.6.9 release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.6.9"));
-    assert!(contains_text(&tree, "You're running Sol v0.6.9"));
     assert!(contains_text(
         &tree,
         "Windows CI updater tests no longer flake on fresh connections"
@@ -3450,10 +3471,10 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     // When a newer release is known, the tab points to it above the bundled notes.
     rt.update(|s, tx| {
         s.update.info = Some(sol::updater::UpdateInfo {
-            tag: "v0.7.0".into(),
-            version: "0.7.0".into(),
-            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.0".into(),
-            asset_name: "Sol-0.7.0-x86_64-linux".into(),
+            tag: "v0.7.1".into(),
+            version: "0.7.1".into(),
+            html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.1".into(),
+            asset_name: "Sol-0.7.1-x86_64-linux".into(),
             asset_url: "https://example.invalid/Sol".into(),
             asset_size: 10,
             asset_digest: None,
@@ -3466,7 +3487,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     rt.frame(DT);
     let tree = rt.accessibility_json();
     let notice = by_key(&tree, "release-update-notice").expect("update notice");
-    assert!(contains_text(notice, "v0.7.0 is available"));
+    assert!(contains_text(notice, "v0.7.1 is available"));
     assert!(contains_text(notice, "A newer release is ready to install"));
     rt.update(|s, tx| {
         s.update.info = None;
