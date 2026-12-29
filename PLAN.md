@@ -2183,3 +2183,13 @@ used for live presence.
   tests**, **64 scene snapshots + 4 flows = 68 PNGs**, **2201 tree assertions across 52 scenes**,
   SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
   Backend `cargo fmt --check`, clippy and 41 tests pass.
+- [x] **Publish v0.7.1:** pushed `main` (`c002a69`) and annotated tag `v0.7.1`; backend `main`
+  pushed (`e5f9321`, auto-deploy via Dokploy; production `/api/health` ok, backend Rust CI green
+  while the Docker image job was still running and the pre-existing Frontend formatting lint
+  remains red). Sol CI run `52472177015` green (Linux headless verification + Windows tests, 4m56s);
+  Release run `52472185344` green (12m02s); GitHub Release
+  https://github.com/AntlersLabs/sol/releases/tag/v0.7.1 published (not draft/prerelease) with all
+  five assets (`Sol-0.7.1-x86_64.AppImage`, `Sol-0.7.1-x86_64-linux`,
+  `Sol-0.7.1-Windows-x64-Setup.exe`, `Sol-0.7.1-Windows-x64.exe`, `Sol-0.7.1-Windows-x64.zip`).
+  Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
+  and the live site reports `softwareVersion` `0.7.1`.
