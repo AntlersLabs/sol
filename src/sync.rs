@@ -352,6 +352,8 @@ struct AlarmPayload {
     priority: WirePriority,
     repeat: u8,
     once_date: Option<String>,
+    #[serde(default)]
+    monthly_day: Option<u8>,
     enabled: bool,
     snooze_until_ms: Option<i64>,
     created_ms: i64,
@@ -846,6 +848,7 @@ fn snapshot_records(store: &Store, ws: &WorkspaceSync) -> BTreeMap<String, Value
                     once_date: alarm
                         .once_date
                         .map(|date| date.format("%Y-%m-%d").to_string()),
+                    monthly_day: alarm.monthly_day,
                     enabled: alarm.enabled,
                     snooze_until_ms: alarm.snooze_until_ms,
                     created_ms: alarm.created_ms,
@@ -1256,6 +1259,12 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                 .as_deref()
                 .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
             let _ = payload.order;
+            let monthly_day = payload.monthly_day.map(|day| day.clamp(1, 31));
+            let repeat = if monthly_day.is_some() {
+                crate::model::Repeat::NONE
+            } else {
+                crate::model::Repeat(payload.repeat & crate::model::Repeat::ALL_DAYS)
+            };
             if let Some(index) = store.alarms.iter().position(|alarm| alarm.id == local_id) {
                 {
                     let alarm = &mut store.alarms[index];
@@ -1263,9 +1272,9 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                     alarm.hour = payload.hour.min(23);
                     alarm.minute = payload.minute.min(59);
                     alarm.priority = payload.priority.into();
-                    alarm.repeat =
-                        crate::model::Repeat(payload.repeat & crate::model::Repeat::ALL_DAYS);
+                    alarm.repeat = repeat;
                     alarm.once_date = once_date;
+                    alarm.monthly_day = monthly_day;
                     alarm.enabled = payload.enabled;
                     alarm.snooze_until_ms = payload.snooze_until_ms;
                     alarm.created_ms = payload.created_ms;
@@ -1282,8 +1291,9 @@ fn apply_store_record(store: &mut Store, ws: &mut WorkspaceSync, change: &WireCh
                     hour: payload.hour.min(23),
                     minute: payload.minute.min(59),
                     priority: payload.priority.into(),
-                    repeat: crate::model::Repeat(payload.repeat & crate::model::Repeat::ALL_DAYS),
+                    repeat,
                     once_date,
+                    monthly_day,
                     enabled: payload.enabled,
                     snooze_until_ms: payload.snooze_until_ms,
                     created_ms: payload.created_ms,
@@ -3551,6 +3561,97 @@ mod recurrence_sync_tests {
         }));
         assert!(apply_store_record(&mut store, &mut ws, &change2));
         assert_eq!(store.todos.len(), 2);
+    }
+
+    #[test]
+    fn alarm_monthly_day_plans_and_applies_without_weekly_mask() {
+        use crate::model::Repeat;
+        let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let mut store = Store::empty();
+        let mut ws = WorkspaceSync {
+            initialized: true,
+            ..Default::default()
+        };
+        store.add_alarm(
+            0,
+            Alarm {
+                id: 0,
+                label: "Pay rent".into(),
+                hour: 9,
+                minute: 0,
+                priority: Priority::High,
+                repeat: Repeat::NONE,
+                once_date: Some(date),
+                monthly_day: Some(31),
+                enabled: true,
+                snooze_until_ms: None,
+                created_ms: 0,
+                group_id: None,
+            },
+        );
+        let plan = prepare_sync(&store, &mut ws, 1_000);
+        let pushed = plan
+            .changes
+            .iter()
+            .find(|change| change.kind == SyncKind::Alarm)
+            .expect("alarm change planned");
+        assert_eq!(pushed.data.as_ref().unwrap()["monthly_day"], 31);
+        assert_eq!(pushed.data.as_ref().unwrap()["repeat"], 0);
+        assert_eq!(pushed.data.as_ref().unwrap()["once_date"], "2026-12-25");
+
+        // A remote monthly alarm carrying weekly bits normalizes to monthly-only.
+        let remote_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let page = SyncWireResponse {
+            cursor: 5,
+            has_more: false,
+            accepted: vec![],
+            conflicts: vec![],
+            changes: vec![WireChange {
+                kind: SyncKind::Alarm,
+                id: remote_id.into(),
+                rev: 1,
+                updated_at: 500,
+                deleted: false,
+                data: Some(json!({
+                    "label": "Remote rent",
+                    "hour": 8,
+                    "minute": 30,
+                    "priority": "high",
+                    "repeat": 127,
+                    "once_date": null,
+                    "monthly_day": 15,
+                    "enabled": true,
+                    "snooze_until_ms": null,
+                    "created_ms": 50,
+                    "group_id": null,
+                    "order": 0,
+                })),
+                deleted_at: None,
+                device_id: "remote-device".into(),
+            }],
+            server_time_ms: 2_000,
+        };
+        let pull_plan = SyncPlan {
+            changes: vec![],
+            total_changes: 0,
+            client_time_ms: 1_000,
+            pull_only: false,
+        };
+        apply_sync_pages(
+            &mut store,
+            &mut ws,
+            "local-device",
+            &pull_plan,
+            &[page],
+            2_000,
+        );
+        let pulled = store
+            .alarms
+            .iter()
+            .find(|alarm| alarm.label == "Remote rent")
+            .expect("remote monthly alarm inserted");
+        assert_eq!(pulled.monthly_day, Some(15));
+        assert!(pulled.repeat.once());
     }
 
     #[test]

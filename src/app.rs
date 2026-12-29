@@ -166,8 +166,10 @@ pub struct AlarmEditor {
     pub label: TextEdit,
     pub priority: Priority,
     pub repeat: Repeat,
+    /// Monthly day of month (1–31) when the editor is in monthly-repeat mode.
+    pub monthly_day: Option<u8>,
     /// Chosen calendar date: the exact date for one-shot alarms, or the start date from which a
-    /// repeating alarm's weekly schedule applies.
+    /// repeating alarm's weekly/monthly schedule applies.
     pub date: NaiveDate,
     /// Whether the calendar popup is open.
     pub calendar_open: bool,
@@ -4910,6 +4912,7 @@ impl State {
             label: TextEdit::default(),
             priority: Priority::Medium,
             repeat: Repeat::NONE,
+            monthly_day: None,
             date,
             calendar_open: false,
             calendar_year: date.year(),
@@ -4941,6 +4944,7 @@ impl State {
             label: TextEdit::new(alarm.label.clone()),
             priority: alarm.priority,
             repeat: alarm.repeat,
+            monthly_day: alarm.monthly_day,
             date,
             calendar_open: false,
             calendar_year: date.year(),
@@ -5007,13 +5011,45 @@ impl State {
 
     pub fn alarm_edit_toggle_day(&mut self, day: Weekday) {
         if let Some(ed) = &mut self.alarm_editor {
+            ed.monthly_day = None;
             ed.repeat = ed.repeat.toggle(day);
+            ed.error = None;
         }
     }
 
     pub fn alarm_edit_set_repeat(&mut self, repeat: Repeat) {
         if let Some(ed) = &mut self.alarm_editor {
+            ed.monthly_day = None;
             ed.repeat = repeat;
+            ed.error = None;
+        }
+    }
+
+    /// Switches the alarm editor into monthly-repeat mode, defaulting to the start date's day.
+    pub fn alarm_edit_set_monthly(&mut self) {
+        if let Some(ed) = &mut self.alarm_editor {
+            ed.monthly_day = Some(ed.date.day().clamp(1, 31) as u8);
+            ed.repeat = Repeat::NONE;
+            ed.error = None;
+        }
+    }
+
+    pub fn alarm_edit_set_monthly_day(&mut self, day: u8) {
+        if let Some(ed) = &mut self.alarm_editor {
+            ed.monthly_day = Some(day.clamp(1, 31));
+            ed.repeat = Repeat::NONE;
+            ed.error = None;
+        }
+    }
+
+    /// Moves the monthly day-of-month by `delta`, wrapping 1–31.
+    pub fn alarm_edit_step_monthly_day(&mut self, delta: i32) {
+        if let Some(ed) = &mut self.alarm_editor {
+            let current = ed.monthly_day.unwrap_or_else(|| ed.date.day() as u8) as i32;
+            let next = (current - 1 + delta).rem_euclid(31) + 1;
+            ed.monthly_day = Some(next as u8);
+            ed.repeat = Repeat::NONE;
+            ed.error = None;
         }
     }
 
@@ -5096,10 +5132,16 @@ impl State {
             ed.error = Some("Enter a time between 00:00 and 23:59.".into());
             return false;
         };
-        let repeat = ed.repeat;
+        let monthly_day = ed.monthly_day.map(|day| day.clamp(1, 31));
+        let repeat = if monthly_day.is_some() {
+            Repeat::NONE
+        } else {
+            ed.repeat
+        };
         // The calendar date is always meaningful: a one-shot alarm rings on exactly that date/time
-        // (which must be in the future); a repeating alarm starts its weekly schedule on that date.
-        if repeat.once() {
+        // (which must be in the future); a repeating alarm starts its weekly/monthly schedule on
+        // that date.
+        if monthly_day.is_none() && repeat.once() {
             let candidate = ed
                 .date
                 .and_hms_opt(hour as u32, minute as u32, 0)
@@ -5130,6 +5172,7 @@ impl State {
                     alarm.minute = minute;
                     alarm.priority = priority;
                     alarm.repeat = repeat;
+                    alarm.monthly_day = monthly_day;
                     alarm.once_date = once_date;
                     alarm.snooze_until_ms = None;
                     alarm.group_id = group_id;
@@ -5150,6 +5193,7 @@ impl State {
                         minute,
                         priority,
                         repeat,
+                        monthly_day,
                         once_date,
                         enabled: true,
                         snooze_until_ms: None,
@@ -6351,6 +6395,61 @@ mod tests {
             later,
             "Tuesday Jan 5 2027 is the first ring"
         );
+    }
+
+    #[test]
+    fn alarm_editor_monthly_repeat_saves_and_round_trips() {
+        let mut s = State::demo();
+        s.open_new_alarm();
+        s.alarm_edit_set_monthly();
+        assert_eq!(s.alarm_editor.as_ref().unwrap().monthly_day, Some(25));
+        assert!(s.alarm_editor.as_ref().unwrap().repeat.once());
+        s.alarm_edit_step_monthly_day(6);
+        assert_eq!(s.alarm_editor.as_ref().unwrap().monthly_day, Some(31));
+        s.alarm_edit_step_monthly_day(1);
+        assert_eq!(s.alarm_editor.as_ref().unwrap().monthly_day, Some(1));
+        s.alarm_edit_step_monthly_day(-1);
+        assert_eq!(s.alarm_editor.as_ref().unwrap().monthly_day, Some(31));
+        s.alarm_edit_set_monthly_day(31);
+        {
+            let ed = s.alarm_editor.as_mut().unwrap();
+            ed.time_buf.replace_text("09:00");
+            ed.label.replace_text("Pay rent");
+        }
+        assert!(s.save_alarm_editor());
+        let saved = s.store.alarms.last().unwrap().clone();
+        assert_eq!(saved.monthly_day, Some(31));
+        assert!(saved.repeat.once());
+        assert!(saved.is_monthly() && !saved.is_once());
+        assert_eq!(saved.repeat_label(), "Monthly on the 31st");
+        assert_eq!(
+            saved.once_date,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 25).unwrap())
+        );
+        let next = s.next_ring(&saved, s.now_ms()).expect("monthly next ring");
+        let dt = Local.timestamp_millis_opt(next).single().unwrap();
+        assert_eq!(
+            dt.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()
+        );
+        assert_eq!((dt.hour(), dt.minute()), (9, 0));
+
+        // Editing round-trips monthly_day; switching back to weekly clears it.
+        s.open_edit_alarm(saved.id);
+        assert_eq!(s.alarm_editor.as_ref().unwrap().monthly_day, Some(31));
+        s.alarm_edit_toggle_day(Weekday::Tue);
+        assert_eq!(s.alarm_editor.as_ref().unwrap().monthly_day, None);
+        assert!(s.save_alarm_editor());
+        let weekly = s.store.alarm(saved.id).unwrap();
+        assert_eq!(weekly.monthly_day, None);
+        assert!(weekly.repeat.has(Weekday::Tue));
+
+        // Monthly alarms allow a past start date (only one-shot alarms require the future).
+        s.open_edit_alarm(saved.id);
+        s.alarm_edit_set_monthly_day(15);
+        s.alarm_edit_pick_date(NaiveDate::from_ymd_opt(2025, 1, 1).unwrap());
+        assert!(s.save_alarm_editor());
+        assert_eq!(s.store.alarm(saved.id).unwrap().monthly_day, Some(15));
     }
 
     #[test]

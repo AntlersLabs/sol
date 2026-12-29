@@ -340,6 +340,10 @@ pub struct Alarm {
     /// "today if still ahead, else tomorrow" behavior; weekly alarms ignore it.
     #[serde(default)]
     pub once_date: Option<NaiveDate>,
+    /// When set (1–31), rings monthly on this day of the month; shorter months clamp to their
+    /// last day (e.g. 31 → Feb 28/29). Monthly alarms keep `Repeat::NONE`.
+    #[serde(default)]
+    pub monthly_day: Option<u8>,
     pub enabled: bool,
     /// While set, the alarm rings at this instant regardless of its weekly schedule.
     pub snooze_until_ms: Option<i64>,
@@ -353,6 +357,39 @@ impl Alarm {
     pub fn time_text(&self) -> String {
         format_time_hm(self.hour, self.minute)
     }
+
+    /// True when this alarm repeats monthly rather than on a weekly mask.
+    pub fn is_monthly(&self) -> bool {
+        self.monthly_day.is_some()
+    }
+
+    /// True for an alarm that rings only once (neither weekly nor monthly).
+    pub fn is_once(&self) -> bool {
+        self.monthly_day.is_none() && self.repeat.once()
+    }
+
+    /// Human repeat description used on cards, search, palette and the ring overlay.
+    pub fn repeat_label(&self) -> String {
+        match self.monthly_day {
+            Some(day) => format!("Monthly on the {}", ordinal_day(day)),
+            None => self.repeat.label(),
+        }
+    }
+}
+
+/// English ordinal day of month (1st, 2nd, 3rd, 4th, … 31st), clamped to 1–31.
+pub fn ordinal_day(day: u8) -> String {
+    let day = day.clamp(1, 31);
+    let suffix = match day % 100 {
+        11..=13 => "th",
+        _ => match day % 10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        },
+    };
+    format!("{day}{suffix}")
 }
 
 /// Recurrence for calendar events (anchored at the event's start date/time).
@@ -853,6 +890,7 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
                 priority,
                 repeat,
                 once_date: None,
+                monthly_day: None,
                 enabled,
                 snooze_until_ms: None,
                 created_ms: now_ms - 9 * day,
@@ -875,6 +913,10 @@ You're reading the formatted **Preview**. Choose **Edit** in the top-right (or p
         self.alarms.retain(|a| a.hour < 24 && a.minute < 60);
         for alarm in &mut self.alarms {
             alarm.repeat.0 &= Repeat::ALL_DAYS;
+            if let Some(day) = alarm.monthly_day {
+                alarm.monthly_day = Some(day.clamp(1, 31));
+                alarm.repeat = Repeat::NONE;
+            }
         }
         self.events.retain(|event| !event.title.trim().is_empty());
         for event in &mut self.events {
@@ -2073,6 +2115,7 @@ mod tests {
                 priority: Priority::Low,
                 repeat: Repeat::NONE,
                 once_date: None,
+                monthly_day: None,
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: 0,
@@ -2271,6 +2314,7 @@ mod tests {
                 priority: Priority::High,
                 repeat: Repeat(Repeat::ALL_DAYS),
                 once_date: None,
+                monthly_day: None,
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: 0,
@@ -2298,6 +2342,7 @@ mod tests {
                 priority: Priority::High,
                 repeat: Repeat::NONE,
                 once_date: Some(date),
+                monthly_day: None,
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: 0,
@@ -2406,6 +2451,7 @@ mod tests {
                 priority: Priority::Medium,
                 repeat: Repeat(Repeat::ALL_DAYS),
                 once_date: None,
+                monthly_day: None,
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: 0,
@@ -2422,6 +2468,7 @@ mod tests {
                 priority: Priority::Low,
                 repeat: Repeat::NONE,
                 once_date: None,
+                monthly_day: None,
                 enabled: false,
                 snooze_until_ms: None,
                 created_ms: 0,

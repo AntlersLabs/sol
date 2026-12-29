@@ -230,7 +230,7 @@ pub fn alarm_occurrences(
         all_day: false,
         series_start_ms: ms,
     };
-    if alarm.repeat.once() {
+    if alarm.monthly_day.is_none() && alarm.repeat.once() {
         if let Some(date) = alarm.once_date {
             let Some(naive) = date.and_hms_opt(alarm.hour as u32, alarm.minute as u32, 0) else {
                 return Vec::new();
@@ -290,13 +290,18 @@ pub fn alarm_occurrences(
     };
     let mut out = Vec::new();
     for _ in 0..1000 {
-        let Some(next) = alarm::next_occurrence_dated(
-            alarm.hour,
-            alarm.minute,
-            alarm.repeat,
-            alarm.once_date,
-            after,
-        ) else {
+        let next = if let Some(day) = alarm.monthly_day {
+            alarm::next_monthly_occurrence(alarm.hour, alarm.minute, day, alarm.once_date, after)
+        } else {
+            alarm::next_occurrence_dated(
+                alarm.hour,
+                alarm.minute,
+                alarm.repeat,
+                alarm.once_date,
+                after,
+            )
+        };
+        let Some(next) = next else {
             break;
         };
         let Some(ms) = at_ms(next) else {
@@ -930,6 +935,7 @@ mod tests {
             priority: crate::model::Priority::Medium,
             repeat: Repeat(Repeat::WEEKDAYS),
             once_date: Some(NaiveDate::from_ymd_opt(2026, 12, 28).unwrap()),
+            monthly_day: None,
             enabled: true,
             snooze_until_ms: None,
             created_ms: 0,
@@ -943,6 +949,7 @@ mod tests {
         let once = Alarm {
             repeat: Repeat::NONE,
             once_date: Some(NaiveDate::from_ymd_opt(2026, 12, 30).unwrap()),
+            monthly_day: None,
             ..weekly.clone()
         };
         let occ = alarm_occurrences(&once, range_start, range_end, start);
@@ -952,6 +959,7 @@ mod tests {
         let legacy = Alarm {
             repeat: Repeat::NONE,
             once_date: None,
+            monthly_day: None,
             ..weekly
         };
         let occ = alarm_occurrences(
@@ -962,6 +970,36 @@ mod tests {
         );
         assert_eq!(occ.len(), 1);
         assert_eq!(occ[0].start_ms, local_ms(2026, 12, 28, 9, 30));
+    }
+
+    #[test]
+    fn alarm_occurrences_include_monthly_clamped_days() {
+        let alarm = Alarm {
+            id: 9,
+            label: "Rent".into(),
+            hour: 9,
+            minute: 30,
+            priority: crate::model::Priority::High,
+            repeat: Repeat::NONE,
+            once_date: Some(NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()),
+            monthly_day: Some(31),
+            enabled: true,
+            snooze_until_ms: None,
+            created_ms: 0,
+            group_id: None,
+        };
+        let range_start = local_midnight_ms(NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+        let range_end = local_midnight_ms(NaiveDate::from_ymd_opt(2027, 4, 1).unwrap());
+        let occ = alarm_occurrences(&alarm, range_start, range_end, range_start);
+        let starts: Vec<i64> = occ.iter().map(|o| o.start_ms).collect();
+        assert_eq!(
+            starts,
+            vec![
+                local_ms(2027, 1, 31, 9, 30),
+                local_ms(2027, 2, 28, 9, 30),
+                local_ms(2027, 3, 31, 9, 30),
+            ]
+        );
     }
 
     #[test]

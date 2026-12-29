@@ -289,7 +289,7 @@ Detailed install steps and building from source are in [Build and run](#build-an
   events, dated to-dos and alarms stay read-only.
 - **Dated to-dos and alarms appear too.** Any to-do with a due date is shown as a read-only
   to-do entry (click jumps to its To-dos editor), and enabled alarms appear at their scheduled
-  dates/times — one-shot dates, weekly schedules and legacy next occurrences (click opens the alarm
+  dates/times — one-shot dates, weekly schedules, monthly dates clamped to each month's last day and legacy next occurrences (click opens the alarm
   editor). Today's cell opens a day overlay listing every item on that day with a **New event on
   this day** action; busy cells show up to three prioritized entries (events and shared events
   first, then dated to-dos, then alarms) plus a **+N more** button.
@@ -308,7 +308,7 @@ Detailed install steps and building from source are in [Build and run](#build-an
   (`event_updated`), and revoking access removes the event immediately.
 
 ### Alarms
-- Real local-time alarms with 24-hour time, label, one-shot or weekly repeat days, enable switch, edit and delete.
+- Real local-time alarms with 24-hour time, label, one-shot, weekly repeat days or **monthly repeat** on a chosen day of the month (1–31, with a **Last day** shortcut; days beyond a shorter month ring on its last day — 31st → Feb 28/29, Apr 30), enable switch, edit and delete.
 - **Alarm groups:** **New group** in the Alarms toolbar creates named alarm groups, and the alarm
   editor has a **Group** chip row (Ungrouped + every group) so new and edited alarms can be filed
   directly. Each alarm row has a folder button to move it between groups; group headers show live
@@ -320,7 +320,7 @@ Detailed install steps and building from source are in [Build and run](#build-an
   accent, muted and unclickable past days, a quick **Today** button, and Esc / click-outside to close.
   For a one-shot alarm the picked date is the exact calendar day and time (saved as `once_date`, and it
   must be in the future). For a repeating alarm the row is titled **Start date** and its date becomes
-  the start of the weekly schedule — weekdays before it are skipped (`once_date` holds the start date).
+  the start of the weekly or monthly schedule — earlier occurrences are skipped (`once_date` holds the start date).
 - Alarm cards sorted by next ring; next-alarm banner with the soonest alarm and a **live countdown**.
   Under an hour the countdown shows seconds and ticks every second (`in 45s`, `in 14m 05s`,
   `in 59m 30s`); longer waits show hours/minutes and refresh on minute boundaries. The app wakes
@@ -329,14 +329,15 @@ Detailed install steps and building from source are in [Build and run](#build-an
   characters, live 24-hour range limits, extra digits ignored, invalid/partial values marked until
   fixed) paired with a tactile **Hour / Minute drum dial** (Rune Kit wheel picker: scroll, drag,
   tap a neighbour row or use arrow keys; stays mirrored with the typed field), plus label, priority
-  picker, weekday chips, quick `Every day` / `Once` buttons, **Test sound**, and a live description
-  of the selected sound.
+  picker, weekday chips, quick `Every day` / `Monthly` / `Once` mode buttons, a monthly day stepper
+  (`‹ Day 15 ›`) with a **Last day** shortcut that replaces the weekday chips, **Test sound**, and a
+  live description of the selected sound.
 - **Ringing overlay**: priority-coloured card with large time, label, repeat/sound summary, **Snooze 5 min**
   and **Dismiss** (and a quiet "Audio unavailable" note if the output device cannot be opened). The
   card breathes with a subtle pulse, its priority dot pulses and a priority-coloured radial glow
   spreads behind it.
   It traps focus, blocks navigation and ignores Escape — you have to choose.
-- Snoozing re-rings after five minutes; dismissing a weekly alarm schedules its next occurrence and a
+- Snoozing re-rings after five minutes; dismissing a weekly or monthly alarm schedules its next occurrence and a
   one-shot alarm turns itself off. Due alarms ring one at a time, highest priority first.
 - Scheduling sleeps at rest: the next ring is armed with Rune's wall-clock wake API and re-evaluated on
   sleep/wake and clock changes. Missed occurrences ring when the app is awake again.
@@ -1025,26 +1026,26 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 220 tests, 63 scene snapshots, 4 scripted flows, 2129 tree assertions
+# one-shot full check: fmt, clippy, 227 tests, 64 scene snapshots, 4 scripted flows, 2168 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `calendar-drag`, `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `alarms`, `alarm-groups`,
+Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `alarm-monthly`, `calendar-drag`, `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `alarms`, `alarm-groups`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
 `ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `update-ready`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean.
-- **`cargo test`:** 167 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
-  seed content**, alarm scheduling incl. calendar dates & weekly start dates, sound synthesis, markdown
+- **`cargo test`:** 173 unit tests (model incl. **fresh vs demo store, page / to-do / alarm groups / reordering / orphan repair / old-store migration**, storage incl. **fresh-install
+  seed content**, alarm scheduling incl. calendar dates, weekly start dates and monthly repeat clamping (31st → Feb 28/29, Apr 30; start-date bounds; dismissal/snooze), sound synthesis, markdown
   incl. italic/nested styles, **links: markdown labels, bare URLs, punctuation trimming, schemes**, app state incl. to-do priorities/sorting/reordering, **formatting
   commands** for inline/block styles/toggling/selections, **release-notes data/author credits/initials
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety and multi-megabyte avatar downloads, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling with per-viewer permission preservation, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping including `excluded_ms`), **in-page find match ranges, Quick Capture natural date/time parsing, tray Quick capture command, undo slices including calendar events**) + 53 headless integration
-  tests on `App::headless_runtime` (29 in `tests/headless.rs` + 5 calendar UI/ICS/reminder/shared-event/time-guardrail/drag-and-repeat-scope tests in
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety and multi-megabyte avatar downloads, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling with per-viewer permission preservation, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping including `excluded_ms`), **in-page find match ranges, Quick Capture natural date/time parsing, tray Quick capture command, undo slices including calendar events, monthly alarm editor/save, calendar monthly alarm occurrences and alarm sync payload monthly_day**) + 54 headless integration
+  tests on `App::headless_runtime` (30 in `tests/headless.rs` + 5 calendar UI/ICS/reminder/shared-event/time-guardrail/drag-and-repeat-scope tests in
   `tests/calendar.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
   `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
@@ -1108,8 +1109,9 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   delete, occurrence exclusions and undo. The UX integration tests cover the command palette,
   Quick Capture natural-language parsing/creation, tray Quick capture, clipboard image/file
   attachment paste, undo toasts restoring deleted to-dos/events, global sidebar search across
-  pages/to-dos/events/alarms and in-page find Preview counts plus Edit selection. All green.
-- **`scripts/verify.sh`:** renders every scene (63 snapshots + 4 scripted flows = 67 PNGs in
+  pages/to-dos/events/alarms and in-page find Preview counts plus Edit selection; the monthly alarm
+  UI test covers the mode button, day stepper, Last day shortcut, hint wrapping and save/edit round-trip. All green.
+- **`scripts/verify.sh`:** renders every scene (64 snapshots + 4 scripted flows = 68 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
   accepted statuses, the permission picker and per-row permission pills, name/email search
@@ -1122,10 +1124,11 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   (`calendar-light.png`), event editor (`calendar-editor.png`), drag highlight (`calendar-drag.png`)
   and repeat scope prompt (`calendar-scope.png`)**, **command palette (`command-palette.png`),
   Quick Capture (`quick-capture.png`), in-page find (`note-find.png`), global sidebar search
-  (`search.png`) and Undo toast (`undo-toast.png`)**, runs four scripted input replays (typing a
+  (`search.png`), Undo toast (`undo-toast.png`) and monthly-repeat alarm editor (`alarm-monthly.png`)**,
+  runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **2129** a11y/element-tree checks
-  across 51 scenes with `scripts/check_trees.py` (including the new UX and calendar scenes, Trash, history, due/repeat,
+  and saving an alarm; snoozing a ringing alarm) and asserts **2168** a11y/element-tree checks
+  across 52 scenes with `scripts/check_trees.py` (including the new UX, calendar and monthly-alarm scenes, Trash, history, due/repeat,
   schedule dialog, image preview, comments, notifications, Markdown/code and quiet update-ready
   scenes). It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.

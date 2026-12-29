@@ -680,6 +680,107 @@ fn time_fields_guard_typed_input_against_overlong_and_invalid_times() {
 }
 
 #[test]
+fn monthly_alarm_editor_sets_steppers_and_saves() {
+    let mut rt = demo();
+    rt.frame(0.0);
+    rt.click("nav-alarms");
+    rt.frame(DT);
+    rt.click("new-alarm");
+    rt.frame(DT);
+
+    rt.click("repeat-monthly");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().monthly_day,
+        Some(25)
+    );
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "alarm-monthly").is_some());
+    assert!(
+        by_key(&tree, "day-mon").is_none(),
+        "day chips hide in monthly mode"
+    );
+    assert!(contains_text(&tree, "Repeats monthly on the 25th"));
+    assert!(has_state(
+        by_key(&tree, "repeat-monthly").unwrap(),
+        "selected"
+    ));
+
+    rt.click("repeat-last-day");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().monthly_day,
+        Some(31)
+    );
+    assert!(contains_text(
+        &rt.accessibility_json(),
+        "shorter months ring on their last day"
+    ));
+    rt.click("alarm-monthly-prev");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().monthly_day,
+        Some(30)
+    );
+    rt.click("alarm-monthly-next");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().monthly_day,
+        Some(31)
+    );
+
+    rt.update(|s, tx| {
+        let ed = s.alarm_editor.as_mut().unwrap();
+        ed.time_buf.replace_text("09:00");
+        ed.label.replace_text("Pay rent");
+        tx.instant();
+    });
+    rt.click("priority-high");
+    rt.frame(DT);
+    rt.click("alarm-save");
+    rt.frame(DT);
+    assert!(rt.state.alarm_editor.is_none());
+    let saved = rt.state.store.alarms.last().unwrap().clone();
+    assert_eq!(saved.label, "Pay rent");
+    assert_eq!(saved.monthly_day, Some(31));
+    assert!(saved.repeat.once() && saved.is_monthly() && !saved.is_once());
+    assert_eq!(
+        saved.once_date,
+        Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap())
+    );
+    assert!(contains_text(
+        &rt.accessibility_json(),
+        "Monthly on the 31st"
+    ));
+
+    // Editing shows the monthly controls; switching to Once hides them, and Monthly returns.
+    rt.click(&format!("alarm-edit-{}", saved.id));
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().monthly_day,
+        Some(31)
+    );
+    rt.click("repeat-once");
+    rt.frame(DT);
+    assert_eq!(rt.state.alarm_editor.as_ref().unwrap().monthly_day, None);
+    assert!(rt.find("day-mon").is_some());
+    rt.click("repeat-monthly");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().monthly_day,
+        Some(25)
+    );
+    rt.click("repeat-last-day");
+    rt.frame(DT);
+    rt.click("alarm-save");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.store.alarm(saved.id).unwrap().monthly_day,
+        Some(31)
+    );
+}
+
+#[test]
 fn alarm_editor_creates_edits_validates_and_lists_alarms() {
     let mut rt = demo();
     rt.frame(0.0);
@@ -1340,6 +1441,7 @@ fn due_alarms_ring_one_at_a_time_in_priority_order() {
                 priority,
                 repeat: sol::model::Repeat(sol::model::Repeat::WEEKDAYS),
                 once_date: None,
+                monthly_day: None,
                 enabled: true,
                 snooze_until_ms: None,
                 created_ms: now,

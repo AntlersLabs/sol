@@ -553,7 +553,7 @@ require_keys(t, "alarm-editor", ["alarm-editor", "alarm-editor-backdrop", "alarm
                                  "alarm-label", "alarm-group-options", "alarm-group-option-none",
                                  "priority-low", "priority-medium", "priority-high", "priority-critical",
                                  "test-sound", "day-mon", "day-tue", "day-wed", "day-thu", "day-fri", "day-sat", "day-sun",
-                                 "repeat-everyday", "repeat-once", "alarm-editor-delete", "alarm-cancel", "alarm-save",
+                                 "repeat-everyday", "repeat-monthly", "repeat-once", "alarm-editor-delete", "alarm-cancel", "alarm-save",
                                  "alarm-date"])
 check_node(t, "alarm-editor", "alarm-editor", role="dialog", label="Edit alarm", state="modal")
 check_node(t, "alarm-editor", "alarm-time", role="text-input", label="Alarm time, 24-hour HH:MM", value="09:30")
@@ -569,12 +569,29 @@ check_node(t, "alarm-editor", "day-tue", role="button", label="Tuesday on", stat
 check_node(t, "alarm-editor", "day-fri", role="button", label="Friday on", state="selected")
 check_node(t, "alarm-editor", "day-sat", role="button", label="Saturday off")
 check_node(t, "alarm-editor", "alarm-date", role="button", label="Alarm start date: Friday, December 25, 2026. Open calendar")
+check_node(t, "alarm-editor", "repeat-monthly", role="button", label="Monthly", not_state="selected")
 check_node(t, "alarm-editor", "alarm-save", role="button", label="Save changes")
 check_node(t, "alarm-editor", "alarm-cancel", role="button", label="Cancel")
 check_node(t, "alarm-editor", "test-sound", role="button", label="Test sound")
 check_node(t, "alarm-editor", "alarm-time-error", present=False)
 check_node(t, "alarm-editor", "note-title", present=False)  # background is inert behind the modal
 ok(any_a11y_contains(t, "Urgent triple beeps"), "alarm-editor: selected sound hint should be visible")
+
+# ----- alarm monthly repeat editor ----------------------------------------------------------
+t = load("alarm-monthly")
+require_keys(t, "alarm-monthly", ["alarm-editor", "alarm-monthly", "alarm-monthly-prev",
+                                  "alarm-monthly-next", "alarm-monthly-day", "repeat-monthly",
+                                  "repeat-last-day", "repeat-once", "alarm-date", "alarm-save",
+                                  "alarm-cancel"])
+check_node(t, "alarm-monthly", "alarm-monthly", role="group", label="Monthly repeat day")
+check_node(t, "alarm-monthly", "alarm-monthly-day", role="group", label="Day of month: 31")
+check_node(t, "alarm-monthly", "repeat-monthly", role="button", label="Monthly", state="selected")
+check_node(t, "alarm-monthly", "repeat-once", role="button", label="Once", not_state="selected")
+check_node(t, "alarm-monthly", "repeat-last-day", role="button", label="Last day")
+check_node(t, "alarm-monthly", "alarm-date", role="button", label="Alarm start date: Friday, December 25, 2026. Open calendar")
+ok("day-mon" not in el_keys(t), "alarm-monthly: weekday chips are hidden in monthly mode")
+ok(any_a11y_contains(t, "Repeats monthly on the 31st"), "alarm-monthly: monthly repeat hint is visible")
+ok(any_a11y_contains(t, "shorter months ring on their last day"), "alarm-monthly: clamp hint is visible")
 
 # ----- alarm calendar (date picker for one-shot alarms) ------------------------------------
 t = load("alarm-calendar")
@@ -1152,4 +1169,4 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 51 scenes")
+print(f"OK: {checks} headless tree assertions passed across 52 scenes")

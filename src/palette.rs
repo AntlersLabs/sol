@@ -316,7 +316,7 @@ pub fn entries(state: &State) -> Vec<PaletteEntry> {
         let subtitle = format!(
             "Alarm · {} · {}{}",
             format_time_hm(alarm.hour, alarm.minute),
-            alarm.repeat.label(),
+            alarm.repeat_label(),
             if alarm.enabled { "" } else { " · Off" }
         );
         if !matches(&title, &subtitle) {

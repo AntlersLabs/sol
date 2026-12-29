@@ -2124,3 +2124,27 @@ used for live presence.
   `Sol-0.7.0-Windows-x64-Setup.exe`, `Sol-0.7.0-Windows-x64.exe`, `Sol-0.7.0-Windows-x64.zip`).
   Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
   and the live site reports `softwareVersion` `0.7.0`.
+
+## 55. Monthly-repeat alarms (December 29, 2026; unreleased, version stays v0.7.0)
+
+- [x] **Model & scheduling:** added `Alarm.monthly_day: Option<u8>` (serde default) with `is_monthly`,
+  `is_once`, `repeat_label` (`Monthly on the 15th`) and `ordinal_day`; store repair clamps 1–31 and
+  normalizes monthly alarms to `Repeat::NONE`. Added `alarm::next_monthly_occurrence` with
+  start-date bounds, strict-after logic and last-day clamping for shorter months (31 → Feb 28/29,
+  Apr 30; 30/29 in February too); `occurrence_after`, due checks, snooze and dismiss handle monthly
+  alarms (dismiss keeps them enabled), and calendar alarm expansion includes clamped monthly dates.
+- [x] **Editor & UI:** Repeat row now offers Every day / **Monthly** / Once with selected states.
+  Monthly mode swaps weekday chips for a `‹ Day 31 ›` stepper (wrap 1–31) plus a **Last day**
+  shortcut, shows the start-date calendar, and renders a wrapping hint explaining monthly repeat and
+  shorter-month clamping. Alarm cards, ring overlay, calendar entries, palette and search use
+  `Monthly on the Nth` labels. Added `alarm-monthly` scene/snapshot (monthly day 31, Pay rent) and
+  visually checked the monthly and weekly editor screenshots; fixed hint wrapping overflow.
+- [x] **Sync & backend:** `AlarmPayload` carries `monthly_day` with serde default on both Sol and
+  backend; remote monthly alarms normalize away stale weekly bits; backend validation rejects days
+  outside 1–31 and caps payload shape. Added Sol sync round-trip test (`monthly_day: 31` pushed,
+  `15` applied, weekly mask cleared) and backend validation assertion. Backend tests all pass (41);
+  backend change is local/uncommitted and must deploy with the next Sol release push.
+- [x] **Tests & docs:** 173 unit + 54 integration = 227 tests; 64 scene snapshots + 4 flows = 68
+  PNGs; **2168 tree assertions across 52 scenes**; `scripts/verify.sh` stages green after fixing the
+  monthly day a11y role check; README/llms/SYNC/landing feature copy updated. No version bump,
+  release-note entry, tag, push or release.

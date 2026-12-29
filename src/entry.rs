@@ -8,8 +8,8 @@ use crate::app::{
     UpdatePhase,
 };
 use crate::model::{
-    CalendarColor, CalendarEvent, CalendarRepeat, GroupKind, Priority, Store, ThemePref,
-    local_datetime_ms, local_midnight_ms,
+    Alarm, CalendarColor, CalendarEvent, CalendarRepeat, GroupKind, Priority, Repeat, Store,
+    ThemePref, local_datetime_ms, local_midnight_ms,
 };
 use crate::views;
 
@@ -236,6 +236,32 @@ fn scene_alarm_editor(s: &mut State) {
     {
         s.open_edit_alarm(id);
     }
+    s.toast = None;
+}
+
+fn scene_alarm_monthly(s: &mut State) {
+    page(s, Section::Alarms);
+    let now = s.now_ms();
+    let start =
+        NaiveDate::from_ymd_opt(2026, 12, 25).unwrap_or_else(|| crate::app::today_local(now));
+    let id = s.store.add_alarm(
+        now,
+        Alarm {
+            id: 0,
+            label: "Pay rent".into(),
+            hour: 9,
+            minute: 0,
+            priority: Priority::High,
+            repeat: Repeat::NONE,
+            once_date: Some(start),
+            monthly_day: Some(31),
+            enabled: true,
+            snooze_until_ms: None,
+            created_ms: now,
+            group_id: None,
+        },
+    );
+    s.open_edit_alarm(id);
     s.toast = None;
 }
 
@@ -1394,6 +1420,7 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("alarm-groups", scene_alarm_groups),
     ("alarms-light", scene_alarms_light),
     ("alarm-editor", scene_alarm_editor),
+    ("alarm-monthly", scene_alarm_monthly),
     ("new-alarm", scene_new_alarm),
     ("weekdays", scene_weekdays),
     ("alarm-calendar", scene_alarm_calendar),

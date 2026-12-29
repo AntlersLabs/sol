@@ -85,6 +85,59 @@ pub fn next_occurrence_dated(
     None
 }
 
+/// Next monthly occurrence of `day` (1–31) at `hour:minute` strictly after `after`.
+///
+/// Days beyond a month's length clamp to its last day (31 → Feb 28/29, Apr 30). When
+/// `start_date` is set, occurrences before that local date are skipped (the monthly start date).
+pub fn next_monthly_occurrence(
+    hour: u8,
+    minute: u8,
+    day: u8,
+    start_date: Option<NaiveDate>,
+    after: NaiveDateTime,
+) -> Option<NaiveDateTime> {
+    let (h, m) = (hour.min(23) as u32, minute.min(59) as u32);
+    let day = day.clamp(1, 31);
+    let anchor = match start_date {
+        Some(start) if start > after.date() => start,
+        _ => after.date(),
+    };
+    let mut year = anchor.year();
+    let mut month = anchor.month();
+    for _ in 0..=24 {
+        let last = days_in_month(year, month) as u8;
+        let clamped = day.min(last);
+        if let Some(date) = NaiveDate::from_ymd_opt(year, month, clamped as u32) {
+            let after_start = start_date.is_none_or(|start| date >= start);
+            if after_start
+                && let Some(candidate) = date.and_hms_opt(h, m, 0)
+                && candidate > after
+            {
+                return Some(candidate);
+            }
+        }
+        month += 1;
+        if month > 12 {
+            month = 1;
+            year += 1;
+        }
+    }
+    None
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let first = NaiveDate::from_ymd_opt(year, month, 1);
+    let next = if month == 12 {
+        NaiveDate::from_ymd_opt(year + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(year, month + 1, 1)
+    };
+    match (first, next) {
+        (Some(first), Some(next)) => (next - first).num_days().max(1) as u32,
+        _ => 31,
+    }
+}
+
 /// Converts a local civil time to Unix milliseconds. Ambiguous fall-back times pick the earlier
 /// instant; times inside a spring-forward gap move forward to the first valid instant.
 pub fn resolve_local<Tz: TimeZone>(tz: &Tz, naive: NaiveDateTime) -> Option<i64> {
@@ -106,13 +159,17 @@ pub fn resolve_local<Tz: TimeZone>(tz: &Tz, naive: NaiveDateTime) -> Option<i64>
 /// Next scheduled occurrence strictly after `after_ms`, ignoring enabled state and snooze.
 pub fn occurrence_after<Tz: TimeZone>(alarm: &Alarm, after_ms: i64, tz: &Tz) -> Option<i64> {
     let local_now = tz.timestamp_millis_opt(after_ms).single()?.naive_local();
-    let next = next_occurrence_dated(
-        alarm.hour,
-        alarm.minute,
-        alarm.repeat,
-        alarm.once_date,
-        local_now,
-    )?;
+    let next = if let Some(day) = alarm.monthly_day {
+        next_monthly_occurrence(alarm.hour, alarm.minute, day, alarm.once_date, local_now)?
+    } else {
+        next_occurrence_dated(
+            alarm.hour,
+            alarm.minute,
+            alarm.repeat,
+            alarm.once_date,
+            local_now,
+        )?
+    };
     resolve_local(tz, next)
 }
 
@@ -185,7 +242,7 @@ pub fn snooze(alarm: &mut Alarm, now_ms: i64) {
 /// Dismisses the current ring: clears any snooze, and disables one-shot alarms.
 pub fn dismiss(alarm: &mut Alarm) {
     alarm.snooze_until_ms = None;
-    if alarm.repeat.once() {
+    if alarm.is_once() {
         alarm.enabled = false;
     }
 }
@@ -265,6 +322,7 @@ mod tests {
             priority: Priority::Medium,
             repeat,
             once_date: None,
+            monthly_day: None,
             enabled: true,
             snooze_until_ms: None,
             created_ms: 0,
@@ -434,6 +492,95 @@ mod tests {
     }
 
     #[test]
+    fn monthly_occurrence_repeats_on_day_and_rolls_year() {
+        let after_dec = dt(2026, 12, 15, 9, 30, 0);
+        assert_eq!(
+            next_monthly_occurrence(9, 30, 15, None, after_dec),
+            Some(dt(2027, 1, 15, 9, 30, 0))
+        );
+        let before = dt(2026, 12, 15, 8, 0, 0);
+        assert_eq!(
+            next_monthly_occurrence(9, 30, 15, None, before),
+            Some(dt(2026, 12, 15, 9, 30, 0))
+        );
+        // Start date bounds earlier occurrences, even when the day already passed this month.
+        let start = NaiveDate::from_ymd_opt(2027, 1, 20).unwrap();
+        assert_eq!(
+            next_monthly_occurrence(9, 30, 5, Some(start), dt(2026, 12, 25, 8, 0, 0)),
+            Some(dt(2027, 2, 5, 9, 30, 0))
+        );
+        let start_mid = NaiveDate::from_ymd_opt(2027, 1, 10).unwrap();
+        assert_eq!(
+            next_monthly_occurrence(9, 30, 15, Some(start_mid), dt(2026, 12, 25, 8, 0, 0)),
+            Some(dt(2027, 1, 15, 9, 30, 0))
+        );
+    }
+
+    #[test]
+    fn monthly_day_clamps_to_last_day_of_shorter_months() {
+        // 31st → Jan 31, then Feb 28 (2027 non-leap), Mar 31, Apr 30.
+        assert_eq!(
+            next_monthly_occurrence(8, 0, 31, None, dt(2027, 1, 31, 8, 0, 0)),
+            Some(dt(2027, 2, 28, 8, 0, 0))
+        );
+        assert_eq!(
+            next_monthly_occurrence(8, 0, 31, None, dt(2027, 2, 28, 8, 0, 0)),
+            Some(dt(2027, 3, 31, 8, 0, 0))
+        );
+        assert_eq!(
+            next_monthly_occurrence(8, 0, 31, None, dt(2027, 3, 31, 8, 0, 0)),
+            Some(dt(2027, 4, 30, 8, 0, 0))
+        );
+        // Leap year: 30 clamps to Feb 29 in 2028 and 29 exists there.
+        assert_eq!(
+            next_monthly_occurrence(8, 0, 30, None, dt(2028, 1, 30, 8, 0, 0)),
+            Some(dt(2028, 2, 29, 8, 0, 0))
+        );
+        // 29 in a non-leap year clamps to Feb 28.
+        assert_eq!(
+            next_monthly_occurrence(8, 0, 29, None, dt(2027, 1, 29, 8, 0, 0)),
+            Some(dt(2027, 2, 28, 8, 0, 0))
+        );
+        // 30 in February clamps to the 28th.
+        assert_eq!(
+            next_monthly_occurrence(8, 0, 30, None, dt(2027, 1, 30, 8, 0, 0)),
+            Some(dt(2027, 2, 28, 8, 0, 0))
+        );
+    }
+
+    #[test]
+    fn monthly_alarm_due_dismiss_and_snooze_behavior() {
+        let z = tz();
+        let mut a = alarm(9, 30, Repeat::NONE);
+        a.monthly_day = Some(31);
+        let start = z
+            .with_ymd_and_hms(2027, 1, 30, 9, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let jan31 = z
+            .with_ymd_and_hms(2027, 1, 31, 9, 30, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert!(!is_due(&a, start, jan31 - 1, &z));
+        assert!(is_due(&a, start, jan31, &z));
+        assert_eq!(
+            next_ring_ms(&a, jan31, &z),
+            Some(
+                z.with_ymd_and_hms(2027, 2, 28, 9, 30, 0)
+                    .unwrap()
+                    .timestamp_millis()
+            )
+        );
+        // Dismissing a monthly alarm keeps it enabled for next month.
+        snooze(&mut a, jan31);
+        dismiss(&mut a);
+        assert!(a.enabled);
+        assert!(a.monthly_day.is_some());
+        assert!(!a.is_once());
+        assert_eq!(a.repeat_label(), "Monthly on the 31st");
+    }
+
+    #[test]
     fn occurrence_after_converts_through_time_zone() {
         let z = tz();
         let a = alarm(9, 30, Repeat::NONE);
@@ -562,6 +709,7 @@ mod tests {
             priority,
             repeat: Repeat(repeat),
             once_date: None,
+            monthly_day: None,
             enabled: true,
             snooze_until_ms: None,
             created_ms: 0,

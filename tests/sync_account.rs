@@ -958,6 +958,7 @@ fn sync_signs_in_first_pull_pushes_local_data_pulls_interval_remote_refresh_and_
             priority: Priority::Critical,
             repeat: Repeat(Repeat::WEEKDAYS),
             once_date: None,
+            monthly_day: None,
             enabled: true,
             snooze_until_ms: None,
             created_ms: now,

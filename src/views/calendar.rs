@@ -273,7 +273,9 @@ fn collect_entries(
                 },
                 tint: EntryTint::Alarm(alarm.priority),
                 kind: EntryKind::Alarm(alarm.id),
-                repeat_label: Some(if alarm.repeat.once() {
+                repeat_label: Some(if alarm.is_monthly() {
+                    alarm.repeat_label()
+                } else if alarm.repeat.once() {
                     "Once".to_string()
                 } else {
                     "Weekly".to_string()

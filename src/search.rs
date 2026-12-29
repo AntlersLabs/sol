@@ -149,7 +149,7 @@ pub fn search_hits(state: &State) -> Vec<SearchHit> {
         let time = format_time_hm(alarm.hour, alarm.minute);
         let description = format!(
             "Alarm: {title} · {time} · {}{}",
-            alarm.repeat.label(),
+            alarm.repeat_label(),
             if alarm.enabled { "" } else { " · Off" }
         );
         hits.push(SearchHit {

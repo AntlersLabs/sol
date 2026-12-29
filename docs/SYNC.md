@@ -198,8 +198,8 @@ never leave the device) and a kind: `note`, `todo`, `alarm`, `calendar_event`, `
 
 - Notes: title, body, pinned, created/updated times, group id, manual order.
 - To-dos: title, done, priority, created/completed times, group id, list position.
-- Alarms: label, hour/minute, priority, weekly repeat mask, once/start date, enabled, snooze
-  instant, created time, group id, list position.
+- Alarms: label, hour/minute, priority, weekly repeat mask, once/start date, monthly day
+  (1–31, clamped to shorter months), enabled, snooze instant, created time, group id, list position.
 - Calendar events: title, notes, location, start/end times, all-day flag, repeat, reminder offset,
   color, last reminded occurrence, and `excluded_ms` occurrence start timestamps.
 - Groups: name, collapsed, created time, list position.
@@ -429,9 +429,9 @@ the container filesystem.
   (`calendar-light`), event editor (`calendar-editor`), drag highlight (`calendar-drag`), repeat
   scope (`calendar-scope`), command palette (`command-palette`), Quick Capture (`quick-capture`),
   in-page find (`note-find`), global sidebar search (`search`) and Undo toast (`undo-toast`); it
-  checks 2129 tree assertions across 51 scenes (63 scene snapshots + 4 flows = 67 PNGs). New scenes:
+  checks 2168 tree assertions across 52 scenes (64 scene snapshots + 4 flows = 68 PNGs). New scenes:
   `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `calendar-drag`,
-  `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `trash`, `history`,
+  `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `alarm-monthly`, `trash`, `history`,
   `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `markdown`,
   `markdown-light` (tables, nested lists, strikethrough and highlighted code) and `update-ready`
   (quiet automatic-update ready banner).

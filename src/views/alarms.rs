@@ -437,8 +437,9 @@ fn alarm_row(s: &State, alarm: &Alarm, now: i64, p: &Palette) -> El {
     let on = alarm.enabled;
     let label = display_label(alarm);
     let time_color = if enabled { p.text } else { p.text_tertiary };
+    let repeat_label = alarm.repeat_label();
     let detail = if !enabled {
-        format!("Off · {}", alarm.repeat.label())
+        format!("Off · {repeat_label}")
     } else if let Some(snooze) = alarm.snooze_until_ms {
         format!(
             "Snoozed · rings {} ({})",
@@ -447,13 +448,12 @@ fn alarm_row(s: &State, alarm: &Alarm, now: i64, p: &Palette) -> El {
         )
     } else if let Some(next) = s.next_ring(alarm, now) {
         format!(
-            "{} · {} · {}",
-            alarm.repeat.label(),
+            "{repeat_label} · {} · {}",
             format_due(next, now),
             format_countdown(next, now)
         )
     } else {
-        alarm.repeat.label()
+        repeat_label
     };
 
     row()
@@ -554,6 +554,8 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
     let has_error = ed.error.is_some();
     let time_valid = parse_time_hm(&ed.time_buf.text).is_some();
     let repeat = ed.repeat;
+    let monthly_day = ed.monthly_day;
+    let is_monthly = monthly_day.is_some();
     let return_focus = match ed.id {
         Some(id) => format!("alarm-edit-{id}"),
         None => "new-alarm".to_string(),
@@ -666,8 +668,8 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
         );
 
     // The calendar date is always available: the exact date for one-shot alarms, or the start
-    // date from which a repeating alarm's weekly schedule applies.
-    let once = repeat.once();
+    // date from which a repeating alarm's weekly/monthly schedule applies.
+    let once = repeat.once() && !is_monthly;
     let date_title = if once { "Date" } else { "Start date" };
     let date_a11y = if once {
         "Alarm date"
@@ -883,7 +885,20 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
                 })),
         );
     }
-    let repeat_hint = if repeat.once() {
+    let repeat_hint = if let Some(day) = monthly_day {
+        let ordinal = ordinal_day(day);
+        if day >= 29 {
+            format!(
+                "Repeats monthly on the {ordinal} — shorter months ring on their last day, starting {}.",
+                format_date_medium(ed.date)
+            )
+        } else {
+            format!(
+                "Repeats monthly on the {ordinal}, starting {}.",
+                format_date_medium(ed.date)
+            )
+        }
+    } else if repeat.once() {
         format!(
             "Rings once on {} at {} — then turns itself off.",
             format_date_medium(ed.date),
@@ -911,37 +926,140 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
             format_date_medium(ed.date)
         )
     };
-    let repeat_block = col()
-        .w_full()
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(section_label("Repeat", p))
-                .child(
-                    row()
-                        .gap(4.0)
-                        .center_y()
-                        .child(
-                            ghost_button("repeat-everyday", "Every day", None, p.text_secondary, p)
-                                .h(26.0)
-                                .px(8.0)
-                                .on_press(|s: &mut State| {
-                                    s.alarm_edit_set_repeat(Repeat(Repeat::ALL_DAYS))
-                                }),
+    let monthly_controls = monthly_day.map(|day| {
+        row()
+            .key("alarm-monthly")
+            .role("group")
+            .label("Monthly repeat day")
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .child(
+                icon_button(
+                    "alarm-monthly-prev",
+                    "Previous day of month",
+                    Icon::ChevronLeft,
+                    34.0,
+                    16.0,
+                    p.text_secondary,
+                    p,
+                )
+                .on_press(|s: &mut State| s.alarm_edit_step_monthly_day(-1)),
+            )
+            .child(
+                col()
+                    .items_center()
+                    .min_w(110.0)
+                    .gap(1.0)
+                    .child(
+                        el().key("alarm-monthly-day")
+                            .role("spin-button")
+                            .label(format!("Day of month: {day}"))
+                            .child(text(format!("Day {day}")).font(TITLE_MD).color(p.text)),
+                    )
+                    .child(text(ordinal_day(day)).font(CAPTION).color(p.text_tertiary)),
+            )
+            .child(
+                icon_button(
+                    "alarm-monthly-next",
+                    "Next day of month",
+                    Icon::ChevronRight,
+                    34.0,
+                    16.0,
+                    p.text_secondary,
+                    p,
+                )
+                .on_press(|s: &mut State| s.alarm_edit_step_monthly_day(1)),
+            )
+            .child(el().grow(1.0))
+            .child(
+                ghost_button("repeat-last-day", "Last day", None, p.text_secondary, p)
+                    .h(28.0)
+                    .px(9.0)
+                    .on_press(|s: &mut State| s.alarm_edit_set_monthly_day(31)),
+            )
+    });
+    let everyday_selected = !is_monthly && repeat.0 == Repeat::ALL_DAYS;
+    let once_selected = !is_monthly && repeat.once();
+    let mut repeat_block = col().w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .child(section_label("Repeat", p))
+            .child(
+                row()
+                    .gap(4.0)
+                    .center_y()
+                    .child(
+                        ghost_button(
+                            "repeat-everyday",
+                            "Every day",
+                            None,
+                            if everyday_selected {
+                                p.accent
+                            } else {
+                                p.text_secondary
+                            },
+                            p,
                         )
-                        .child(
-                            ghost_button("repeat-once", "Once", None, p.text_secondary, p)
-                                .h(26.0)
-                                .px(8.0)
-                                .on_press(|s: &mut State| s.alarm_edit_set_repeat(Repeat::NONE)),
-                        ),
-                ),
-        )
-        .child(days_row)
-        .child(text(repeat_hint).font(CAPTION).color(p.text_tertiary));
+                        .focus_selected(everyday_selected)
+                        .a11y_selected(everyday_selected)
+                        .h(26.0)
+                        .px(8.0)
+                        .on_press(|s: &mut State| {
+                            s.alarm_edit_set_repeat(Repeat(Repeat::ALL_DAYS))
+                        }),
+                    )
+                    .child(
+                        ghost_button(
+                            "repeat-monthly",
+                            "Monthly",
+                            None,
+                            if is_monthly {
+                                p.accent
+                            } else {
+                                p.text_secondary
+                            },
+                            p,
+                        )
+                        .focus_selected(is_monthly)
+                        .a11y_selected(is_monthly)
+                        .h(26.0)
+                        .px(8.0)
+                        .on_press(|s: &mut State| s.alarm_edit_set_monthly()),
+                    )
+                    .child(
+                        ghost_button(
+                            "repeat-once",
+                            "Once",
+                            None,
+                            if once_selected {
+                                p.accent
+                            } else {
+                                p.text_secondary
+                            },
+                            p,
+                        )
+                        .focus_selected(once_selected)
+                        .a11y_selected(once_selected)
+                        .h(26.0)
+                        .px(8.0)
+                        .on_press(|s: &mut State| s.alarm_edit_set_repeat(Repeat::NONE)),
+                    ),
+            ),
+    );
+    if let Some(controls) = monthly_controls {
+        repeat_block = repeat_block.child(controls);
+    } else {
+        repeat_block = repeat_block.child(days_row);
+    }
+    let repeat_block = repeat_block.child(
+        text(repeat_hint)
+            .font(CAPTION)
+            .color(p.text_tertiary)
+            .wrap(),
+    );
 
     let mut footer = row().w_full().gap(10.0).center_y().justify_between();
     if let Some(id) = ed.id {
@@ -1323,7 +1441,7 @@ pub fn ring_overlay(s: &State, ring: &Ring, p: &Palette) -> El {
         .map(|a| a.time_text())
         .unwrap_or_else(|| "--:--".to_string());
     let repeat = alarm
-        .map(|a| a.repeat.label())
+        .map(|a| a.repeat_label())
         .unwrap_or_else(|| "Once".to_string());
     let priority = ring.priority;
     let color = p.priority(priority);
