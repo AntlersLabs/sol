@@ -1,17 +1,75 @@
 {
   "events": [
-    {"t": 0.10, "type": "tap", "key": "nav-alarms"},
-    {"t": 0.30, "type": "tap", "key": "new-alarm"},
-    {"t": 0.55, "type": "tap", "key": "alarm-time-wheel-hour-row-7-s1"},
-    {"t": 0.70, "type": "tap", "key": "alarm-time-wheel-minute-row-36-s3"},
-    {"t": 0.90, "type": "tap", "key": "alarm-label"},
-    {"t": 1.05, "type": "type", "text": "Lunch with Sam", "every": 0.015},
-    {"t": 1.45, "type": "tap", "key": "priority-high"},
-    {"t": 1.60, "type": "tap", "key": "day-mon"},
-    {"t": 1.70, "type": "tap", "key": "day-wed"},
-    {"t": 1.80, "type": "tap", "key": "day-fri"},
-    {"t": 2.00, "type": "tap", "key": "alarm-save"},
-    {"t": 2.45, "type": "mark", "name": "saved"},
-    {"t": 2.65, "type": "mark", "name": "end"}
+    {
+      "t": 0.1,
+      "type": "tap",
+      "key": "nav-alarms"
+    },
+    {
+      "t": 0.3,
+      "type": "tap",
+      "key": "new-alarm"
+    },
+    {
+      "t": 0.55,
+      "type": "tap",
+      "key": "alarm-time-wheel-hour-row-7-s1"
+    },
+    {
+      "t": 0.7,
+      "type": "tap",
+      "key": "alarm-time-wheel-minute-row-36-s3"
+    },
+    {
+      "t": 0.9,
+      "type": "tap",
+      "key": "alarm-label"
+    },
+    {
+      "t": 1.05,
+      "type": "type",
+      "text": "Lunch with Sam",
+      "every": 0.015
+    },
+    {
+      "t": 1.45,
+      "type": "tap",
+      "key": "priority-high"
+    },
+    {
+      "t": 1.5,
+      "type": "tap",
+      "key": "repeat-weekly"
+    },
+    {
+      "t": 1.6,
+      "type": "tap",
+      "key": "day-mon"
+    },
+    {
+      "t": 1.7,
+      "type": "tap",
+      "key": "day-wed"
+    },
+    {
+      "t": 1.8,
+      "type": "tap",
+      "key": "day-fri"
+    },
+    {
+      "t": 2.0,
+      "type": "tap",
+      "key": "alarm-save"
+    },
+    {
+      "t": 2.45,
+      "type": "mark",
+      "name": "saved"
+    },
+    {
+      "t": 2.65,
+      "type": "mark",
+      "name": "end"
+    }
   ]
 }

@@ -5028,8 +5028,22 @@ impl State {
     /// Switches the alarm editor into monthly-repeat mode, defaulting to the start date's day.
     pub fn alarm_edit_set_monthly(&mut self) {
         if let Some(ed) = &mut self.alarm_editor {
-            ed.monthly_day = Some(ed.date.day().clamp(1, 31) as u8);
+            if ed.monthly_day.is_none() {
+                ed.monthly_day = Some(ed.date.day().clamp(1, 31) as u8);
+            }
             ed.repeat = Repeat::NONE;
+            ed.error = None;
+        }
+    }
+
+    /// Switches to weekly-repeat mode, starting with the start date's weekday if no mask is set.
+    pub fn alarm_edit_set_weekly(&mut self) {
+        if let Some(ed) = &mut self.alarm_editor {
+            ed.monthly_day = None;
+            if ed.repeat.once() {
+                let bit = 1u8 << ed.date.weekday().num_days_from_monday();
+                ed.repeat = Repeat(bit);
+            }
             ed.error = None;
         }
     }
@@ -5094,10 +5108,14 @@ impl State {
         ed.calendar_month = month;
     }
 
-    /// Picks a date from the calendar: stores it on the editor and closes the popup.
+    /// Picks a date from the calendar: stores it on the editor and closes the popup. In monthly
+    /// mode the monthly day follows the chosen date's day-of-month.
     pub fn alarm_edit_pick_date(&mut self, date: NaiveDate) {
         if let Some(ed) = &mut self.alarm_editor {
             ed.date = date;
+            if ed.monthly_day.is_some() {
+                ed.monthly_day = Some(date.day().clamp(1, 31) as u8);
+            }
             ed.calendar_year = date.year();
             ed.calendar_month = date.month();
             ed.calendar_open = false;
@@ -6444,12 +6462,14 @@ mod tests {
         assert_eq!(weekly.monthly_day, None);
         assert!(weekly.repeat.has(Weekday::Tue));
 
-        // Monthly alarms allow a past start date (only one-shot alarms require the future).
+        // Monthly alarms allow a past start date (only one-shot alarms require the future) and
+        // picking a date while Monthly is active follows that date's day-of-month.
         s.open_edit_alarm(saved.id);
         s.alarm_edit_set_monthly_day(15);
         s.alarm_edit_pick_date(NaiveDate::from_ymd_opt(2025, 1, 1).unwrap());
+        assert_eq!(s.alarm_editor.as_ref().unwrap().monthly_day, Some(1));
         assert!(s.save_alarm_editor());
-        assert_eq!(s.store.alarm(saved.id).unwrap().monthly_day, Some(15));
+        assert_eq!(s.store.alarm(saved.id).unwrap().monthly_day, Some(1));
     }
 
     #[test]

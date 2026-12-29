@@ -2125,7 +2125,7 @@ used for live presence.
   Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
   and the live site reports `softwareVersion` `0.7.0`.
 
-## 55. Monthly-repeat alarms (December 29, 2026; unreleased, version stays v0.7.0)
+## 55. Monthly-repeat alarms (December 29, 2026; shipped in v0.7.1)
 
 - [x] **Model & scheduling:** added `Alarm.monthly_day: Option<u8>` (serde default) with `is_monthly`,
   `is_once`, `repeat_label` (`Monthly on the 15th`) and `ordinal_day`; store repair clamps 1–31 and
@@ -2133,18 +2133,53 @@ used for live presence.
   start-date bounds, strict-after logic and last-day clamping for shorter months (31 → Feb 28/29,
   Apr 30; 30/29 in February too); `occurrence_after`, due checks, snooze and dismiss handle monthly
   alarms (dismiss keeps them enabled), and calendar alarm expansion includes clamped monthly dates.
-- [x] **Editor & UI:** Repeat row now offers Every day / **Monthly** / Once with selected states.
-  Monthly mode swaps weekday chips for a `‹ Day 31 ›` stepper (wrap 1–31) plus a **Last day**
-  shortcut, shows the start-date calendar, and renders a wrapping hint explaining monthly repeat and
-  shorter-month clamping. Alarm cards, ring overlay, calendar entries, palette and search use
-  `Monthly on the Nth` labels. Added `alarm-monthly` scene/snapshot (monthly day 31, Pay rent) and
-  visually checked the monthly and weekly editor screenshots; fixed hint wrapping overflow.
+- [x] **Editor & UI:** Redesigned the alarm modal into a compact two-column **alarm composer**: a
+  priority-tinted time card (typed field + Hour/Minute drum dials), a clear **Once / Weekly /
+  Monthly** segmented repeat control, date/start-date row, right-column label/group/2×2 priority grid
+  with Test sound, and a live **Coming up** preview showing the next three rings. Weekly mode has
+  weekday chips + Every day; Monthly mode swaps them for a `‹ Day 31 ›` stepper (wrap 1–31) plus a
+  **Last day** shortcut and clamping explanation. The preview visibly shows clamped dates
+  (Dec 31 → Jan 31 → Feb 28) so shorter-month behavior is obvious before saving. Picking a date
+  while Monthly is active now automatically updates the monthly day to that date's day-of-month
+  (bug fix). Alarm cards, ring overlay, calendar entries, palette and search use `Monthly on the
+  Nth` labels. Updated `alarm-monthly`, `alarm-editor`, `alarm-new`, `alarm-calendar` scenes and
+  visually inspected all states.
 - [x] **Sync & backend:** `AlarmPayload` carries `monthly_day` with serde default on both Sol and
   backend; remote monthly alarms normalize away stale weekly bits; backend validation rejects days
   outside 1–31 and caps payload shape. Added Sol sync round-trip test (`monthly_day: 31` pushed,
   `15` applied, weekly mask cleared) and backend validation assertion. Backend tests all pass (41);
   backend change is local/uncommitted and must deploy with the next Sol release push.
 - [x] **Tests & docs:** 173 unit + 54 integration = 227 tests; 64 scene snapshots + 4 flows = 68
-  PNGs; **2168 tree assertions across 52 scenes**; `scripts/verify.sh` stages green after fixing the
-  monthly day a11y role check; README/llms/SYNC/landing feature copy updated. No version bump,
-  release-note entry, tag, push or release.
+  PNGs; **2201 tree assertions across 52 scenes**; `scripts/verify.sh` green; README/llms/SYNC/landing
+  feature copy updated. Shipped in v0.7.1 (section 56).
+
+## 56. Release v0.7.1 (December 29, 2026)
+
+- [x] **Features shipped:** monthly-repeat alarms on days 1–31 with last-day clamping for shorter
+  months (31 → Feb 28/29, Apr 30; original day preserved), **Last day** shortcut, start-date bounds,
+  snooze/dismiss semantics and calendar occurrences; plus a redesigned compact two-column **alarm
+  composer** (priority-tinted time card, Once / Weekly / Monthly segmented control, weekday chips
+  with Every day, monthly day stepper, 2×2 priority grid with Test sound, and a live **Coming up**
+  next-ring preview showing clamping) and the date-picker bug fix where changing the date in Monthly
+  mode now updates the monthly day automatically. `Alarm.monthly_day` syncs through Sol and backend
+  payloads with 1–31 validation.
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.7.1`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, and added the **v0.7.1** entry to `src/releases.rs` (**Monthly-repeat alarms**);
+  updated landing/llms/SYNC alarm copy.
+- [x] **Tests & screenshots:** updated release-notes headless/tree assertions (twenty bundled
+  releases, v0.7.1 title/summary/highlights), moved updater mock fixtures/scenes to v0.7.2, and
+  regenerated all snapshots (What's New count 20, new `alarm-monthly.png`, redesigned `alarm-editor`
+  / `alarm-new` / `alarm-calendar` scenes); visually inspected monthly, weekly and one-shot modal
+  states plus release notes.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.7.1-x86_64.AppImage` (25 MB, SHA-256
+  `078d8fbf41aa133ba7bea12d883efd62c9975156923f0136c48313804c3b9579`) and
+  `dist/Sol-0.7.1-x86_64-linux` (57 MB, SHA-256
+  `845a9e2992877b64cacb8a6e5dc35a5184d1bd72867707342e5885d0b910c05e`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Verification:** `scripts/verify.sh` green — fmt, clippy, **173 unit + 54 integration = 227
+  tests**, **64 scene snapshots + 4 flows = 68 PNGs**, **2201 tree assertions across 52 scenes**,
+  SEO checks; Windows cross-check clean (`cargo check --target x86_64-pc-windows-gnu --all-targets`).
+  Backend `cargo fmt --check`, clippy and 41 tests pass.

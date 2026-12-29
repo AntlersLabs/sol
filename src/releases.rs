@@ -51,6 +51,21 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.7.1",
+        tag: "v0.7.1",
+        date: "December 29, 2026",
+        title: "Monthly-repeat alarms",
+        summary: "Alarms can now repeat on a chosen day of every month — with a Last day shortcut, automatic last-day clamping for shorter months, a redesigned two-column alarm composer and live next-ring preview — and sync safely across devices.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[ReleaseSection {
+            heading: "Monthly-repeat alarms",
+            items: &[
+                "Choose Monthly in the alarm editor and step to any day from 1 to 31, or press Last day; shorter months clamp to their final day (31st → Feb 28/29, Apr 30) and return to the chosen day next month.",
+                "The redesigned two-column alarm composer adds a live Coming up preview, clearer Once / Weekly / Monthly modes and a date picker that updates the monthly day automatically. Monthly alarms work with reminders, snooze, calendar entries, search, the command palette and the ring overlay, while the original day syncs across devices and is validated by the backend.",
+            ],
+        }],
+    },
+    ReleaseNote {
         version: "0.7.0",
         tag: "v0.7.0",
         date: "December 28, 2026",

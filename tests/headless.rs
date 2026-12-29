@@ -706,6 +706,19 @@ fn monthly_alarm_editor_sets_steppers_and_saves() {
         "selected"
     ));
 
+    // Changing the date while Monthly is active follows that date's day-of-month.
+    rt.click("alarm-date");
+    rt.frame(DT);
+    rt.click("calendar-day-2026-12-28");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().monthly_day,
+        Some(28)
+    );
+    assert_eq!(
+        rt.state.alarm_editor.as_ref().unwrap().date,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap()
+    );
     rt.click("repeat-last-day");
     rt.frame(DT);
     assert_eq!(
@@ -746,7 +759,7 @@ fn monthly_alarm_editor_sets_steppers_and_saves() {
     assert!(saved.repeat.once() && saved.is_monthly() && !saved.is_once());
     assert_eq!(
         saved.once_date,
-        Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap())
+        Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap())
     );
     assert!(contains_text(
         &rt.accessibility_json(),
@@ -763,12 +776,23 @@ fn monthly_alarm_editor_sets_steppers_and_saves() {
     rt.click("repeat-once");
     rt.frame(DT);
     assert_eq!(rt.state.alarm_editor.as_ref().unwrap().monthly_day, None);
+    assert!(rt.find("day-mon").is_none(), "Once hides weekday chips");
+    rt.click("repeat-weekly");
+    rt.frame(DT);
+    assert!(
+        rt.state
+            .alarm_editor
+            .as_ref()
+            .unwrap()
+            .repeat
+            .has(chrono::Weekday::Mon)
+    );
     assert!(rt.find("day-mon").is_some());
     rt.click("repeat-monthly");
     rt.frame(DT);
     assert_eq!(
         rt.state.alarm_editor.as_ref().unwrap().monthly_day,
-        Some(25)
+        Some(28)
     );
     rt.click("repeat-last-day");
     rt.frame(DT);
@@ -862,8 +886,10 @@ fn alarm_editor_creates_edits_validates_and_lists_alarms() {
         rt.state.alarm_editor.as_ref().unwrap().priority,
         Priority::High
     );
+    rt.click("repeat-weekly");
     rt.click("day-mon");
     rt.click("day-wed");
+    rt.click("day-fri");
     rt.frame(DT);
     rt.click("test-sound");
     rt.frame(DT);
@@ -1154,7 +1180,10 @@ fn calendar_picks_a_date_for_one_shot_alarms_and_validates() {
     rt.frame(DT);
     assert_eq!(rt.state.alarm_editor.as_ref().unwrap().date, picked);
     assert!(rt.find("alarm-date").is_some());
+    rt.click("repeat-weekly");
+    rt.frame(DT);
     rt.click("day-tue");
+    rt.click("day-mon"); // deselect the default Monday, leaving Tuesday only
     rt.frame(DT);
     assert!(
         rt.find("alarm-date").is_some(),
@@ -1165,10 +1194,11 @@ fn calendar_picks_a_date_for_one_shot_alarms_and_validates() {
         name_of(by_key(&tree, "alarm-date").expect("alarm date button")),
         "Alarm start date: Monday, December 28, 2026. Open calendar"
     );
-    assert!(contains_text(
-        &tree,
-        "Repeats on Tue, starting Mon, Dec 28, 2026."
-    ));
+    assert!(contains_text(&tree, "Repeats weekly."));
+    assert!(
+        contains_text(&tree, "Tue · Dec 29"),
+        "preview should show the next Tuesday ring"
+    );
 
     // Pick a future start date through the calendar: Tuesday Jan 5 2027 is the first ring.
     rt.click("alarm-date");
@@ -1846,20 +1876,20 @@ fn scroll_settings_down(rt: &mut Runtime<State>) {
 fn update_banner_downloads_release_asset_and_offers_restart() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.7.1-Windows-x64.exe",
+            "Sol-0.7.2-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.7.1-x86_64-linux",
+            "Sol-0.7.2-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.7.1",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.7.1",
+            "tag_name": "v0.7.2",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.7.2",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -1908,8 +1938,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
         rt.state.update.error
     );
     let info = rt.state.update.info.clone().expect("update info");
-    assert_eq!(info.tag, "v0.7.1");
-    assert_eq!(info.version, "0.7.1");
+    assert_eq!(info.tag, "v0.7.2");
+    assert_eq!(info.version, "0.7.2");
     assert_eq!(info.asset_name, asset_name);
     assert_eq!(info.asset_size, payload.len() as u64);
 
@@ -1919,8 +1949,8 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     let button = by_key(&tree, "update-install").expect("Update button in a11y tree");
     assert_eq!(button.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(button), "Update to v0.7.1");
-    assert!(contains_text(&tree, "Update v0.7.1 available"));
+    assert_eq!(name_of(button), "Update to v0.7.2");
+    assert!(contains_text(&tree, "Update v0.7.2 available"));
 
     // Settings shows the update section with the same status and its own action button.
     rt.click("open-settings");
@@ -1928,7 +1958,7 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
     let tree = rt.accessibility_json();
     assert_eq!(
         name_of(by_key(&tree, "update-status").expect("update status")),
-        "Sol v0.7.1 is available."
+        "Sol v0.7.2 is available."
     );
     let settings_button = by_key(&tree, "update-install-settings").expect("settings update button");
     assert_eq!(
@@ -1985,20 +2015,20 @@ fn update_banner_downloads_release_asset_and_offers_restart() {
 fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     let (asset_name, payload) = if cfg!(target_os = "windows") {
         (
-            "Sol-0.7.1-Windows-x64.exe",
+            "Sol-0.7.2-Windows-x64.exe",
             b"MZ-sol-update-payload".to_vec(),
         )
     } else {
         (
-            "Sol-0.7.1-x86_64-linux",
+            "Sol-0.7.2-x86_64-linux",
             b"\x7fELF-sol-update-payload".to_vec(),
         )
     };
     let digest = updater::sha256_hex(&payload);
     let server = MockHttp::start(|base| {
         let release = serde_json::json!({
-            "tag_name": "v0.7.1",
-            "html_url": "https://github.com/test/sol/releases/tag/v0.7.1",
+            "tag_name": "v0.7.2",
+            "html_url": "https://github.com/test/sol/releases/tag/v0.7.2",
             "assets": [{
                 "name": asset_name,
                 "browser_download_url": format!("{base}/download/{asset_name}"),
@@ -2056,7 +2086,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     let downloaded = dir.join(asset_name);
     assert_eq!(fs::read(&downloaded).unwrap(), payload);
     let pending = updater::read_pending(&dir).expect("pending install marker should be written");
-    assert_eq!(pending.info.tag, "v0.7.1");
+    assert_eq!(pending.info.tag, "v0.7.2");
     assert_eq!(pending.source, downloaded);
     assert!(
         pending
@@ -2069,7 +2099,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     // With automatic updates on, the sidebar shows a quiet ready state and an optional Restart now.
     rt.frame(DT);
     let tree = rt.accessibility_json();
-    assert!(contains_text(&tree, "Update v0.7.1 ready"));
+    assert!(contains_text(&tree, "Update v0.7.2 ready"));
     assert!(contains_text(&tree, "Installs when Sol quits or restarts."));
     assert_eq!(
         name_of(by_key(&tree, "update-restart-banner").expect("quiet restart button")),
@@ -2091,7 +2121,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     ));
     assert!(contains_text(
         &tree,
-        "Sol v0.7.1 is ready — installs when Sol quits or restarts."
+        "Sol v0.7.2 is ready — installs when Sol quits or restarts."
     ));
     rt.click("auto-update-switch");
     rt.frame(DT);
@@ -2107,7 +2137,7 @@ fn automatic_updates_download_stage_on_quit_and_obey_settings() {
     );
     assert!(contains_text(
         &tree,
-        "Sol v0.7.1 is downloaded — restart to finish updating."
+        "Sol v0.7.2 is downloaded — restart to finish updating."
     ));
     scroll_settings_down(&mut rt);
     rt.click("auto-update-switch");
@@ -3142,11 +3172,12 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let mut rt = demo();
     rt.frame(0.0);
 
-    // Ctrl+5 opens the What's New release-notes tab (nineteen bundled releases: 0.7.0 … 0.1.0).
+    // Ctrl+5 opens the What's New release-notes tab (twenty bundled releases: 0.7.1 … 0.1.0).
     command(&mut rt, '5');
     rt.frame(DT);
     assert_eq!(rt.state.section, Section::Releases);
     assert!(rt.find("releases-view").is_some());
+    assert!(rt.find("release-0.7.1").is_some());
     assert!(rt.find("release-0.7.0").is_some());
     assert!(rt.find("release-0.6.9").is_some());
     assert!(rt.find("release-0.6.8").is_some());
@@ -3169,7 +3200,7 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
     let tree = rt.accessibility_json();
     let nav = by_key(&tree, "nav-releases").expect("nav-releases in a11y tree");
     assert_eq!(nav.get("role").and_then(Value::as_str), Some("button"));
-    assert_eq!(name_of(nav), "What's New (19)");
+    assert_eq!(name_of(nav), "What's New (20)");
     assert!(has_state(nav, "selected"));
     assert!(!has_state(by_key(&tree, "nav-notes").unwrap(), "selected"));
 
@@ -3178,6 +3209,25 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "releases-title").expect("releases title")),
         "What's New"
     );
+    assert!(contains_text(
+        by_key(&tree, "release-tag-0.7.1").expect("v0.7.1 version pill"),
+        "v0.7.1"
+    ));
+    assert_eq!(
+        name_of(by_key(&tree, "release-title-0.7.1").expect("v0.7.1 release title")),
+        "Monthly-repeat alarms"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "release-author-line-0.7.1").expect("v0.7.1 release byline")),
+        "By Fahad Bhuiyan"
+    );
+    assert!(contains_text(&tree, "Latest release · v0.7.1"));
+    assert!(contains_text(&tree, "You're running Sol v0.7.1"));
+    assert!(contains_text(
+        &tree,
+        "Alarms can now repeat on a chosen day of every month"
+    ));
+    assert!(contains_text(&tree, "Choose Monthly in the alarm editor"));
     assert!(contains_text(
         by_key(&tree, "release-tag-0.7.0").expect("v0.7.0 version pill"),
         "v0.7.0"
@@ -3190,8 +3240,6 @@ fn whats_new_tab_shows_release_notes_author_and_shortcut() {
         name_of(by_key(&tree, "release-author-line-0.7.0").expect("v0.7.0 release byline")),
         "By Fahad Bhuiyan"
     );
-    assert!(contains_text(&tree, "Latest release · v0.7.0"));
-    assert!(contains_text(&tree, "You're running Sol v0.7.0"));
     assert!(contains_text(
         &tree,
         "Sol now has a Ctrl/Cmd+K command palette"

@@ -218,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.7.0",
+                             "releases-title", "releases-meta", "release-author", "release-0.7.1",
+                             "release-tag-0.7.1", "release-title-0.7.1", "release-author-line-0.7.1",
+                             "release-0.7.0",
                              "release-tag-0.7.0", "release-title-0.7.0", "release-author-line-0.7.0",
                              "release-0.6.9",
                              "release-tag-0.6.9", "release-title-0.6.9", "release-author-line-0.6.9",
@@ -250,9 +252,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (19)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (20)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.7.1", label="v0.7.1")
+check_node(t, "releases", "release-title-0.7.1", label="Monthly-repeat alarms")
+check_node(t, "releases", "release-author-line-0.7.1", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.7.0", label="v0.7.0")
 check_node(t, "releases", "release-title-0.7.0", label="Command palette, Quick Capture & calendar polish")
 check_node(t, "releases", "release-author-line-0.7.0", label="By Fahad Bhuiyan")
@@ -304,8 +309,10 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.7.0"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.7.0"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.7.1"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.7.1"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Alarms can now repeat on a chosen day of every month"), "releases: v0.7.1 summary should be listed")
+ok(any_a11y_contains(t, "Choose Monthly in the alarm editor"), "releases: v0.7.1 monthly alarm highlight should be listed")
 ok(any_a11y_contains(t, "Sol now has a Ctrl/Cmd+K command palette"), "releases: v0.7.0 summary should be listed")
 ok(any_a11y_contains(t, "Press Ctrl/Cmd+K for a calm command palette"), "releases: v0.7.0 palette highlight should be listed")
 ok(any_a11y_contains(t, "Windows CI updater tests no longer flake on fresh connections"), "releases: v0.6.9 CI summary should be listed")
@@ -553,8 +560,8 @@ require_keys(t, "alarm-editor", ["alarm-editor", "alarm-editor-backdrop", "alarm
                                  "alarm-label", "alarm-group-options", "alarm-group-option-none",
                                  "priority-low", "priority-medium", "priority-high", "priority-critical",
                                  "test-sound", "day-mon", "day-tue", "day-wed", "day-thu", "day-fri", "day-sat", "day-sun",
-                                 "repeat-everyday", "repeat-monthly", "repeat-once", "alarm-editor-delete", "alarm-cancel", "alarm-save",
-                                 "alarm-date"])
+                                 "repeat-everyday", "repeat-weekly", "repeat-monthly", "repeat-once", "alarm-editor-delete", "alarm-cancel", "alarm-save",
+                                 "alarm-date", "alarm-preview", "alarm-preview-0"])
 check_node(t, "alarm-editor", "alarm-editor", role="dialog", label="Edit alarm", state="modal")
 check_node(t, "alarm-editor", "alarm-time", role="text-input", label="Alarm time, 24-hour HH:MM", value="09:30")
 check_node(t, "alarm-editor", "alarm-time-wheel", role="group", label="Alarm time dials")
@@ -569,7 +576,9 @@ check_node(t, "alarm-editor", "day-tue", role="button", label="Tuesday on", stat
 check_node(t, "alarm-editor", "day-fri", role="button", label="Friday on", state="selected")
 check_node(t, "alarm-editor", "day-sat", role="button", label="Saturday off")
 check_node(t, "alarm-editor", "alarm-date", role="button", label="Alarm start date: Friday, December 25, 2026. Open calendar")
+check_node(t, "alarm-editor", "repeat-weekly", role="button", label="Weekly", state="selected")
 check_node(t, "alarm-editor", "repeat-monthly", role="button", label="Monthly", not_state="selected")
+check_node(t, "alarm-editor", "alarm-preview", role="group", label="Next ring preview")
 check_node(t, "alarm-editor", "alarm-save", role="button", label="Save changes")
 check_node(t, "alarm-editor", "alarm-cancel", role="button", label="Cancel")
 check_node(t, "alarm-editor", "test-sound", role="button", label="Test sound")
@@ -582,11 +591,14 @@ t = load("alarm-monthly")
 require_keys(t, "alarm-monthly", ["alarm-editor", "alarm-monthly", "alarm-monthly-prev",
                                   "alarm-monthly-next", "alarm-monthly-day", "repeat-monthly",
                                   "repeat-last-day", "repeat-once", "alarm-date", "alarm-save",
-                                  "alarm-cancel"])
+                                  "alarm-cancel", "alarm-preview", "alarm-preview-0",
+                                  "alarm-preview-1", "alarm-preview-2"])
 check_node(t, "alarm-monthly", "alarm-monthly", role="group", label="Monthly repeat day")
 check_node(t, "alarm-monthly", "alarm-monthly-day", role="group", label="Day of month: 31")
 check_node(t, "alarm-monthly", "repeat-monthly", role="button", label="Monthly", state="selected")
 check_node(t, "alarm-monthly", "repeat-once", role="button", label="Once", not_state="selected")
+check_node(t, "alarm-monthly", "repeat-weekly", role="button", label="Weekly", not_state="selected")
+check_node(t, "alarm-monthly", "alarm-preview", role="group", label="Next ring preview")
 check_node(t, "alarm-monthly", "repeat-last-day", role="button", label="Last day")
 check_node(t, "alarm-monthly", "alarm-date", role="button", label="Alarm start date: Friday, December 25, 2026. Open calendar")
 ok("day-mon" not in el_keys(t), "alarm-monthly: weekday chips are hidden in monthly mode")
@@ -643,14 +655,14 @@ for banned in ["Sync server", "local-first", "30 seconds", "127.0.0.1"]:
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.1 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.2 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.1")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.2")
 
 # ----- update ready for automatic install on quit/restart -------------------------------------
 t = load("update-ready")
 require_keys(t, "update-ready", ["update-banner", "update-restart-banner", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.1 ready"), "update-ready: quiet ready title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.2 ready"), "update-ready: quiet ready title should be visible")
 ok(any_a11y_contains(t, "Installs when Sol quits or restarts."),
    "update-ready: automatic install hint should be visible")
 check_node(t, "update-ready", "update-restart-banner", role="button", label="Restart now")
@@ -662,7 +674,7 @@ t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings",
                                      "auto-update-switch"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.7.1 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.7.2 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
 
 # ----- settings with a signed-in Ocean account (compact account card) ----------------------
