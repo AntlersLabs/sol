@@ -81,16 +81,19 @@ OAuth endpoints Sol needs and must never be used in production. To test with two
 Linux desktop, launch a second Sol profile with a separate data directory (for example
 `XDG_DATA_HOME=/tmp/sol-sam ~/.local/bin/sol`).
 
-## Sharing pages, page groups & live collaboration
+## Sharing pages, groups, to-dos & alarms
 
-Signed-in accounts can invite other internal Sol accounts to pages and page groups and edit
-accepted shared pages together in real time. Only existing Sol accounts can be invited:
+Signed-in accounts can invite other internal Sol accounts to pages, page groups, to-dos, to-do
+groups, calendar events, alarms and alarm groups. Only existing Sol accounts can be invited:
 
-1. Open any of your own pages and press the **Share** icon in its toolbar, or press the **Share**
-   icon on a page group in the sidebar. Type a name or email and pick one of the matching Sol
+1. Open any of your own pages and press the **Share** icon in its toolbar, press **Share…** in the
+   event or alarm editor, or press the **Share** icon on a page group, to-do row, to-do group,
+   calendar event, alarm row or alarm group. Type a name or email and pick one of the matching Sol
    accounts from the suggestions, choose a permission — **View only**, **Can edit** (the default;
-   delete stays off), or **Can edit & delete** — and press **Send invite**. Unknown email
-   addresses are rejected with *No Sol account matches that person.* and nothing is stored.
+   delete stays off), or **Can edit & delete** — and press **Send invite**. Calendar events are
+   always **View only**; alarms and alarm groups have **no permission levels** and are always
+   collaborative. Unknown email addresses are rejected with *No Sol account matches that person.*
+   and nothing is stored.
 2. Sending an invite creates a **pending** invitation carrying its permission. The owner's dialog
    lists the person as *Invitation pending* with a permission pill and a **Cancel invitation**
    action; clicking the permission pill cycles View only → Can edit → Can edit & delete (and
@@ -131,6 +134,34 @@ in memory for the open window while the owner's page remains the canonical synce
 edits use a base-checked push per field: if the server text changed since the last poll, the server
 returns `conflict_body`/`conflict_title` with the current text and Sol retries its local edit on the
 next poll. Presence expires after about 10 seconds without a poll.
+
+### Shared to-dos, alarms & notifications
+
+- **To-dos (`todo` / `todo_group`)** use the same permission model as pages. `/api/shared` returns
+  `with_me.todo_groups`, `with_me.todos` (including `shared_via_group`, schedule/reminder fields and
+  effective `permission`) and `by_me.todos` / `by_me.todo_groups`. Accepted recipients with edit
+  permission patch title/done/priority/schedule/reminder fields through
+  `PATCH /api/shared/todos/{id}?owner_user_id=…`, add to-dos to shared groups with
+  `POST /api/shared/todo-groups/{group_id}/todos?owner_user_id=…`, and delete only with delete
+  permission via `DELETE /api/shared/todos/{id}?owner_user_id=…`. Changes are written to the owner's
+  canonical sync record with actor attribution, notify the owner's devices, and push
+  `workspace_changed` to collaborators. Shared to-do reminders fire on each recipient device with
+  **Complete** / **Snooze 10 min** actions and are deduped per reminder instant.
+- **Alarms (`alarm` / `alarm_group`)** have **no permission levels**: any accepted recipient can
+  update/enable/disable, snooze/dismiss ringing alarms, edit and add alarms. `/api/shared` returns
+  `with_me.alarm_groups`, `with_me.alarms` and `by_me.alarms` / `by_me.alarm_groups`.
+  `PATCH /api/shared/alarms/{id}?owner_user_id=…` accepts partial fields plus `action: "dismiss"`
+  (clears snooze and switches one-shot alarms off), `action: "snooze"` (sets `snooze_until_ms`
+  five minutes ahead) and `action: "set_enabled"`; `POST /api/shared/alarm-groups/{group_id}/alarms?owner_user_id=…`
+  adds a new alarm to a shared alarm group. Shared alarms are scheduled on
+  recipients' devices exactly like local alarms: they ring with the full-window overlay, show a
+  *Shared by …* badge, post the normal actionable alarm system notification, and tray/notification
+  Snooze/Dismiss actions write the action back to the shared record.
+  `DELETE /api/shared/alarms/{id}?owner_user_id=…` removes a shared alarm.
+- **Notifications:** invitations, accept/decline and revocations use the existing inbox for every
+  supported kind with kind-aware titles/nouns; adding a to-do or alarm to a shared group creates a
+  `shared_item_added` notification for the owner and other accepted group members. Live shared
+  items, reminders and ringing alarms also use the existing desktop notification/tray paths.
 
 ## Native calendar
 

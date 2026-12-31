@@ -45,6 +45,7 @@ snap todos todos-dark.png
 snap todo-groups todo-groups-dark.png
 snap todos-light todos-light.png
 snap todos-empty todos-empty.png
+snap todos-shared todos-shared-dark.png
 snap calendar calendar-dark.png
 snap calendar-upcoming calendar-upcoming-dark.png
 snap calendar-light calendar-light.png
@@ -56,12 +57,14 @@ snap alarms-light alarms-light.png
 snap alarm-editor alarm-editor.png
 snap new-alarm alarm-new.png
 snap alarm-calendar alarm-calendar.png
+snap alarms-shared alarms-shared-dark.png
 snap weekdays alarm-weekdays.png
 snap snoozed alarms-snoozed.png
 snap ring-low ring-low.png
 snap ring-medium ring-medium.png
 snap ring-high ring-high.png
 snap ring-critical ring-critical.png
+snap ring-shared ring-shared.png
 snap settings settings-dark.png
 snap settings-light settings-light.png
 snap settings-account settings-account.png
@@ -77,6 +80,8 @@ snap shared-page shared-page-dark.png
 snap shared-readonly shared-readonly-dark.png
 snap shared-people shared-people-dark.png
 snap shared-edit shared-edit-dark.png
+snap share-todo share-todo.png
+snap share-alarm share-alarm.png
 snap update-available update-available.png
 snap update-ready update-ready.png
 snap settings-update settings-update.png
@@ -109,7 +114,7 @@ flow alarms scripts/headless/alarm.json saved flow-alarm.png
 flow ring-high scripts/headless/ring-snooze.json snoozed flow-snoozed.png
 
 echo "==> element trees -> $TREES"
-for scene in notes notes-edit format-shortcuts links markdown markdown-light groups todos todo-groups calendar calendar-upcoming calendar-light calendar-editor alarm-monthly alarms alarm-groups alarm-editor alarm-calendar settings settings-update settings-account account account-signin account-browser sharing sharing-search invitations arrange drag-reorder shared-page shared-readonly shared-people shared-edit update-available update-ready releases ring-critical empty trash history todo-due todo-schedule image-preview comments notifications command-palette quick-capture note-find search calendar-drag calendar-scope undo-toast; do
+for scene in notes notes-edit format-shortcuts links markdown markdown-light groups todos todo-groups todos-shared calendar calendar-upcoming calendar-light calendar-editor alarm-monthly alarms alarm-groups alarms-shared alarm-editor alarm-calendar settings settings-update settings-account account account-signin account-browser sharing sharing-search invitations arrange drag-reorder shared-page shared-readonly shared-people shared-edit share-todo share-alarm update-available update-ready releases ring-critical ring-shared empty trash history todo-due todo-schedule image-preview comments notifications command-palette quick-capture note-find search calendar-drag calendar-scope undo-toast; do
   "$BIN" --scene "$scene" --tree "$TREES/$scene.json" --settle >/dev/null 2>&1
 done
 python3 scripts/check_trees.py "$TREES"

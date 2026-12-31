@@ -323,7 +323,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         }
     }
 
-    let page = col()
+    let mut page = col()
         .key("todo-page")
         .w_full()
         .max_w(CONTENT_MAX_W)
@@ -334,6 +334,11 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(controls)
         .child(divider(p))
         .child(list);
+    if !s.shared.workspace.with_me.todos.is_empty()
+        || !s.shared.workspace.with_me.todo_groups.is_empty()
+    {
+        page = page.child(shared_todos_section(s, manual, p));
+    }
 
     col()
         .key("todos-view")
@@ -448,6 +453,22 @@ fn todo_group_block(
         )
         .child(up)
         .child(down)
+        .child(
+            icon_button(
+                format!("todo-group-share-{gid}"),
+                format!("Share group {name}"),
+                Icon::Share,
+                24.0,
+                13.0,
+                if s.todo_group_is_shared(gid) {
+                    p.accent
+                } else {
+                    p.text_tertiary
+                },
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_share_for_todo_group(gid, tx)),
+        )
         .child(
             icon_button(
                 format!("todo-group-rename-{gid}"),
@@ -664,6 +685,22 @@ fn todo_row(s: &State, todo: &Todo, index: usize, count: usize, manual: bool, p:
 
     item = item
         .child(
+            icon_button(
+                format!("todo-share-{id}"),
+                "Share to-do",
+                Icon::Share,
+                28.0,
+                15.0,
+                if s.todo_is_shared(id) {
+                    p.accent
+                } else {
+                    p.text_secondary
+                },
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_share_for_todo(id, tx)),
+        )
+        .child(
             compact_icon_button(
                 format!("todo-move-{id}"),
                 "Move to-do to group",
@@ -683,6 +720,368 @@ fn todo_row(s: &State, todo: &Todo, index: usize, count: usize, manual: bool, p:
                 .on_press(move |s: &mut State| s.delete_todo(id)),
         );
     item
+}
+
+fn shared_todos_section(s: &State, manual: bool, p: &Palette) -> El {
+    let todos = &s.shared.workspace.with_me.todos;
+    let groups = &s.shared.workspace.with_me.todo_groups;
+    let active = todos.iter().filter(|todo| !todo.done).count();
+    let completed = todos.iter().filter(|todo| todo.done).count();
+    let mut section = col().key("shared-todo-section").w_full().gap(10.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .child(section_label("Shared with you", p))
+            .child(
+                text(format!("{active} active · {completed} completed"))
+                    .key("shared-todo-count")
+                    .font(CAPTION)
+                    .color(p.text_tertiary),
+            ),
+    );
+    let mut list = col().key("shared-todo-list").w_full().gap(2.0);
+    let mut sorted_groups: Vec<&crate::sync::SharedTodoGroup> = groups.iter().collect();
+    sorted_groups.sort_by(|a, b| {
+        (a.owner_name.as_str(), a.name.as_str(), a.group_id.as_str()).cmp(&(
+            b.owner_name.as_str(),
+            b.name.as_str(),
+            b.group_id.as_str(),
+        ))
+    });
+    for group in sorted_groups {
+        let owner = group.owner_user_id;
+        let gid = group.group_id.clone();
+        let collapsed = s.shared_group_collapsed(owner, &gid);
+        let mut items: Vec<&crate::sync::SharedTodo> = todos
+            .iter()
+            .filter(|todo| {
+                let in_filter = if s.todo_filter == TodoFilter::Completed {
+                    todo.done
+                } else {
+                    !todo.done
+                };
+                in_filter
+                    && todo.owner_user_id == owner
+                    && todo.shared_via_group
+                    && todo.group_id.as_deref() == Some(gid.as_str())
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            b.priority_enum()
+                .cmp(&a.priority_enum())
+                .then(a.order.cmp(&b.order))
+                .then(a.title.as_str().cmp(b.title.as_str()))
+                .then(a.todo_id.as_str().cmp(b.todo_id.as_str()))
+        });
+        let count = items.len();
+        let owner_label = group.owner_label();
+        let toggle_gid = gid.clone();
+        let group_name = group.name.clone();
+        let can_edit = group.can_edit();
+        let mut block = col()
+            .key(format!("shared-todo-group-{owner}-{gid}"))
+            .role("group")
+            .label(format!(
+                "Shared to-do group {} from {}",
+                group.name, owner_label
+            ))
+            .w_full()
+            .gap(2.0)
+            .pt(8.0)
+            .child(
+                row()
+                    .key(format!("shared-todo-group-row-{owner}-{gid}"))
+                    .w_full()
+                    .h(34.0)
+                    .px(8.0)
+                    .gap(4.0)
+                    .center_y()
+                    .radius(8.0)
+                    .hover_fill(p.subtle)
+                    .motion(motion::SNAPPY)
+                    .child(
+                        icon_button(
+                            format!("shared-todo-group-toggle-{owner}-{gid}"),
+                            format!(
+                                "{} shared group {}",
+                                if collapsed { "Expand" } else { "Collapse" },
+                                group.name
+                            ),
+                            if collapsed {
+                                Icon::ChevronRight
+                            } else {
+                                Icon::ChevronDown
+                            },
+                            24.0,
+                            14.0,
+                            p.text_secondary,
+                            p,
+                        )
+                        .on_press(move |s: &mut State| s.toggle_shared_group(owner, &toggle_gid)),
+                    )
+                    .child(icon(Icon::Folder, 14.0, p.text_tertiary))
+                    .child(
+                        text(group.name.clone())
+                            .font(SIDEBAR_SELECTED)
+                            .color(p.text)
+                            .grow(1.0)
+                            .shrink()
+                            .truncate(),
+                    )
+                    .child(badge(format!("From {owner_label}"), p))
+                    .child(if !group.can_edit() {
+                        badge("View only", p)
+                    } else {
+                        el()
+                    })
+                    .child(text(count.to_string()).font(CAPTION).color(p.text_tertiary)),
+            );
+        if !collapsed {
+            if items.is_empty() {
+                let msg = match s.todo_filter {
+                    TodoFilter::Active => "No active shared to-dos in this group.",
+                    TodoFilter::Completed => "No completed shared to-dos in this group.",
+                };
+                block = block.child(
+                    row()
+                        .w_full()
+                        .pl(36.0)
+                        .py(6.0)
+                        .child(text(msg).font(CAPTION).color(p.text_tertiary)),
+                );
+            } else {
+                let mut rows = col().w_full().gap(2.0).pl(14.0);
+                for todo in items {
+                    rows = rows.child(shared_todo_row(s, todo, p));
+                }
+                block = block.child(rows);
+            }
+            if can_edit {
+                block = block.child(
+                    row().w_full().pl(14.0).child(
+                        ghost_button(
+                            format!("shared-todo-group-new-{owner}-{gid}"),
+                            format!("New to-do in {group_name}"),
+                            Some(Icon::Plus),
+                            p.text_secondary,
+                            p,
+                        )
+                        .on_press(move |s: &mut State| s.add_shared_todo(owner, &gid)),
+                    ),
+                );
+            }
+        }
+        list = list.child(block);
+    }
+    let mut standalone: Vec<&crate::sync::SharedTodo> = todos
+        .iter()
+        .filter(|todo| {
+            let in_filter = if s.todo_filter == TodoFilter::Completed {
+                todo.done
+            } else {
+                !todo.done
+            };
+            in_filter && !todo.shared_via_group
+        })
+        .collect();
+    standalone.sort_by(|a, b| {
+        b.priority_enum()
+            .cmp(&a.priority_enum())
+            .then(a.order.cmp(&b.order))
+            .then(a.title.as_str().cmp(b.title.as_str()))
+            .then(a.todo_id.as_str().cmp(b.todo_id.as_str()))
+    });
+    for todo in standalone {
+        list = list.child(shared_todo_row(s, todo, p));
+    }
+    let _ = manual;
+    section = section.child(list);
+    section
+}
+
+fn shared_todo_row(s: &State, todo: &crate::sync::SharedTodo, p: &Palette) -> El {
+    let owner = todo.owner_user_id;
+    let todo_id = todo.todo_id.clone();
+    let key = todo.key();
+    let done = todo.done;
+    let can_edit = todo.can_edit();
+    let can_delete = todo.can_delete();
+    let owner_label = todo.owner_label();
+    let editing = s
+        .shared
+        .todo_edit
+        .as_ref()
+        .is_some_and(|(edit_key, _)| edit_key == &key);
+    let mut item = row()
+        .key(format!("shared-todo-row-{owner}-{todo_id}"))
+        .role("group")
+        .label(format!("Shared to-do: {}", todo.title))
+        .w_full()
+        .min_h(44.0)
+        .px(10.0)
+        .py(7.0)
+        .gap(8.0)
+        .center_y()
+        .radius(9.0)
+        .hover_fill(p.subtle)
+        .motion(motion::SNAPPY)
+        .child(
+            checkbox(
+                format!("shared-todo-check-{owner}-{todo_id}"),
+                format!(
+                    "Mark \"{}\" as {}",
+                    todo.title,
+                    if done { "not done" } else { "done" }
+                ),
+                done,
+                p,
+            )
+            .on_press(move |s: &mut State| {
+                if can_edit {
+                    s.toggle_shared_todo(&key, !done);
+                } else {
+                    s.toast("This to-do is view-only");
+                }
+            }),
+        );
+    if editing
+        && let Some((edit_key, edit)) = &s.shared.todo_edit
+        && edit_key == &todo.key()
+    {
+        let edit_key = edit_key.clone();
+        let input = text_input(edit, BODY)
+            .key(format!("shared-todo-edit-{owner}-{todo_id}"))
+            .label("Edit shared to-do")
+            .placeholder("To-do title", p.text_tertiary)
+            .color(p.text)
+            .caret(p.accent, p.accent_soft)
+            .spellcheck(false)
+            .single_line()
+            .align_y(Align::Center)
+            .grow(1.0)
+            .shrink()
+            .h(30.0)
+            .px(8.0)
+            .radius(7.0)
+            .fill(p.canvas)
+            .border(1.0, p.accent)
+            .on_edit_opt(move |s: &mut State| {
+                s.shared
+                    .todo_edit
+                    .as_mut()
+                    .filter(|(key, _)| key == &edit_key)
+                    .map(|(_, edit)| edit)
+            })
+            .on_submit(|s: &mut State, tx: &mut Tx| {
+                s.commit_shared_todo_edit();
+                tx.instant();
+            })
+            .on_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.key == Key::Escape {
+                    s.cancel_shared_todo_edit();
+                    tx.instant();
+                    true
+                } else {
+                    false
+                }
+            });
+        return item.child(input);
+    }
+    item = item.child(
+        text(todo.title.clone())
+            .key(format!("shared-todo-title-{owner}-{todo_id}"))
+            .font(BODY)
+            .color(if done { p.text_secondary } else { p.text })
+            .grow(1.0)
+            .shrink()
+            .wrap(),
+    );
+    if let Some(badge_el) = shared_todo_schedule_badge(todo, s.now_ms(), p) {
+        item = item.child(badge_el);
+    }
+    let color = p.priority(todo.priority_enum());
+    item = item.child(
+        row()
+            .h(26.0)
+            .px(9.0)
+            .gap(6.0)
+            .center_y()
+            .radius(999.0)
+            .fill(p.priority_soft(todo.priority_enum()))
+            .border(1.0, color.alpha(0.35))
+            .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+            .child(text(todo.priority_enum().label()).font(LABEL).color(color)),
+    );
+    if !todo.shared_via_group {
+        item = item.child(badge(format!("From {owner_label}"), p));
+    }
+    if !can_edit {
+        item = item.child(badge("View only", p));
+    }
+    if can_edit {
+        let edit_id = todo.todo_id.clone();
+        item = item.child(
+            compact_icon_button(
+                format!("shared-todo-edit-btn-{owner}-{todo_id}"),
+                "Edit shared to-do",
+                Icon::Edit,
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.begin_shared_todo_edit(owner, &edit_id, tx)
+            }),
+        );
+    }
+    if can_delete {
+        let delete_id = todo.todo_id.clone();
+        item = item.child(
+            compact_icon_button(
+                format!("shared-todo-delete-{owner}-{todo_id}"),
+                "Delete shared to-do",
+                Icon::Trash,
+                p,
+            )
+            .on_press(move |s: &mut State| s.delete_shared_todo(owner, &delete_id)),
+        );
+    }
+    item
+}
+
+fn shared_todo_schedule_badge(todo: &crate::sync::SharedTodo, now: i64, p: &Palette) -> Option<El> {
+    if todo.due_ms.is_none() && todo.remind_ms.is_none() && todo.repeat.is_none() {
+        return None;
+    }
+    let mut label = todo
+        .due_ms
+        .map(|due| due_label(due, todo.done, now))
+        .unwrap_or_else(|| "Scheduled".to_string());
+    if let Some(remind) = todo.remind_ms {
+        let when = Local
+            .timestamp_millis_opt(remind)
+            .earliest()
+            .map(|dt| format_time_hm(dt.hour() as u8, dt.minute() as u8))
+            .unwrap_or_default();
+        label = format!("{label} · remind {when}");
+    }
+    Some(
+        row()
+            .h(26.0)
+            .px(8.0)
+            .gap(5.0)
+            .center_y()
+            .radius(999.0)
+            .fill(p.subtle)
+            .border(1.0, p.border)
+            .child(icon(Icon::Calendar, 12.5, p.text_secondary))
+            .child(
+                text(label)
+                    .font(CAPTION)
+                    .color(p.text_secondary)
+                    .max_w(190.0)
+                    .truncate(),
+            ),
+    )
 }
 
 // ----- schedule controls & dialog ---------------------------------------------------------

@@ -36,6 +36,10 @@ at `/app` on the sync backend.
 | ![To-dos](docs/screenshots/todos-dark.png) | ![Alarms](docs/screenshots/alarms-dark.png) |
 | **To-do groups** | **Alarm groups** |
 | ![To-do groups](docs/screenshots/todo-groups-dark.png) | ![Alarm groups](docs/screenshots/alarms-groups-dark.png) |
+| **Shared to-dos** | **Shared alarms** |
+| ![Shared to-do group and individual to-do with owner badges](docs/screenshots/todos-shared-dark.png) | ![Shared alarm group and individual alarm with owner badges](docs/screenshots/alarms-shared-dark.png) |
+| **Share a to-do** | **Share an alarm** |
+| ![Share to-do dialog with view/edit/delete permissions](docs/screenshots/share-todo.png) | ![Share alarm dialog with collaborative access and no permission levels](docs/screenshots/share-alarm.png) |
 | **Ringing — Critical priority** | **Update available** |
 | ![Critical alarm ringing](docs/screenshots/ring-critical.png) | ![Update banner](docs/screenshots/update-available.png) |
 | **What's New — release notes & author** | **Settings** |
@@ -65,7 +69,7 @@ at `/app` on the sync backend.
 | [Accounts, sharing & local-first sync guide](docs/SYNC.md) | Optional Ocean sign-in, local-first sync with WebSocket push and polling fallback, sharing permissions, live presence, comments and notifications. |
 
 More renders live in [`docs/screenshots/`](docs/screenshots): light theme, empty states, the alarm
-editor, **the calendar date picker (`alarm-calendar.png`)**, **the compact single-row Edit toolbar
+editor, **the shared-alarm ringing overlay (`ring-shared.png`)**, **the calendar date picker (`alarm-calendar.png`)**, **the compact single-row Edit toolbar
 (`notes-edit.png`) and its on-demand Formatting shortcuts sheet (`format-shortcuts.png`)**, **page
 groups in the sidebar (`groups-dark.png`)**, **to-do and
 alarm groups (`todo-groups-dark.png`, `alarms-groups-dark.png`)**, **rich Markdown with tables,
@@ -252,6 +256,12 @@ Detailed install steps and building from source are in [Build and run](#build-an
   group keeps its to-dos and moves them back to Ungrouped. **New to-do in …** focuses the add input
   with that group targeted, and every to-do row has a folder button to move it between groups or
   back to Ungrouped.
+- **Share to-dos and to-do groups.** Every to-do row and to-do group header has a **Share** button.
+  Invite another Sol account with **View only**, **Can edit**, or **Can edit & delete**; accepted
+  shared to-dos appear under **Shared with you** and in the sidebar with the owner's name. Editable
+  shared to-dos can be ticked, renamed (inline), added to a shared group, or deleted with delete
+  permission; reminders fire on recipients' devices with **Complete** / **Snooze 10 min** actions.
+  Changes sync back to the owner and realtime workspace hints keep everyone current.
 - **Sortable:** **Priority** (default — Critical → High → Medium → Low, ties keep manual order) or
   **Manual** (up/down buttons appear on each row and reorder it among the visible rows of its own
   group, skipping completed ones). The sort choice is saved with your settings.
@@ -314,6 +324,13 @@ Detailed install steps and building from source are in [Build and run](#build-an
   directly. Each alarm row has a folder button to move it between groups; group headers show live
   counts and collapse/expand (persisted), move up/down, rename or delete without deleting alarms.
   **New alarm in …** opens the editor with that group preselected.
+- **Share alarms and alarm groups — they ring on everyone's devices.** Every alarm row and alarm
+  group header has a **Share** button. Alarms have **no permission levels**: anyone who accepts can
+  see the alarm, edit it, toggle it, snooze or dismiss it when it rings, and add new alarms to a
+  shared alarm group. Shared alarms appear under **Shared with you** and in the sidebar with the
+  owner's name, ring with the normal full-window overlay plus a *Shared by …* badge and desktop
+  notification, and dismissal/snooze is written back to the shared record so all devices stay in
+  step. Owners and recipients get invitation/accept/revoke and new-item notifications in the inbox.
 - **Calendar date picker (new and edit)**: the **Date** row is always shown in the alarm editor,
   including when editing a repeating alarm, and opens a month calendar popup with
   previous/next month navigation (wrapping across years), a highlighted *today*, the selected date in
@@ -396,7 +413,9 @@ Detailed install steps and building from source are in [Build and run](#build-an
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+5`) shows the bundled release notes for
-  the running build, newest first. Twenty releases are bundled: **v0.7.1** (monthly-repeat
+  the running build, newest first. Twenty-one releases are bundled: **v0.7.2** (share to-dos and
+  alarm groups with notifications, shared alarms that ring on recipients' devices, dismiss/snooze
+  sync and shared reminders), **v0.7.1** (monthly-repeat
   alarms with a day stepper, Last day shortcut and last-day clamping for shorter months), **v0.7.0** (command
   palette, Quick Capture, calendar drag-and-drop with repeat scope, richer search and find,
   clipboard paste and inline Undo toasts), **v0.6.9** (Windows CI
@@ -501,7 +520,7 @@ try again.”) and never expose raw URLs, HTTP codes or OS errors. Session expir
 local data. See [`docs/SYNC.md`](docs/SYNC.md) for the full design, protocol summary, backend setup
 and deployment notes.
 
-### Sharing pages, page groups & live collaboration
+### Sharing pages, groups, to-dos & alarms
 - **Invite people already on Sol.** Every one of your pages has a **Share** button in its toolbar,
   and every page group has a **Share** button in the sidebar. Search for a Sol account by name or
   email, pick a suggestion and press **Send invite**. Only existing Sol accounts can be invited:
@@ -674,10 +693,10 @@ you are on v0.3.1 or v0.4.0 on Windows, install v0.4.1 once manually, then in-ap
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.7.1`), commit, then push a tag
-`v0.7.1` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.7.1-x86_64.AppImage`, `Sol-0.7.1-x86_64-linux`, the Windows installer
-`Sol-0.7.1-Windows-x64-Setup.exe`, the portable `Sol-0.7.1-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.7.2`), commit, then push a tag
+`v0.7.2` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.7.2-x86_64.AppImage`, `Sol-0.7.2-x86_64-linux`, the Windows installer
+`Sol-0.7.2-Windows-x64-Setup.exe`, the portable `Sol-0.7.2-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and either download it automatically or
 show the Update button when automatic updates are off; installation lands on the next quit/restart.
 
@@ -724,6 +743,15 @@ Laravel for Rust backend (`../sol-backend`) every 30 seconds. Local edits save i
 sync as tombstones, and conflicts resolve per record with deterministic last-write-wins. See
 [Accounts, sharing & local-first sync](docs/SYNC.md).
 
+### Can I share pages, to-dos, alarms or a group and collaborate?
+Yes. Pages, page groups, to-dos, to-do groups, calendar events, alarms and alarm groups each have a
+**Share** button. Page/to-do sharing uses **View only**, **Can edit**, or **Can edit & delete**;
+calendar events are view only; shared alarms are fully collaborative with no permission levels and
+ring on every accepted recipient's device. Group shares automatically include items added later.
+Invitations, accepts/declines, revocations and shared-group additions appear in the notification
+inbox, and shared to-do reminders and ringing alarms also post desktop notifications. See
+[Sharing pages, groups, to-dos & alarms](docs/SYNC.md).
+
 ### Can I share a page or page group and edit it live with someone else?
 Yes. Sign in with Ocean, press **Share** on a page or page group, and find the other Sol account by
 name or email. Pick their permission — **View only**, **Can edit** (the default; delete stays off),
@@ -733,7 +761,7 @@ avatar cluster sits in the header, colored name flags and caret bars mark where 
 the title or body, and clicking the cluster opens **Who's here** with what everyone is doing and a
 clean quoted snippet. Edits appear on the other side within about a second. Only the owner (or
 someone explicitly given delete access) can delete a page — the backend enforces it. See
-[Sharing pages, page groups & live collaboration](docs/SYNC.md).
+[Sharing pages, groups, to-dos & alarms](docs/SYNC.md).
 
 ### Is there a Windows installer, and does Sol update itself?
 Yes. The Windows release includes an Inno Setup installer (`Sol-<version>-Windows-x64-Setup.exe`)
@@ -813,6 +841,7 @@ sol/
 ├── tests/headless.rs            end-to-end tests on App::headless_runtime
 ├── tests/sync_account.rs        mock-backend Ocean sign-in, interval sync, refresh & failure tests
 ├── tests/share_collab.rs        mock-backend group sharing, live presence/edits & delete-permission tests
+├── tests/shared_items.rs        shared to-dos/alarms: permissions, ringing, dismiss/snooze, reminders, views & dialogs
 ├── tests/calendar.rs            Calendar CRUD, date picker, ICS, reminders and shared-event viewer tests
 ├── installer/
 │   └── sol.iss                  Inno Setup script for Sol-<ver>-Windows-x64-Setup.exe
@@ -937,8 +966,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.7.1-x86_64.AppImage  (~25 MB, self-contained)
-# → dist/Sol-0.7.1-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.7.2-x86_64.AppImage  (~25 MB, self-contained)
+# → dist/Sol-0.7.2-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -947,8 +976,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.7.1-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.7.1-x86_64.AppImage
+./dist/Sol-0.7.2-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.7.2-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -990,7 +1019,7 @@ environment variable), not its temporary mount path.
   `finish-signing` → `install-setup` when signing is configured), which invokes `ISCC.exe
   installer\sol.iss /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner
   doesn't already have it) and packages the portable
-  `Sol-0.7.1-Windows-x64.exe` + `Sol-0.7.1-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.7.2-Windows-x64.exe` + `Sol-0.7.2-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
@@ -1010,7 +1039,7 @@ performance; benchmark before changing it.
 
 The CI workflow runs tests/lints on every push and PR; artifact builds happen only in the Release
 workflow on a `v*` tag (or manual **Release** dispatch), which publishes the five files as
-downloadable GitHub Release assets. `v0.7.1` is the latest release (after `v0.7.0`, `v0.6.9`, `v0.6.8`, `v0.6.7`, `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+downloadable GitHub Release assets. `v0.7.2` is the latest release (after `v0.7.1`, `v0.7.0`, `v0.6.9`, `v0.6.8`, `v0.6.7`, `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -1029,13 +1058,13 @@ target/debug/sol --scene ring-critical --tree tree.json --settle
 target/debug/sol --scene notes --script scripts/headless/notes.json \
     --snap flow-notes.png --at mark:preview --settle
 
-# one-shot full check: fmt, clippy, 227 tests, 64 scene snapshots, 4 scripted flows, 2201 tree assertions
+# one-shot full check: fmt, clippy, 233 tests, 69 scene snapshots, 4 scripted flows, 2285 tree assertions
 scripts/verify.sh
 ```
 
-Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `alarm-monthly`, `calendar-drag`, `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `alarms`, `alarm-groups`,
+Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown`, `markdown-light`, `groups`, `preview`, `light`, `todos`, `todo-groups`, `todos-light`, `todos-empty`, `todos-shared`, `calendar`, `calendar-upcoming`, `calendar-light`, `calendar-editor`, `alarm-monthly`, `calendar-drag`, `calendar-scope`, `command-palette`, `quick-capture`, `note-find`, `search`, `undo-toast`, `alarms`, `alarm-groups`, `alarms-shared`,
 `alarms-light`, `alarm-editor`, `new-alarm`, `alarm-calendar`, `weekdays`, `snoozed`, `ring-low`, `ring-medium`,
-`ring-high`, `ring-critical`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `update-ready`, `settings-update`, `releases`.
+`ring-high`, `ring-critical`, `ring-shared`, `settings`, `settings-light`, `settings-account`, `account`, `account-signin`, `account-browser`, `sharing`, `sharing-search`, `invitations`, `arrange`, `drag-reorder`, `shared-page`, `shared-readonly`, `shared-people`, `shared-edit`, `share-todo`, `share-alarm`, `trash`, `history`, `todo-due`, `todo-schedule`, `image-preview`, `comments`, `notifications`, `empty`, `update-available`, `update-ready`, `settings-update`, `releases`.
 
 ### What was verified on the development machine (Linux)
 
@@ -1047,11 +1076,12 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   and version sync**, **tray event→command mapping, ringing menu layout, protocol notification
   links**, theme, icons, startup registration quoting/AppImage target/entry handling, updater
   version/asset/digest/helper logic, **GUI subsystem/resource build script, Windows Schannel TLS connector**,
-  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety and multi-megabyte avatar downloads, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling with per-viewer permission preservation, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping including `excluded_ms`), **in-page find match ranges, Quick Capture natural date/time parsing, tray Quick capture command, undo slices including calendar events, monthly alarm editor/save, calendar monthly alarm occurrences and alarm sync payload monthly_day**) + 54 headless integration
+  **sync PKCE RFC vector, callback parsing, friendly error mapping, backend URL resolution, sharing permission defaults/labels/cycling, avatar URL safety and multi-megabyte avatar downloads, session list parsing, planning, mapping, conflicts, tombstones, state storage, undo/redo slices, history store, reminder scheduling, repeat date math, attachment ingest/GC, Markdown/zip import-export, PDF output and recurrence sync dedupe, **realtime WebSocket URL/worker subscribe/collab/reconnect, pushed collab page handling with per-viewer permission preservation, stale revision guards, fallback timers and notification refresh**, **syntax tokenizer for Rust/Python/JS/JSON/Shell/HTML/CSS/SQL/YAML/TOML/C-like, strikethrough and GFM tables, nested list depth, updater pending markers/auto-install validation/write checks, time input shaping/range caps**, **calendar occurrence expansion (daily/weekly/monthly/yearly, month-end clamping, multi-day all-day), alarm aggregation, reminder anchors/dedupe, ICS import/export and `calendar_event` sync mapping including `excluded_ms`), **in-page find match ranges, Quick Capture natural date/time parsing, tray Quick capture command, undo slices including calendar events, monthly alarm editor/save, calendar monthly alarm occurrences and alarm sync payload monthly_day**) + 60 headless integration
   tests on `App::headless_runtime` (30 in `tests/headless.rs` + 5 calendar UI/ICS/reminder/shared-event/time-guardrail/drag-and-repeat-scope tests in
   `tests/calendar.rs` + 3 mock-backend account/sync tests in
   `tests/sync_account.rs` + 3 mock-backend sharing/invitation/permission/collab tests in
-  `tests/share_collab.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
+  `tests/share_collab.rs` + 6 shared to-do/alarm permission/ringing/dismiss/snooze/reminder/view/dialog/editor tests in
+  `tests/shared_items.rs` + 5 in `tests/features.rs` for undo/trash/history, to-do scheduling and
   reminders/recurrence, attachments/export/import/PDF and read-only/shared undo + 1 mock-backend
   comments/mentions/notifications/history test in `tests/social.rs` + 7 UX tests in `tests/ux.rs` for command palette keyboard/search/actions, Quick Capture modes + tray command, clipboard image/file paste, undo toasts restoring to-dos and events, richer sidebar search and in-page find Preview/Edit selection):
   **page groups (create via New group dialog + validation/Esc, new page in group, move via picker,
@@ -1114,7 +1144,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   attachment paste, undo toasts restoring deleted to-dos/events, global sidebar search across
   pages/to-dos/events/alarms and in-page find Preview counts plus Edit selection; the monthly alarm
   UI test covers the mode button, day stepper, Last day shortcut, hint wrapping and save/edit round-trip. All green.
-- **`scripts/verify.sh`:** renders every scene (64 snapshots + 4 scripted flows = 68 PNGs in
+- **`scripts/verify.sh`:** renders every scene (69 snapshots + 4 scripted flows = 73 PNGs in
   `docs/screenshots/`, including the compact Edit toolbar and Formatting shortcuts sheet, the
   Account window's profile/sign-in/browser-waiting states, the group Share dialog with pending vs
   accepted statuses, the permission picker and per-row permission pills, name/email search
@@ -1125,13 +1155,15 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   with tables, nested lists, strikethrough and highlighted Rust/SQL code blocks), the native
   **Calendar Month (`calendar-dark.png`), Upcoming (`calendar-upcoming-dark.png`), light
   (`calendar-light.png`), event editor (`calendar-editor.png`), drag highlight (`calendar-drag.png`)
-  and repeat scope prompt (`calendar-scope.png`)**, **command palette (`command-palette.png`),
+  and repeat scope prompt (`calendar-scope.png`)**, **shared to-dos and alarms in their lists and
+  sidebars (`todos-shared-dark.png`, `alarms-shared-dark.png`), to-do/alarm share dialogs
+  (`share-todo.png`, `share-alarm.png`) and the shared-alarm ringing overlay (`ring-shared.png`)**, **command palette (`command-palette.png`),
   Quick Capture (`quick-capture.png`), in-page find (`note-find.png`), global sidebar search
   (`search.png`), Undo toast (`undo-toast.png`) and monthly-repeat alarm editor (`alarm-monthly.png`)**,
   runs four scripted input replays (typing a
   page and previewing it; adding prioritised to-dos, completing one and opening Completed; filling
-  and saving an alarm; snoozing a ringing alarm) and asserts **2201** a11y/element-tree checks
-  across 52 scenes with `scripts/check_trees.py` (including the new UX, calendar and monthly-alarm scenes, Trash, history, due/repeat,
+  and saving an alarm; snoozing a ringing alarm) and asserts **2285** a11y/element-tree checks
+  across 57 scenes with `scripts/check_trees.py` (including the new shared to-dos/alarms, corresponding share dialogs and shared ringing overlay, UX, calendar and monthly-alarm scenes, Trash, history, due/repeat,
   schedule dialog, image preview, comments, notifications, Markdown/code and quiet update-ready
   scenes). It also validates the SEO landing page and
   metadata with `scripts/check_seo.py`.
@@ -1203,7 +1235,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
   must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
   App Control acceptance of a signed release remains to be confirmed on a Windows host.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.7.1-x86_64.AppImage` (25 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.7.2-x86_64.AppImage` (25 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at

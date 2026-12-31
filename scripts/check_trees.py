@@ -218,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.7.1",
+                             "releases-title", "releases-meta", "release-author", "release-0.7.2",
+                             "release-tag-0.7.2", "release-title-0.7.2", "release-author-line-0.7.2",
+                             "release-0.7.1",
                              "release-tag-0.7.1", "release-title-0.7.1", "release-author-line-0.7.1",
                              "release-0.7.0",
                              "release-tag-0.7.0", "release-title-0.7.0", "release-author-line-0.7.0",
@@ -252,9 +254,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (20)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (21)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.7.2", label="v0.7.2")
+check_node(t, "releases", "release-title-0.7.2", label="Shared to-dos & alarms")
+check_node(t, "releases", "release-author-line-0.7.2", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.7.1", label="v0.7.1")
 check_node(t, "releases", "release-title-0.7.1", label="Monthly-repeat alarms")
 check_node(t, "releases", "release-author-line-0.7.1", label="By Fahad Bhuiyan")
@@ -309,8 +314,10 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.7.1"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.7.1"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.7.2"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.7.2"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Share to-dos and to-do groups with permissions"), "releases: v0.7.2 summary should be listed")
+ok(any_a11y_contains(t, "Every to-do and to-do group now has a Share button"), "releases: v0.7.2 sharing highlight should be listed")
 ok(any_a11y_contains(t, "Alarms can now repeat on a chosen day of every month"), "releases: v0.7.1 summary should be listed")
 ok(any_a11y_contains(t, "Choose Monthly in the alarm editor"), "releases: v0.7.1 monthly alarm highlight should be listed")
 ok(any_a11y_contains(t, "Sol now has a Ctrl/Cmd+K command palette"), "releases: v0.7.0 summary should be listed")
@@ -655,14 +662,14 @@ for banned in ["Sync server", "local-first", "30 seconds", "127.0.0.1"]:
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.2 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.3 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.2")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.3")
 
 # ----- update ready for automatic install on quit/restart -------------------------------------
 t = load("update-ready")
 require_keys(t, "update-ready", ["update-banner", "update-restart-banner", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.2 ready"), "update-ready: quiet ready title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.3 ready"), "update-ready: quiet ready title should be visible")
 ok(any_a11y_contains(t, "Installs when Sol quits or restarts."),
    "update-ready: automatic install hint should be visible")
 check_node(t, "update-ready", "update-restart-banner", role="button", label="Restart now")
@@ -674,7 +681,7 @@ t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings",
                                      "auto-update-switch"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.7.2 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.7.3 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
 
 # ----- settings with a signed-in Ocean account (compact account card) ----------------------
@@ -1176,9 +1183,70 @@ require_keys(t, "undo-toast", ["toast", "toast-undo", "nav-todos"])
 check_node(t, "undo-toast", "toast", role="status", contains="To-do deleted")
 check_node(t, "undo-toast", "toast-undo", role="button", label="Undo")
 
+# ----- shared to-dos and alarms -------------------------------------------------------------
+t = load("todos-shared")
+require_keys(t, "todos-shared", [
+    "shared-todo-section", "shared-todo-list", "shared-todo-group-row-9-11111111-1111-4111-8111-111111111111",
+    "shared-todo-group-toggle-9-11111111-1111-4111-8111-111111111111",
+    "shared-todo-group-new-9-11111111-1111-4111-8111-111111111111",
+    "shared-todo-row-9-22222222-2222-4222-8222-222222222222",
+    "shared-todo-check-9-22222222-2222-4222-8222-222222222222",
+    "shared-todo-edit-btn-9-22222222-2222-4222-8222-222222222222",
+    "shared-todo-row-9-33333333-3333-4333-8333-333333333333",
+    "shared-todo-check-9-33333333-3333-4333-8333-333333333333",
+    "shared-with-me", "shared-todo-sidebar-9-22222222-2222-4222-8222-222222222222",
+    "shared-alarm-sidebar-9-55555555-5555-4555-8555-555555555555",
+])
+check_node(t, "todos-shared", "shared-todo-section", role="group")
+check_node(t, "todos-shared", "shared-todo-check-9-22222222-2222-4222-8222-222222222222",
+           role="check-box", state="unchecked")
+ok(by_key(t, "shared-todo-edit-btn-9-33333333-3333-4333-8333-333333333333") is None,
+   "todos-shared: read-only shared to-dos hide the edit button")
+ok(any_a11y_contains(t, "From Alex Morgan"), "todos-shared: owner badge should name the sharer")
+ok(any_a11y_contains(t, "View only"), "todos-shared: read-only shared to-dos show a View only badge")
+ok(any_a11y_contains(t, "remind 11:20"), "todos-shared: shared schedule badge names the reminder time")
+
+t = load("alarms-shared")
+require_keys(t, "alarms-shared", [
+    "shared-alarm-section", "shared-alarm-list",
+    "shared-alarm-group-row-9-44444444-4444-4444-8444-444444444444",
+    "shared-alarm-group-toggle-9-44444444-4444-4444-8444-444444444444",
+    "shared-alarm-group-new-9-44444444-4444-4444-8444-444444444444",
+    "shared-alarm-row-9-55555555-5555-4555-8555-555555555555",
+    "shared-alarm-switch-9-55555555-5555-4555-8555-555555555555",
+    "shared-alarm-edit-9-55555555-5555-4555-8555-555555555555",
+    "shared-alarm-delete-9-55555555-5555-4555-8555-555555555555",
+    "shared-alarm-row-9-66666666-6666-4666-8666-666666666666",
+])
+check_node(t, "alarms-shared", "shared-alarm-row-9-55555555-5555-4555-8555-555555555555",
+           role="group", label="Shared alarm 07:00: Wake up")
+check_node(t, "alarms-shared", "shared-alarm-switch-9-55555555-5555-4555-8555-555555555555",
+           role="switch", label="Enable shared alarm Wake up", state="checked")
+ok(any_a11y_contains(t, "From Alex Morgan"), "alarms-shared: shared alarms show their owner badge")
+ok(any_a11y_contains(t, "New alarm in Morning"), "alarms-shared: shared group offers adding an alarm")
+
+t = load("share-todo")
+require_keys(t, "share-todo", ["share-dialog", "share-permission-picker", "share-perm-read",
+                               "share-perm-edit", "share-perm-delete", "share-row-1", "share-row-2"])
+check_node(t, "share-todo", "share-dialog", role="dialog", label="Share to-do")
+ok(any_a11y_contains(t, "Share to-do"), "share-todo: dialog heading names the target")
+ok(by_key(t, "share-permission-alarm") is None, "share-todo: to-do sharing keeps permission choices")
+
+t = load("share-alarm")
+require_keys(t, "share-alarm", ["share-dialog", "share-permission-alarm", "share-row-1", "share-row-2"])
+check_node(t, "share-alarm", "share-dialog", role="dialog", label="Share alarm")
+ok(by_key(t, "share-permission-picker") is None, "share-alarm: alarms have no permission picker")
+ok(any_a11y_contains(t, "Collaborative"), "share-alarm: alarm access shows Collaborative")
+
+t = load("ring-shared")
+require_keys(t, "ring-shared", ["ring-overlay", "ring-time", "ring-label", "ring-snooze", "ring-dismiss"])
+check_node(t, "ring-shared", "ring-time", label="07:00")
+check_node(t, "ring-shared", "ring-label", label="Wake up")
+ok(any_a11y_contains(t, "Shared by Alex Morgan"), "ring-shared: ringing overlay names the sharer")
+
 if failures:
     print(f"FAILED {len(failures)} of {checks} tree checks:")
     for f in failures:
         print("  -", f)
     sys.exit(1)
-print(f"OK: {checks} headless tree assertions passed across 52 scenes")
+print(f"OK: {checks} headless tree assertions passed across 57 scenes")

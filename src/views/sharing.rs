@@ -759,6 +759,8 @@ pub fn people_overlay(s: &State, p: &Palette) -> El {
 fn share_row(share: &ShareRecord, busy: bool, permission_busy: bool, p: &Palette) -> El {
     let share_id = share.id;
     let event_share = share.kind == "event";
+    let alarm_share = share.kind == "alarm" || share.kind == "alarm_group";
+    let fixed_share = event_share || alarm_share;
     let pending = share.pending();
     let display_name = share.name.clone().filter(|name| !name.trim().is_empty());
     let initial = initial_of(display_name.as_deref().unwrap_or(""), &share.email);
@@ -806,6 +808,8 @@ fn share_row(share: &ShareRecord, busy: bool, permission_busy: bool, p: &Palette
     }
     let perm_label = if event_share {
         "View only".to_string()
+    } else if alarm_share {
+        "Collaborative".to_string()
     } else {
         permission_label(&share.permission).to_string()
     };
@@ -817,10 +821,12 @@ fn share_row(share: &ShareRecord, busy: bool, permission_busy: bool, p: &Palette
         .radius(6.0)
         .fill(p.canvas)
         .border(1.0, p.border);
-    if event_share {
-        permission = permission
-            .role("text")
-            .label(format!("Permission for {}: view only", share.email));
+    if fixed_share {
+        permission = permission.role("text").label(format!(
+            "Permission for {}: {}",
+            share.email,
+            perm_label.to_lowercase()
+        ));
     } else {
         permission = permission
             .role("button")
@@ -1044,18 +1050,67 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
             Icon::Calendar,
             "Event",
         ),
+        ShareKind::Todo => (
+            "Share to-do",
+            "Invite people on Sol to view or edit this to-do. Changes and reminders stay in sync for everyone.",
+            Icon::Checklist,
+            "To-do",
+        ),
+        ShareKind::TodoGroup => (
+            "Share to-do group",
+            "Invite people on Sol to view or edit every to-do in this group, including to-dos added later.",
+            Icon::Folder,
+            "To-do group",
+        ),
+        ShareKind::Alarm => (
+            "Share alarm",
+            "Invite people on Sol to this alarm. It rings on their devices too, and anyone with access can dismiss or edit it.",
+            Icon::Bell,
+            "Alarm",
+        ),
+        ShareKind::AlarmGroup => (
+            "Share alarm group",
+            "Invite people on Sol to this alarm group. Shared alarms ring on everyone's devices, and anyone with access can add alarms.",
+            Icon::Folder,
+            "Alarm group",
+        ),
     };
     let count_label = match dialog.kind {
-        ShareKind::Page | ShareKind::Event => String::new(),
+        ShareKind::Page | ShareKind::Event | ShareKind::Todo | ShareKind::Alarm => String::new(),
         ShareKind::Group => {
             let pages = s.store.notes_in_group(Some(dialog.local_id)).len();
             format!(" · {pages} {}", if pages == 1 { "page" } else { "pages" })
+        }
+        ShareKind::TodoGroup => {
+            let todos = s
+                .store
+                .todos
+                .iter()
+                .filter(|todo| todo.group_id == Some(dialog.local_id))
+                .count();
+            format!(" · {todos} {}", if todos == 1 { "to-do" } else { "to-dos" })
+        }
+        ShareKind::AlarmGroup => {
+            let alarms = s
+                .store
+                .alarms
+                .iter()
+                .filter(|alarm| alarm.group_id == Some(dialog.local_id))
+                .count();
+            format!(
+                " · {alarms} {}",
+                if alarms == 1 { "alarm" } else { "alarms" }
+            )
         }
     };
     let return_focus = match dialog.kind {
         ShareKind::Page => "note-share".to_string(),
         ShareKind::Group => format!("group-share-{}", dialog.local_id),
         ShareKind::Event => "calendar-new-event".to_string(),
+        ShareKind::Todo => format!("todo-share-{}", dialog.local_id),
+        ShareKind::TodoGroup => format!("todo-group-share-{}", dialog.local_id),
+        ShareKind::Alarm => format!("alarm-share-{}", dialog.local_id),
+        ShareKind::AlarmGroup => format!("alarm-group-share-{}", dialog.local_id),
     };
 
     let search_field = text_input(&dialog.query, BODY_MD)
@@ -1154,11 +1209,31 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
                 .color(p.text_secondary)
                 .wrap(),
         );
-    if dialog.kind == ShareKind::Page
-        && let Some(group_id) = s.store.note(dialog.local_id).and_then(|note| note.group_id)
-        && s.group_is_shared(group_id)
-        && let Some(group) = s.store.page_group(group_id)
-    {
+    let group_note = match dialog.kind {
+        ShareKind::Page => s
+            .store
+            .note(dialog.local_id)
+            .and_then(|note| note.group_id)
+            .filter(|gid| s.group_is_shared(*gid))
+            .and_then(|gid| s.store.page_group(gid))
+            .map(|group| (group.name.clone(), "page")),
+        ShareKind::Todo => s
+            .store
+            .todo(dialog.local_id)
+            .and_then(|todo| todo.group_id)
+            .filter(|gid| s.todo_group_is_shared(*gid))
+            .and_then(|gid| s.store.group(crate::model::GroupKind::Todos, gid))
+            .map(|group| (group.name.clone(), "to-do")),
+        ShareKind::Alarm => s
+            .store
+            .alarm(dialog.local_id)
+            .and_then(|alarm| alarm.group_id)
+            .filter(|gid| s.alarm_group_is_shared(*gid))
+            .and_then(|gid| s.store.group(crate::model::GroupKind::Alarms, gid))
+            .map(|group| (group.name.clone(), "alarm")),
+        _ => None,
+    };
+    if let Some((group_name, noun)) = group_note {
         body = body.child(
             col()
                 .key("share-group-note")
@@ -1170,12 +1245,12 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
                 .fill(p.panel)
                 .border(1.0, p.border)
                 .child(
-                    text(format!("Also shared with the “{}” group", group.name))
+                    text(format!("Also shared with the “{group_name}” group"))
                         .font(LABEL)
                         .color(p.text),
                 )
                 .child(
-                    text("Everyone in that group can open this page. Manage group access from the group's Share button.")
+                    text(format!("Everyone in that group can open this {noun}. Manage group access from the group's Share button."))
                         .font(CAPTION)
                         .color(p.text_secondary)
                         .wrap(),
@@ -1205,6 +1280,30 @@ pub fn dialog_overlay(s: &State, p: &Palette) -> El {
                         .fill(p.canvas)
                         .border(1.0, p.border)
                         .child(text("View only").font(CAPTION).color(p.text_secondary)),
+                ),
+        );
+    } else if dialog.kind.is_alarm() {
+        body = body.child(
+            row()
+                .key("share-permission-alarm")
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    text("Invited people can ring, snooze, dismiss and edit")
+                        .font(CAPTION)
+                        .color(p.text_tertiary),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .h(24.0)
+                        .px(8.0)
+                        .center_y()
+                        .radius(6.0)
+                        .fill(p.canvas)
+                        .border(1.0, p.border)
+                        .child(text("Collaborative").font(CAPTION).color(p.text_secondary)),
                 ),
         );
     } else {
@@ -1409,6 +1508,10 @@ pub fn has_shared_items(s: &State) -> bool {
         || !s.shared.workspace.with_me.groups.is_empty()
         || !s.shared.workspace.with_me.pages.is_empty()
         || !s.shared.workspace.with_me.events.is_empty()
+        || !s.shared.workspace.with_me.todo_groups.is_empty()
+        || !s.shared.workspace.with_me.todos.is_empty()
+        || !s.shared.workspace.with_me.alarm_groups.is_empty()
+        || !s.shared.workspace.with_me.alarms.is_empty()
 }
 
 fn invitation_row(s: &State, invitation: &crate::sync::InvitationRecord, p: &Palette) -> El {
@@ -1425,16 +1528,33 @@ fn invitation_row(s: &State, invitation: &crate::sync::InvitationRecord, p: &Pal
     };
     let color = user_color(invitation.owner_user_id, p);
     let initial = initial_of(&invitation.owner_name, &invitation.owner_email);
-    let kind_label = if invitation.kind == "group" {
-        let pages = invitation.page_count.max(0);
-        format!(
-            "Group · {pages} {}",
-            if pages == 1 { "page" } else { "pages" }
-        )
-    } else if invitation.kind == "event" {
-        "Event · View only".to_string()
-    } else {
-        "Page".to_string()
+    let count = invitation.page_count.max(0);
+    let plural = |one: &str, many: &str| -> String {
+        format!("{count} {}", if count == 1 { one } else { many })
+    };
+    let (kind_label, permission_part) = match invitation.kind.as_str() {
+        "group" => (
+            format!("Group · {}", plural("page", "pages")),
+            permission_label(&invitation.permission).to_string(),
+        ),
+        "todo_group" => (
+            format!("To-do group · {}", plural("to-do", "to-dos")),
+            permission_label(&invitation.permission).to_string(),
+        ),
+        "alarm_group" => (
+            format!("Alarm group · {}", plural("alarm", "alarms")),
+            "Collaborative".to_string(),
+        ),
+        "event" => ("Event".to_string(), "View only".to_string()),
+        "todo" => (
+            "To-do".to_string(),
+            permission_label(&invitation.permission).to_string(),
+        ),
+        "alarm" => ("Alarm".to_string(), "Collaborative".to_string()),
+        _ => (
+            "Page".to_string(),
+            permission_label(&invitation.permission).to_string(),
+        ),
     };
     let pending = s.shared.invitation_pending;
     let busy = pending.is_some();
@@ -1491,13 +1611,10 @@ fn invitation_row(s: &State, invitation: &crate::sync::InvitationRecord, p: &Pal
                         .gap(1.0)
                         .child(text(title).font(LABEL).color(p.text).truncate())
                         .child(
-                            text(format!(
-                                "{owner_label} · {kind_label} · {}",
-                                permission_label(&invitation.permission)
-                            ))
-                            .font(CAPTION)
-                            .color(p.text_tertiary)
-                            .truncate(),
+                            text(format!("{owner_label} · {kind_label} · {permission_part}"))
+                                .font(CAPTION)
+                                .color(p.text_tertiary)
+                                .truncate(),
                         ),
                 ),
         )
@@ -1609,12 +1726,18 @@ pub fn shared_sidebar(s: &State, p: &Palette) -> El {
     }
     let has_shared = !s.shared.workspace.with_me.groups.is_empty()
         || !s.shared.workspace.with_me.pages.is_empty()
-        || !s.shared.workspace.with_me.events.is_empty();
+        || !s.shared.workspace.with_me.events.is_empty()
+        || !s.shared.workspace.with_me.todo_groups.is_empty()
+        || !s.shared.workspace.with_me.todos.is_empty()
+        || !s.shared.workspace.with_me.alarm_groups.is_empty()
+        || !s.shared.workspace.with_me.alarms.is_empty();
     if !has_shared {
         return block;
     }
-    let shared_count =
-        s.shared.workspace.with_me.pages.len() + s.shared.workspace.with_me.events.len();
+    let shared_count = s.shared.workspace.with_me.pages.len()
+        + s.shared.workspace.with_me.events.len()
+        + s.shared.workspace.with_me.todos.len()
+        + s.shared.workspace.with_me.alarms.len();
     let mut shared = col().key("shared-pages").w_full().gap(1.0).pt(12.0).child(
         row()
             .w_full()
@@ -1761,7 +1884,385 @@ pub fn shared_sidebar(s: &State, p: &Palette) -> El {
     for event in &s.shared.workspace.with_me.events {
         shared = shared.child(shared_event_row(s, event, p));
     }
+
+    // Shared to-do groups and their to-dos.
+    let mut todo_groups: Vec<_> = s.shared.workspace.with_me.todo_groups.iter().collect();
+    todo_groups.sort_by(|a, b| {
+        (a.owner_name.as_str(), a.name.as_str(), a.group_id.as_str()).cmp(&(
+            b.owner_name.as_str(),
+            b.name.as_str(),
+            b.group_id.as_str(),
+        ))
+    });
+    for group in todo_groups {
+        let owner = group.owner_user_id;
+        let gid = group.group_id.clone();
+        let collapsed = s.shared_group_collapsed(owner, &gid);
+        let mut items: Vec<_> = s
+            .shared
+            .workspace
+            .with_me
+            .todos
+            .iter()
+            .filter(|todo| {
+                todo.owner_user_id == owner
+                    && todo.shared_via_group
+                    && todo.group_id.as_deref() == Some(gid.as_str())
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (a.done, a.order, a.title.as_str(), a.todo_id.as_str()).cmp(&(
+                b.done,
+                b.order,
+                b.title.as_str(),
+                b.todo_id.as_str(),
+            ))
+        });
+        let toggle_gid = gid.clone();
+        shared = shared.child(
+            row()
+                .key(format!("shared-todo-group-row-{owner}-{gid}"))
+                .role("group")
+                .label(format!(
+                    "Shared to-do group {} — shared by {}",
+                    group.name,
+                    group.owner_label()
+                ))
+                .w_full()
+                .min_h(34.0)
+                .pl(3.0)
+                .pr(6.0)
+                .gap(4.0)
+                .center_y()
+                .child(
+                    icon_button(
+                        format!("shared-sidebar-todo-group-toggle-{owner}-{gid}"),
+                        format!(
+                            "{} shared to-do group {}",
+                            if collapsed { "Expand" } else { "Collapse" },
+                            group.name
+                        ),
+                        if collapsed {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        },
+                        24.0,
+                        13.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(move |s: &mut State| s.toggle_shared_group(owner, &toggle_gid)),
+                )
+                .child(icon(Icon::Checklist, 14.0, p.text_secondary))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(0.0)
+                        .child(
+                            text(group.name.clone())
+                                .font(LABEL)
+                                .color(p.text)
+                                .truncate(),
+                        )
+                        .child(
+                            text(format!("To-dos from {}", group.owner_label()))
+                                .font(CAPTION)
+                                .color(p.text_tertiary)
+                                .truncate(),
+                        ),
+                ),
+        );
+        if !collapsed {
+            for todo in items {
+                shared = shared.child(shared_todo_sidebar_row(s, todo, p, true));
+            }
+        }
+    }
+    let mut standalone_todos: Vec<_> = s
+        .shared
+        .workspace
+        .with_me
+        .todos
+        .iter()
+        .filter(|todo| !todo.shared_via_group)
+        .collect();
+    standalone_todos.sort_by(|a, b| {
+        (a.owner_name.as_str(), a.title.as_str(), a.todo_id.as_str()).cmp(&(
+            b.owner_name.as_str(),
+            b.title.as_str(),
+            b.todo_id.as_str(),
+        ))
+    });
+    for todo in standalone_todos {
+        shared = shared.child(shared_todo_sidebar_row(s, todo, p, false));
+    }
+
+    // Shared alarm groups and their alarms.
+    let mut alarm_groups: Vec<_> = s.shared.workspace.with_me.alarm_groups.iter().collect();
+    alarm_groups.sort_by(|a, b| {
+        (a.owner_name.as_str(), a.name.as_str(), a.group_id.as_str()).cmp(&(
+            b.owner_name.as_str(),
+            b.name.as_str(),
+            b.group_id.as_str(),
+        ))
+    });
+    for group in alarm_groups {
+        let owner = group.owner_user_id;
+        let gid = group.group_id.clone();
+        let collapsed = s.shared_group_collapsed(owner, &gid);
+        let mut items: Vec<_> = s
+            .shared
+            .workspace
+            .with_me
+            .alarms
+            .iter()
+            .filter(|alarm| {
+                alarm.owner_user_id == owner
+                    && alarm.shared_via_group
+                    && alarm.group_id.as_deref() == Some(gid.as_str())
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (a.hour, a.minute, a.order, a.alarm_id.as_str()).cmp(&(
+                b.hour,
+                b.minute,
+                b.order,
+                b.alarm_id.as_str(),
+            ))
+        });
+        let toggle_gid = gid.clone();
+        shared = shared.child(
+            row()
+                .key(format!("shared-alarm-group-row-{owner}-{gid}"))
+                .role("group")
+                .label(format!(
+                    "Shared alarm group {} — shared by {}",
+                    group.name,
+                    group.owner_label()
+                ))
+                .w_full()
+                .min_h(34.0)
+                .pl(3.0)
+                .pr(6.0)
+                .gap(4.0)
+                .center_y()
+                .child(
+                    icon_button(
+                        format!("shared-sidebar-alarm-group-toggle-{owner}-{gid}"),
+                        format!(
+                            "{} shared alarm group {}",
+                            if collapsed { "Expand" } else { "Collapse" },
+                            group.name
+                        ),
+                        if collapsed {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        },
+                        24.0,
+                        13.0,
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(move |s: &mut State| s.toggle_shared_group(owner, &toggle_gid)),
+                )
+                .child(icon(Icon::Bell, 14.0, p.text_secondary))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(0.0)
+                        .child(
+                            text(group.name.clone())
+                                .font(LABEL)
+                                .color(p.text)
+                                .truncate(),
+                        )
+                        .child(
+                            text(format!("Alarms from {}", group.owner_label()))
+                                .font(CAPTION)
+                                .color(p.text_tertiary)
+                                .truncate(),
+                        ),
+                ),
+        );
+        if !collapsed {
+            for alarm in items {
+                shared = shared.child(shared_alarm_sidebar_row(s, alarm, p, true));
+            }
+        }
+    }
+    let mut standalone_alarms: Vec<_> = s
+        .shared
+        .workspace
+        .with_me
+        .alarms
+        .iter()
+        .filter(|alarm| !alarm.shared_via_group)
+        .collect();
+    standalone_alarms.sort_by(|a, b| {
+        (a.owner_name.as_str(), a.hour, a.minute, a.alarm_id.as_str()).cmp(&(
+            b.owner_name.as_str(),
+            b.hour,
+            b.minute,
+            b.alarm_id.as_str(),
+        ))
+    });
+    for alarm in standalone_alarms {
+        shared = shared.child(shared_alarm_sidebar_row(s, alarm, p, false));
+    }
     block.child(shared)
+}
+
+fn shared_todo_sidebar_row(
+    s: &State,
+    todo: &crate::sync::SharedTodo,
+    p: &Palette,
+    grouped: bool,
+) -> El {
+    let owner = todo.owner_user_id;
+    let todo_id = todo.todo_id.clone();
+    let selected = s.section == crate::app::Section::Todos && grouped;
+    let title = if todo.title.trim().is_empty() {
+        "Untitled to-do".to_string()
+    } else {
+        todo.title.trim().to_string()
+    };
+    let mut row = row()
+        .key(format!("shared-todo-sidebar-{owner}-{todo_id}"))
+        .role("button")
+        .label(format!(
+            "{} — shared to-do from {}",
+            title,
+            todo.owner_label()
+        ))
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(30.0)
+        .pl(if grouped { 24.0 } else { 9.0 })
+        .pr(9.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(if selected {
+            p.selected
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if selected { p.selected } else { p.subtle })
+        .press_fill(p.panel_press)
+        .on_press(|s: &mut State| s.set_section(crate::app::Section::Todos));
+    if grouped {
+        row = row.child(icon(
+            Icon::Checklist,
+            14.5,
+            if todo.done { p.text_tertiary } else { p.accent },
+        ));
+    } else {
+        let color = user_color(owner, p);
+        row = row.child(initial_avatar(
+            initial_of(&todo.owner_name, &todo.owner_email),
+            color,
+            18.0,
+            Color::WHITE,
+        ));
+    }
+    row.child(
+        text(title)
+            .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
+            .color(if todo.done {
+                p.text_tertiary
+            } else if selected {
+                p.text
+            } else {
+                p.text_secondary
+            })
+            .grow(1.0)
+            .truncate(),
+    )
+}
+
+fn shared_alarm_sidebar_row(
+    s: &State,
+    alarm: &crate::sync::SharedAlarm,
+    p: &Palette,
+    grouped: bool,
+) -> El {
+    let owner = alarm.owner_user_id;
+    let alarm_id = alarm.alarm_id.clone();
+    let selected = s.section == crate::app::Section::Alarms && grouped;
+    let model = alarm.to_alarm();
+    let title = format!("{} · {}", model.time_text(), alarm.display_label());
+    let mut row = row()
+        .key(format!("shared-alarm-sidebar-{owner}-{alarm_id}"))
+        .role("button")
+        .label(format!(
+            "{} — shared alarm from {}",
+            title,
+            alarm.owner_label()
+        ))
+        .focus_selected(selected)
+        .a11y_selected(selected)
+        .focusable(true)
+        .focus_on_press()
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(30.0)
+        .pl(if grouped { 24.0 } else { 9.0 })
+        .pr(9.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(if selected {
+            p.selected
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if selected { p.selected } else { p.subtle })
+        .press_fill(p.panel_press)
+        .on_press(|s: &mut State| s.set_section(crate::app::Section::Alarms));
+    if grouped {
+        row = row.child(icon(
+            Icon::Bell,
+            14.5,
+            if alarm.enabled {
+                p.accent
+            } else {
+                p.text_tertiary
+            },
+        ));
+    } else {
+        let color = user_color(owner, p);
+        row = row.child(initial_avatar(
+            initial_of(&alarm.owner_name, &alarm.owner_email),
+            color,
+            18.0,
+            Color::WHITE,
+        ));
+    }
+    row.child(
+        text(title)
+            .font(if selected { SIDEBAR_SELECTED } else { SIDEBAR })
+            .color(if !alarm.enabled {
+                p.text_tertiary
+            } else if selected {
+                p.text
+            } else {
+                p.text_secondary
+            })
+            .grow(1.0)
+            .truncate(),
+    )
 }
 
 fn shared_event_row(s: &State, event: &crate::sync::SharedEvent, p: &Palette) -> El {

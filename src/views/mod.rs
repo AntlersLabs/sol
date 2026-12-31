@@ -242,8 +242,22 @@ fn window_titlebar(p: &Palette) -> El {
 
 fn sidebar(s: &State, p: &Palette, system_dark: bool) -> El {
     let notes_count = s.active_note_count();
-    let active_todos = s.store.active_todo_count();
-    let enabled_alarms = s.store.alarms.iter().filter(|a| a.enabled).count();
+    let active_todos = s.store.active_todo_count()
+        + s.shared
+            .workspace
+            .with_me
+            .todos
+            .iter()
+            .filter(|todo| !todo.done)
+            .count();
+    let enabled_alarms = s.store.alarms.iter().filter(|a| a.enabled).count()
+        + s.shared
+            .workspace
+            .with_me
+            .alarms
+            .iter()
+            .filter(|alarm| alarm.enabled)
+            .count();
     let calendar_count = s.store.events.len() + s.shared.workspace.with_me.events.len();
 
     let mut nav = col().w_full().px(8.0).gap(2.0);

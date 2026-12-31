@@ -156,6 +156,16 @@ impl NoteDraft {
 }
 
 /// The alarm editor panel (create when `id` is None, otherwise edit).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlarmEditorShared {
+    pub owner_user_id: i64,
+    pub owner_name: String,
+    /// Existing shared alarm id, or None when adding a new alarm to a shared group.
+    pub alarm_id: Option<String>,
+    pub group_id: String,
+    pub group_name: String,
+}
+
 pub struct AlarmEditor {
     pub id: Option<u64>,
     pub hour: u8,
@@ -178,6 +188,8 @@ pub struct AlarmEditor {
     pub calendar_month: u32,
     /// Alarm group chosen in the editor (None = ungrouped).
     pub group_id: Option<u64>,
+    /// When set, this editor is editing/creating an alarm in someone else's shared group.
+    pub shared: Option<AlarmEditorShared>,
     pub error: Option<String>,
 }
 
@@ -264,10 +276,21 @@ pub struct GroupEditor {
 }
 
 /// The alarm currently ringing. Only one rings at a time; other due alarms queue behind it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RingShared {
+    pub key: crate::sync::SharedAlarmKey,
+    pub owner_name: String,
+    pub label: String,
+    pub time_text: String,
+    pub repeat_label: String,
+}
+
 pub struct Ring {
     pub alarm_id: u64,
     pub priority: Priority,
     pub since_ms: i64,
+    /// Set when the ringing alarm came from another account's shared workspace.
+    pub shared: Option<RingShared>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -924,6 +947,31 @@ impl State {
     /// Executes a click on a system notification. Snooze / Dismiss buttons control the ringing
     /// alarm without opening the window; clicking the notification body brings Sol forward.
     pub fn handle_notification_click(&mut self, click: &rune_notify::Click) -> bool {
+        if let Some(rest) = click.id.strip_prefix(tray::SHARED_TODO_NOTIFICATION_PREFIX) {
+            let Some((owner_raw, todo_id)) = rest.split_once(':') else {
+                return false;
+            };
+            let Ok(owner_user_id) = owner_raw.parse::<i64>() else {
+                return false;
+            };
+            let todo_id = todo_id.to_string();
+            match click.action() {
+                Some(tray::ACTION_COMPLETE) => {
+                    self.complete_shared_todo_reminder(owner_user_id, &todo_id);
+                    return true;
+                }
+                Some(tray::ACTION_SNOOZE) => {
+                    self.snooze_shared_todo_reminder(owner_user_id, &todo_id);
+                    return true;
+                }
+                _ => {
+                    self.open_window(None);
+                    self.section = Section::Todos;
+                    self.todo_filter = TodoFilter::Active;
+                    return true;
+                }
+            }
+        }
         if let Some(raw_id) = click.id.strip_prefix(tray::TODO_NOTIFICATION_PREFIX) {
             let Ok(todo_id) = raw_id.parse::<u64>() else {
                 return false;
@@ -983,11 +1031,14 @@ impl State {
         }
         let tooltip = match &self.ring {
             Some(ring) => {
-                let label = self
-                    .store
-                    .alarm(ring.alarm_id)
-                    .map(|a| a.label.trim().to_string())
-                    .unwrap_or_default();
+                let label = if let Some(shared) = &ring.shared {
+                    shared.label.trim().to_string()
+                } else {
+                    self.store
+                        .alarm(ring.alarm_id)
+                        .map(|a| a.label.trim().to_string())
+                        .unwrap_or_default()
+                };
                 if label.is_empty() {
                     "Sol — alarm ringing!".to_string()
                 } else {
@@ -2480,7 +2531,12 @@ impl State {
 
         // Ringing: keep the sound loop fed and schedule the next pump while a ring is active.
         if let Some(ring) = &self.ring {
-            let alive = self.store.alarm(ring.alarm_id).is_some();
+            let alive = if let Some(shared) = &ring.shared {
+                self.shared_alarm(shared.key.owner_user_id, &shared.key.alarm_id)
+                    .is_some_and(|alarm| alarm.enabled)
+            } else {
+                self.store.alarm(ring.alarm_id).is_some()
+            };
             if !alive {
                 self.ring = None;
                 self.engine.stop();
@@ -2502,7 +2558,12 @@ impl State {
         // The soonest active ring (scheduled or snoozed) drives the live countdown: under an
         // hour its text includes seconds, so rebuild and wake once per wall-clock second. Longer
         // waits show minutes/hours and only need a wake at each minute boundary.
-        let soonest = alarm::soonest_ring(&self.store.alarms, now, &tz);
+        let local_soonest = alarm::soonest_ring(&self.store.alarms, now, &tz);
+        let shared_soonest = self.shared_soonest_ring(now, &tz);
+        let soonest = match (local_soonest, shared_soonest) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let ticking = soonest.is_some_and(|at| at.saturating_sub(now) < 3_600_000);
         let second = now.div_euclid(1000);
         if second != self.last_second {
@@ -2512,25 +2573,76 @@ impl State {
                 changed = true;
             }
         }
-        let due = alarm::due_alarms(
+        let local_due = alarm::due_alarms(
             &self.store.alarms,
             &self.handled,
             self.session_start_ms,
             now,
             &tz,
         );
-        if let Some(next) = due.first() {
-            let ring = Ring {
-                alarm_id: next.id,
-                priority: next.priority,
-                since_ms: now,
-            };
-            let label = if next.label.trim().is_empty() {
-                "Alarm".to_string()
+        let shared_due = self.shared_due_alarms(now, &tz);
+        let local_candidate = local_due.first().map(|alarm| {
+            let baseline = self
+                .handled
+                .get(&alarm.id)
+                .copied()
+                .unwrap_or(self.session_start_ms);
+            let at = if let Some(snooze) = alarm.snooze_until_ms {
+                snooze
             } else {
-                next.label.clone()
+                alarm::occurrence_after(alarm, baseline, &tz).unwrap_or(i64::MAX)
             };
-            let priority = next.priority;
+            ((*alarm).clone(), at)
+        });
+        let shared_candidate = shared_due
+            .first()
+            .map(|(key, alarm, at)| (key.clone(), alarm.clone(), *at, alarm.to_alarm().priority));
+        let pick_shared = match (&local_candidate, &shared_candidate) {
+            (None, Some(_)) => true,
+            (Some((local, local_at)), Some((_, _, shared_at, shared_priority))) => {
+                shared_priority.cmp(&local.priority) == std::cmp::Ordering::Greater
+                    || (shared_priority == &local.priority && shared_at < local_at)
+            }
+            _ => false,
+        };
+        let ringing = if pick_shared {
+            shared_candidate.clone().map(|(key, alarm, _, _)| {
+                let model = alarm.to_alarm();
+                let shared = RingShared {
+                    key,
+                    owner_name: alarm.owner_label(),
+                    label: alarm.display_label(),
+                    time_text: format_time_hm(alarm.hour, alarm.minute),
+                    repeat_label: model.repeat_label(),
+                };
+                let priority = model.priority;
+                let label = shared.label.clone();
+                let ring = Ring {
+                    alarm_id: 0,
+                    priority,
+                    since_ms: now,
+                    shared: Some(shared),
+                };
+                (ring, label, priority, Some(alarm.owner_label()))
+            })
+        } else {
+            local_candidate.map(|(alarm, _)| {
+                let label = if alarm.label.trim().is_empty() {
+                    "Alarm".to_string()
+                } else {
+                    alarm.label.clone()
+                };
+                let priority = alarm.priority;
+                let ring = Ring {
+                    alarm_id: alarm.id,
+                    priority,
+                    since_ms: now,
+                    shared: None,
+                };
+                (ring, label, priority, None)
+            })
+        };
+        if let Some((ring, label, priority, shared_owner)) = ringing {
             self.ring = Some(ring);
             // An alarm should never go unseen: bring the window (and its ringing overlay) back
             // from the tray / taskbar, and send a best-effort desktop notification in real runs.
@@ -2538,7 +2650,13 @@ impl State {
             if self.realtime() {
                 let (hour, minute) = self.current_hour_minute(now);
                 let title = format!("Sol alarm · {}", format_time_hm(hour, minute));
-                let body = format!("{label} — {} priority", priority.label());
+                let body = match shared_owner {
+                    Some(owner) => format!(
+                        "{label} — {} priority · shared by {owner}",
+                        priority.label()
+                    ),
+                    None => format!("{label} — {} priority", priority.label()),
+                };
                 tray::show_alarm_notification(&title, &body);
             }
             self.settings_open = false;
@@ -4273,55 +4391,100 @@ impl State {
                 .into_iter()
                 .filter_map(|todo| todo.remind_ms.map(|at| (todo.id, at)))
                 .collect();
-            if !due.is_empty() {
-                let mut first: Option<(u64, String, Priority)> = None;
+            let shared_due = self.due_shared_todo_reminders(now);
+            let total_due = due.len() + shared_due.len();
+            if total_due > 0 {
+                let mut first_local: Option<(u64, String, Priority)> = None;
                 for (id, at) in &due {
                     if let Some(todo) = self.store.todo_mut(*id) {
                         todo.reminded_for_ms = Some(*at);
                     }
-                    if first.is_none()
+                    if first_local.is_none()
                         && let Some(todo) = self.store.todo(*id)
                     {
-                        first = Some((todo.id, todo.title.clone(), todo.priority));
+                        first_local = Some((todo.id, todo.title.clone(), todo.priority));
+                    }
+                }
+                let mut first_shared: Option<crate::sync::SharedTodo> = None;
+                for todo in &shared_due {
+                    if let Some(at) = todo.remind_ms {
+                        self.shared.shared_reminded.insert(todo.key(), at);
+                    }
+                    if first_shared.is_none() {
+                        first_shared = Some(todo.clone());
                     }
                 }
                 changed = true;
                 self.touch();
-                if due.len() == 1
-                    && let Some((id, title, priority)) = first
-                {
-                    let title_label = if title.trim().is_empty() {
-                        "To-do".to_string()
-                    } else {
-                        title.clone()
-                    };
-                    let when = self
-                        .store
-                        .todo(id)
-                        .and_then(|todo| todo.due_ms)
-                        .map(|due_ms| format_due(due_ms, now))
-                        .unwrap_or_else(|| "now".to_string());
-                    self.toast(format!("Reminder: {title_label}"));
-                    if self.realtime() {
-                        tray::show_todo_notification(
-                            id,
-                            &format!("To-do reminder · {title_label}"),
-                            &format!("{} priority · due {when}", priority.label()),
-                        );
+                if total_due == 1 {
+                    if let Some((id, title, priority)) = first_local {
+                        let title_label = if title.trim().is_empty() {
+                            "To-do".to_string()
+                        } else {
+                            title.clone()
+                        };
+                        let when = self
+                            .store
+                            .todo(id)
+                            .and_then(|todo| todo.due_ms)
+                            .map(|due_ms| format_due(due_ms, now))
+                            .unwrap_or_else(|| "now".to_string());
+                        self.toast(format!("Reminder: {title_label}"));
+                        if self.realtime() {
+                            tray::show_todo_notification(
+                                id,
+                                &format!("To-do reminder · {title_label}"),
+                                &format!("{} priority · due {when}", priority.label()),
+                            );
+                        }
+                    } else if let Some(todo) = first_shared {
+                        let title_label = if todo.title.trim().is_empty() {
+                            "To-do".to_string()
+                        } else {
+                            todo.title.clone()
+                        };
+                        let when = todo
+                            .due_ms
+                            .map(|due_ms| format_due(due_ms, now))
+                            .unwrap_or_else(|| "now".to_string());
+                        let owner = todo.owner_label();
+                        self.toast(format!("Reminder: {title_label}"));
+                        if self.realtime() {
+                            let title = format!("Shared to-do reminder · {title_label}");
+                            let body = format!(
+                                "{} priority · due {when} · shared by {owner}",
+                                todo.priority_enum().label()
+                            );
+                            if todo.can_edit() {
+                                tray::show_shared_todo_notification(
+                                    todo.owner_user_id,
+                                    &todo.todo_id,
+                                    &title,
+                                    &body,
+                                );
+                            } else {
+                                tray::notify_info(&title, &body);
+                            }
+                        }
                     }
                 } else {
-                    let count = due.len();
-                    self.toast(format!("{count} to-do reminders are due"));
+                    self.toast(format!("{total_due} to-do reminders are due"));
                     if self.realtime() {
                         tray::notify_info(
                             "To-dos are due",
-                            &format!("{count} reminders are waiting in Sol."),
+                            &format!("{total_due} reminders are waiting in Sol."),
                         );
                     }
                 }
             }
             if self.realtime() {
-                match reminders::next_reminder_ms(&self.store.todos, now) {
+                let local_next = reminders::next_reminder_ms(&self.store.todos, now);
+                let shared_next = self.next_shared_reminder_ms(now);
+                let next = match (local_next, shared_next) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                match next {
                     Some(at) => tx.wake_at_unix_key(WAKE_REMINDER, at),
                     None => tx.cancel_wake(WAKE_REMINDER),
                 }
@@ -4918,6 +5081,7 @@ impl State {
             calendar_year: date.year(),
             calendar_month: date.month(),
             group_id,
+            shared: None,
             error: None,
         });
         self.settings_open = false;
@@ -4950,6 +5114,103 @@ impl State {
             calendar_year: date.year(),
             calendar_month: date.month(),
             group_id: alarm.group_id,
+            shared: None,
+            error: None,
+        });
+        self.settings_open = false;
+        self.todo_edit = None;
+        self.section = Section::Alarms;
+    }
+
+    /// Opens the New alarm editor for a shared alarm group owned by another account.
+    pub fn open_new_alarm_in_shared_group(
+        &mut self,
+        owner_user_id: i64,
+        owner_name: String,
+        group_id: String,
+        group_name: String,
+    ) {
+        let now = self.now_ms();
+        let (hour, minute) = default_new_alarm_time(now);
+        let date = default_once_date(now, hour, minute);
+        self.alarm_editor = Some(AlarmEditor {
+            id: None,
+            hour,
+            minute,
+            time_buf: TextEdit::new(format_time_hm(hour, minute)),
+            time_wheel: TimeWheelState::new(
+                TimeValue::hm(hour, minute).unwrap_or(TimeValue::MIDNIGHT),
+            ),
+            label: TextEdit::default(),
+            priority: Priority::Medium,
+            repeat: Repeat::NONE,
+            monthly_day: None,
+            date,
+            calendar_open: false,
+            calendar_year: date.year(),
+            calendar_month: date.month(),
+            group_id: None,
+            shared: Some(AlarmEditorShared {
+                owner_user_id,
+                owner_name,
+                alarm_id: None,
+                group_id,
+                group_name,
+            }),
+            error: None,
+        });
+        self.settings_open = false;
+        self.todo_edit = None;
+        self.section = Section::Alarms;
+    }
+
+    /// Opens the alarm editor for a shared alarm owned by another account.
+    pub fn open_edit_shared_alarm(&mut self, owner_user_id: i64, alarm_id: &str) {
+        let Some(shared) = self.shared_alarm(owner_user_id, alarm_id).cloned() else {
+            return;
+        };
+        let alarm = shared.to_alarm();
+        let now = self.now_ms();
+        let date = alarm
+            .once_date
+            .unwrap_or_else(|| default_once_date(now, alarm.hour, alarm.minute));
+        let group_id = shared.group_id.clone().unwrap_or_default();
+        let group_name = self
+            .shared
+            .workspace
+            .with_me
+            .alarm_groups
+            .iter()
+            .find(|group| {
+                group.owner_user_id == owner_user_id
+                    && group.group_id == shared.group_id.clone().unwrap_or_default()
+            })
+            .map(|group| group.name.clone())
+            .unwrap_or_else(|| "Shared group".to_string());
+        self.alarm_editor = Some(AlarmEditor {
+            id: Some(0),
+            hour: alarm.hour,
+            minute: alarm.minute,
+            time_buf: TextEdit::new(format_time_hm(alarm.hour, alarm.minute)),
+            time_wheel: TimeWheelState::new(
+                TimeValue::hm(alarm.hour, alarm.minute).unwrap_or(TimeValue::MIDNIGHT),
+            ),
+            label: TextEdit::new(alarm.label.clone()),
+            priority: alarm.priority,
+            repeat: alarm.repeat,
+            monthly_day: alarm.monthly_day,
+            date,
+            calendar_open: false,
+            calendar_year: date.year(),
+            calendar_month: date.month(),
+            group_id: None,
+            shared: Some(AlarmEditorShared {
+                owner_user_id,
+                owner_name: shared.owner_label(),
+                alarm_id: Some(alarm_id.to_string()),
+                group_id,
+                group_name,
+            }),
             error: None,
         });
         self.settings_open = false;
@@ -5177,6 +5438,47 @@ impl State {
             label
         };
         let priority = ed.priority;
+        if let Some(shared) = ed.shared.clone() {
+            let existing = shared
+                .alarm_id
+                .as_ref()
+                .and_then(|alarm_id| self.shared_alarm(shared.owner_user_id, alarm_id).cloned());
+            let created_ms = existing
+                .as_ref()
+                .map(|alarm| alarm.created_ms)
+                .unwrap_or(now);
+            let enabled = existing.as_ref().map(|alarm| alarm.enabled).unwrap_or(true);
+            let order = existing.as_ref().map(|alarm| alarm.order).unwrap_or(0);
+            let data = serde_json::json!({
+                "label": label,
+                "hour": hour,
+                "minute": minute,
+                "priority": crate::sync::priority_wire(priority),
+                "repeat": repeat.0,
+                "once_date": once_date.map(|date| date.format("%Y-%m-%d").to_string()),
+                "monthly_day": monthly_day,
+                "enabled": enabled,
+                "snooze_until_ms": serde_json::Value::Null,
+                "created_ms": created_ms,
+                "group_id": shared.group_id,
+                "order": order,
+            });
+            if let Some(alarm_id) = shared.alarm_id.clone() {
+                let key = crate::sync::SharedAlarmKey {
+                    owner_user_id: shared.owner_user_id,
+                    alarm_id,
+                };
+                self.shared.shared_handled.insert(key, now);
+            }
+            self.submit_shared_alarm_save(
+                shared.owner_user_id,
+                shared.alarm_id.clone(),
+                &shared.group_id,
+                data,
+            );
+            self.alarm_editor = None;
+            return true;
+        }
         let group_id = ed
             .group_id
             .filter(|gid| self.store.group(GroupKind::Alarms, *gid).is_some());
@@ -5275,6 +5577,27 @@ impl State {
         };
         tray::close_alarm_notification();
         let now = self.now_ms();
+        if let Some(shared) = ring.shared {
+            if let Some(alarm) = self
+                .shared
+                .workspace
+                .with_me
+                .alarms
+                .iter_mut()
+                .find(|alarm| {
+                    alarm.owner_user_id == shared.key.owner_user_id
+                        && alarm.alarm_id == shared.key.alarm_id
+                })
+            {
+                alarm.snooze_until_ms = Some(now + crate::model::SNOOZE_MS);
+            }
+            self.shared.shared_handled.insert(shared.key.clone(), now);
+            self.sync_shared_alarm_action(&shared.key, "snooze");
+            self.engine.stop();
+            self.touch();
+            self.toast("Snoozed for 5 minutes");
+            return;
+        }
         if let Some(alarm) = self.store.alarm_mut(ring.alarm_id) {
             alarm::snooze(alarm, now);
         }
@@ -5290,6 +5613,37 @@ impl State {
         };
         tray::close_alarm_notification();
         let now = self.now_ms();
+        if let Some(shared) = ring.shared {
+            let mut one_shot = false;
+            if let Some(alarm) = self
+                .shared
+                .workspace
+                .with_me
+                .alarms
+                .iter_mut()
+                .find(|alarm| {
+                    alarm.owner_user_id == shared.key.owner_user_id
+                        && alarm.alarm_id == shared.key.alarm_id
+                })
+            {
+                let is_once = alarm.monthly_day.is_none() && (alarm.repeat & 0x7f) == 0;
+                alarm.snooze_until_ms = None;
+                if is_once {
+                    alarm.enabled = false;
+                    one_shot = true;
+                }
+            }
+            self.shared.shared_handled.insert(shared.key.clone(), now);
+            self.sync_shared_alarm_action(&shared.key, "dismiss");
+            self.engine.stop();
+            self.touch();
+            self.toast(if one_shot {
+                "Alarm dismissed"
+            } else {
+                "Alarm dismissed · next ring scheduled"
+            });
+            return;
+        }
         let mut one_shot = false;
         if let Some(alarm) = self.store.alarm_mut(ring.alarm_id) {
             alarm::dismiss(alarm);

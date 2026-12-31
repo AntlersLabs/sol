@@ -2193,3 +2193,64 @@ used for live presence.
   `Sol-0.7.1-Windows-x64-Setup.exe`, `Sol-0.7.1-Windows-x64.exe`, `Sol-0.7.1-Windows-x64.zip`).
   Windows jobs used the unsigned path (SignPath variables not configured). GitHub Pages updated
   and the live site reports `softwareVersion` `0.7.1`.
+
+## 57. Sharing to-dos & alarms (December 30, 2026)
+
+- [x] **Backend sharing kinds & workspace:** extended `resource_shares` handling to `todo`,
+  `todo_group`, `alarm` and `alarm_group` alongside `page`, `group` and `event`.
+  `GET /api/shared` now returns `with_me.todo_groups/todos/alarm_groups/alarms` (group-derived items,
+  owner badge, schedule/reminder/alarm fields, effective permission) and `by_me` id lists; pending
+  invitations include kind-aware titles and item counts. To-do to-do groups use the existing
+  `read`/`edit`/`delete` permission model; alarms are forced collaborative (`edit`) with no
+  permission levels. Notifications (invite, accept/decline, revoke) use kind-correct titles/nouns,
+  and adding items to shared groups creates `shared_item_added` inbox entries.
+- [x] **Backend shared mutations:** added `PATCH`/`DELETE /api/shared/todos/{id}`,
+  `POST /api/shared/todo-groups/{group_id}/todos`, `PATCH`/`DELETE /api/shared/alarms/{id}` and
+  `POST /api/shared/alarm-groups/{group_id}/alarms` (all scoped by `owner_user_id`). Mutations write
+  the owner's canonical sync record with actor attribution, validate merged payloads, lock the
+  owner row for monotonic timestamps, push `sync_available` to the owner and `workspace_changed` to
+  collaborators, and clean up direct shares on delete. Alarm actions cover dismiss (clears snooze,
+  disables one-shots), snooze (five-minute re-ring) and set-enabled; to-do completion clears
+  reminders. `/api/sync` now sends workspace refresh hints to accepted recipients for todo, to-do
+  group, alarm, alarm group and event changes.
+- [x] **Sol shared workspace & actions:** added client DTOs/requests for shared to-dos/alarms and
+  their mutation endpoints, inline shared to-do editing, add-to-shared-group actions, shared alarm
+  enable/edit/delete/add flows, `ShareKind` dialogs for all four new kinds, and owner badges in
+  `Shared with you` lists plus the sidebar. Shared to-do group sharing respects edit/delete; alarm
+  dialogs hide the permission picker and show **Collaborative**.
+- [x] **Shared alarms ring & shared reminders notify:** recipient devices schedule shared alarms
+  alongside local ones, including snooze and dismiss from the full-window overlay, tray menu and
+  system notification actions, with a **Shared by …** badge and stale-snooze suppression after
+  local dismissal. Shared to-do reminders fire once per remind instant with **Complete** /
+  **Snooze 10 min** notifications (read-only shares get an informational notification).
+- [x] **Tests & docs:** Sol `scripts/verify.sh` green — fmt, clippy, **173 unit + 60 integration
+  = 233 tests**, **69 scene snapshots + 4 scripted flows = 73 PNGs**, **2285 tree assertions
+  across 57 scenes**, SEO checks; new shared scenes (`todos-shared`, `alarms-shared`, `share-todo`,
+  `share-alarm`, `ring-shared`) rendered and visually inspected. Backend `cargo fmt --check`, clippy
+  and **43 tests** (including `tests/shared_items.rs` and realtime shared-alarm hint coverage)
+  pass. Updated README, SYNC, landing page/llms, backend README and this plan. Shipped in v0.7.2
+  (section 58).
+
+
+## 58. Release v0.7.2 (December 31, 2026)
+
+- [x] **Features shipped:** sharing for to-dos, to-do groups, alarms and alarm groups — todo
+  permissions (View only / Can edit / Can edit & delete), permissionless collaborative alarms,
+  shared alarm ringing with dismiss/snooze, add-to-shared-group flows, shared reminders with
+  Complete/Snooze notifications, group-add/invitation notifications, cross-account realtime sync
+  and backend shared mutation endpoints.
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.7.2`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, and added the **v0.7.2** entry to `src/releases.rs` (**Shared to-dos & alarms**);
+  moved updater mock fixtures/scenes to v0.7.3.
+- [x] **Tests & screenshots:** verified `scripts/verify.sh` — fmt, clippy, **173 unit + 60
+  integration = 233 tests**, **69 scene snapshots + 4 scripted flows = 73 PNGs**, **2285 tree
+  assertions across 57 scenes**, SEO checks; new shared screenshots and v0.7.2 What's New rendered
+  and visually inspected. Backend `cargo fmt --check`, clippy and **43 tests** pass.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com bash scripts/build-appimage.sh`
+  produced `dist/Sol-0.7.2-x86_64.AppImage` (25 MB, SHA-256
+  `103cfe35f9bd7381abab56331e1991aa8abb6ebb2bd98d29babefc93dc326cdc`) and
+  `dist/Sol-0.7.2-x86_64-linux` (58 MB, SHA-256
+  `3364aef0399b8798053660ee5e57e382b0c3213a689b8f44afaa707f472a3d63`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.

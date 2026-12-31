@@ -1958,6 +1958,14 @@ pub struct SharedWithMe {
     pub pages: Vec<SharedPage>,
     #[serde(default)]
     pub events: Vec<SharedEvent>,
+    #[serde(default)]
+    pub todo_groups: Vec<SharedTodoGroup>,
+    #[serde(default)]
+    pub todos: Vec<SharedTodo>,
+    #[serde(default)]
+    pub alarm_groups: Vec<SharedAlarmGroup>,
+    #[serde(default)]
+    pub alarms: Vec<SharedAlarm>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1966,6 +1974,14 @@ pub struct SharedByMe {
     pub pages: Vec<String>,
     pub groups: Vec<String>,
     pub events: Vec<String>,
+    #[serde(default)]
+    pub todos: Vec<String>,
+    #[serde(default)]
+    pub todo_groups: Vec<String>,
+    #[serde(default)]
+    pub alarms: Vec<String>,
+    #[serde(default)]
+    pub alarm_groups: Vec<String>,
 }
 
 /// Read-only calendar event shared by another Sol account.
@@ -2014,6 +2030,245 @@ impl SharedEvent {
             self.owner_email.clone()
         } else {
             self.owner_name.trim().to_string()
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SharedTodoKey {
+    pub owner_user_id: i64,
+    pub todo_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SharedAlarmKey {
+    pub owner_user_id: i64,
+    pub alarm_id: String,
+}
+
+fn shared_priority(value: &str) -> crate::model::Priority {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "low" => crate::model::Priority::Low,
+        "high" => crate::model::Priority::High,
+        "critical" => crate::model::Priority::Critical,
+        _ => crate::model::Priority::Medium,
+    }
+}
+
+pub fn priority_wire(priority: crate::model::Priority) -> &'static str {
+    match priority {
+        crate::model::Priority::Low => "low",
+        crate::model::Priority::Medium => "medium",
+        crate::model::Priority::High => "high",
+        crate::model::Priority::Critical => "critical",
+    }
+}
+
+pub fn shared_priority_label(value: &str) -> &'static str {
+    shared_priority(value).label()
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SharedTodoGroup {
+    pub owner_user_id: i64,
+    pub owner_name: String,
+    pub owner_email: String,
+    pub group_id: String,
+    pub name: String,
+    pub collapsed: bool,
+    pub created_ms: i64,
+    #[serde(default = "default_permission")]
+    pub permission: String,
+}
+
+impl SharedTodoGroup {
+    pub fn owner_label(&self) -> String {
+        if self.owner_name.trim().is_empty() {
+            self.owner_email.clone()
+        } else {
+            self.owner_name.trim().to_string()
+        }
+    }
+
+    pub fn can_edit(&self) -> bool {
+        permission_can_edit(&self.permission)
+    }
+
+    pub fn can_delete(&self) -> bool {
+        permission_can_delete(&self.permission)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SharedTodo {
+    pub owner_user_id: i64,
+    pub owner_name: String,
+    pub owner_email: String,
+    pub todo_id: String,
+    pub group_id: Option<String>,
+    pub shared_via_group: bool,
+    pub title: String,
+    pub done: bool,
+    pub priority: String,
+    pub created_ms: i64,
+    pub completed_ms: Option<i64>,
+    pub due_ms: Option<i64>,
+    pub remind_ms: Option<i64>,
+    pub reminder_offset_min: Option<i32>,
+    #[serde(default)]
+    pub repeat: Option<serde_json::Value>,
+    #[serde(default)]
+    pub series_id: Option<String>,
+    #[serde(default)]
+    pub occurrence_due_ms: Option<i64>,
+    pub order: i64,
+    #[serde(default = "default_permission")]
+    pub permission: String,
+}
+
+impl SharedTodo {
+    pub fn key(&self) -> SharedTodoKey {
+        SharedTodoKey {
+            owner_user_id: self.owner_user_id,
+            todo_id: self.todo_id.clone(),
+        }
+    }
+
+    pub fn owner_label(&self) -> String {
+        if self.owner_name.trim().is_empty() {
+            self.owner_email.clone()
+        } else {
+            self.owner_name.trim().to_string()
+        }
+    }
+
+    pub fn can_edit(&self) -> bool {
+        permission_can_edit(&self.permission)
+    }
+
+    pub fn can_delete(&self) -> bool {
+        permission_can_delete(&self.permission)
+    }
+
+    pub fn priority_enum(&self) -> crate::model::Priority {
+        shared_priority(&self.priority)
+    }
+
+    pub fn to_todo(&self) -> crate::model::Todo {
+        crate::model::Todo {
+            id: 0,
+            title: self.title.clone(),
+            done: self.done,
+            priority: self.priority_enum(),
+            created_ms: self.created_ms,
+            completed_ms: self.completed_ms,
+            group_id: None,
+            due_ms: self.due_ms,
+            remind_ms: self.remind_ms,
+            reminder_offset_min: self.reminder_offset_min,
+            reminded_for_ms: None,
+            repeat: self
+                .repeat
+                .as_ref()
+                .and_then(|value| serde_json::from_value(value.clone()).ok()),
+            series_id: self.series_id.clone(),
+            occurrence_due_ms: self.occurrence_due_ms,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SharedAlarmGroup {
+    pub owner_user_id: i64,
+    pub owner_name: String,
+    pub owner_email: String,
+    pub group_id: String,
+    pub name: String,
+    pub collapsed: bool,
+    pub created_ms: i64,
+    #[serde(default = "default_permission")]
+    pub permission: String,
+}
+
+impl SharedAlarmGroup {
+    pub fn owner_label(&self) -> String {
+        if self.owner_name.trim().is_empty() {
+            self.owner_email.clone()
+        } else {
+            self.owner_name.trim().to_string()
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SharedAlarm {
+    pub owner_user_id: i64,
+    pub owner_name: String,
+    pub owner_email: String,
+    pub alarm_id: String,
+    pub group_id: Option<String>,
+    pub shared_via_group: bool,
+    pub label: String,
+    pub hour: u8,
+    pub minute: u8,
+    pub priority: String,
+    pub repeat: u8,
+    pub once_date: Option<String>,
+    pub monthly_day: Option<u8>,
+    pub enabled: bool,
+    pub snooze_until_ms: Option<i64>,
+    pub created_ms: i64,
+    pub order: i64,
+    #[serde(default = "default_permission")]
+    pub permission: String,
+}
+
+impl SharedAlarm {
+    pub fn key(&self) -> SharedAlarmKey {
+        SharedAlarmKey {
+            owner_user_id: self.owner_user_id,
+            alarm_id: self.alarm_id.clone(),
+        }
+    }
+
+    pub fn owner_label(&self) -> String {
+        if self.owner_name.trim().is_empty() {
+            self.owner_email.clone()
+        } else {
+            self.owner_name.trim().to_string()
+        }
+    }
+
+    pub fn to_alarm(&self) -> crate::model::Alarm {
+        crate::model::Alarm {
+            id: 0,
+            label: self.label.clone(),
+            hour: self.hour.min(23),
+            minute: self.minute.min(59),
+            priority: shared_priority(&self.priority),
+            repeat: crate::model::Repeat(self.repeat & crate::model::Repeat::ALL_DAYS),
+            once_date: self
+                .once_date
+                .as_deref()
+                .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()),
+            monthly_day: self.monthly_day.map(|day| day.clamp(1, 31)),
+            enabled: self.enabled,
+            snooze_until_ms: self.snooze_until_ms,
+            created_ms: self.created_ms,
+            group_id: None,
+        }
+    }
+
+    pub fn display_label(&self) -> String {
+        let trimmed = self.label.trim();
+        if trimmed.is_empty() {
+            "Alarm".to_string()
+        } else {
+            trimmed.to_string()
         }
     }
 }
@@ -2331,6 +2586,127 @@ pub fn delete_share_request(base_url: &str, token: &str, share_id: i64) -> Resul
         Ok(())
     } else {
         Err(api_error(status, &value, "Couldn't remove access"))
+    }
+}
+
+/// Local optimistic/action request for a shared to-do partial update.
+pub fn update_shared_todo_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    todo_id: &str,
+    patch: &serde_json::Value,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/api/shared/todos/{todo_id}?owner_user_id={owner_user_id}",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("PATCH", &url, Some(token), Some(patch))?;
+    if status == 200 || status == 204 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't update this to-do"))
+    }
+}
+
+pub fn delete_shared_todo_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    todo_id: &str,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/api/shared/todos/{todo_id}?owner_user_id={owner_user_id}",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("DELETE", &url, Some(token), None)?;
+    if status == 204 || status == 200 || status == 404 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't delete this to-do"))
+    }
+}
+
+pub fn create_shared_todo_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    group_id: &str,
+    data: &serde_json::Value,
+) -> Result<String, String> {
+    let url = format!(
+        "{}/api/shared/todo-groups/{group_id}/todos?owner_user_id={owner_user_id}",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("POST", &url, Some(token), Some(data))?;
+    if status == 200 || status == 201 {
+        value
+            .get("id")
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| "Couldn't read the new to-do.".to_string())
+    } else {
+        Err(api_error(status, &value, "Couldn't add this to-do"))
+    }
+}
+
+pub fn update_shared_alarm_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    alarm_id: &str,
+    patch: &serde_json::Value,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/api/shared/alarms/{alarm_id}?owner_user_id={owner_user_id}",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("PATCH", &url, Some(token), Some(patch))?;
+    if status == 200 || status == 204 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't update this alarm"))
+    }
+}
+
+pub fn delete_shared_alarm_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    alarm_id: &str,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/api/shared/alarms/{alarm_id}?owner_user_id={owner_user_id}",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("DELETE", &url, Some(token), None)?;
+    if status == 204 || status == 200 || status == 404 {
+        Ok(())
+    } else {
+        Err(api_error(status, &value, "Couldn't delete this alarm"))
+    }
+}
+
+pub fn create_shared_alarm_request(
+    base_url: &str,
+    token: &str,
+    owner_user_id: i64,
+    group_id: &str,
+    data: &serde_json::Value,
+) -> Result<String, String> {
+    let url = format!(
+        "{}/api/shared/alarm-groups/{group_id}/alarms?owner_user_id={owner_user_id}",
+        base_url.trim_end_matches('/')
+    );
+    let (status, value) = http_json("POST", &url, Some(token), Some(data))?;
+    if status == 200 || status == 201 {
+        value
+            .get("id")
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| "Couldn't read the new alarm.".to_string())
+    } else {
+        Err(api_error(status, &value, "Couldn't add this alarm"))
     }
 }
 

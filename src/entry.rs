@@ -271,6 +271,297 @@ fn scene_new_alarm(s: &mut State) {
     s.toast = None;
 }
 
+fn seed_shared_items(s: &mut State) {
+    let now = s.now_ms();
+    const OWNER_ID: i64 = 9;
+    const TODO_GROUP: &str = "11111111-1111-4111-8111-111111111111";
+    const TODO_ONE: &str = "22222222-2222-4222-8222-222222222222";
+    const TODO_STANDALONE: &str = "33333333-3333-4333-8333-333333333333";
+    const ALARM_GROUP: &str = "44444444-4444-4444-8444-444444444444";
+    const ALARM_ONE: &str = "55555555-5555-4555-8555-555555555555";
+    const ALARM_STANDALONE: &str = "66666666-6666-4666-8666-666666666666";
+    s.shared.workspace_loaded = true;
+    s.shared.next_workspace_fetch = Some(9999.0);
+    s.shared.workspace.with_me.todo_groups = vec![crate::sync::SharedTodoGroup {
+        owner_user_id: OWNER_ID,
+        owner_name: "Alex Morgan".into(),
+        owner_email: "alex@example.com".into(),
+        group_id: TODO_GROUP.into(),
+        name: "Errands".into(),
+        collapsed: false,
+        created_ms: now - 86_400_000,
+        permission: "edit".into(),
+    }];
+    s.shared.workspace.with_me.todos = vec![
+        crate::sync::SharedTodo {
+            owner_user_id: OWNER_ID,
+            owner_name: "Alex Morgan".into(),
+            owner_email: "alex@example.com".into(),
+            todo_id: TODO_ONE.into(),
+            group_id: Some(TODO_GROUP.into()),
+            shared_via_group: true,
+            title: "Buy milk".into(),
+            done: false,
+            priority: "high".into(),
+            created_ms: now - 86_000_000,
+            completed_ms: None,
+            due_ms: Some(now + 3 * 3_600_000),
+            remind_ms: Some(now + 3 * 3_600_000 - 10 * 60_000),
+            reminder_offset_min: Some(10),
+            repeat: None,
+            series_id: None,
+            occurrence_due_ms: None,
+            order: 0,
+            permission: "edit".into(),
+        },
+        crate::sync::SharedTodo {
+            owner_user_id: OWNER_ID,
+            owner_name: "Alex Morgan".into(),
+            owner_email: "alex@example.com".into(),
+            todo_id: TODO_STANDALONE.into(),
+            group_id: None,
+            shared_via_group: false,
+            title: "Book flights for the offsite".into(),
+            done: false,
+            priority: "medium".into(),
+            created_ms: now - 80_000_000,
+            completed_ms: None,
+            due_ms: None,
+            remind_ms: None,
+            reminder_offset_min: None,
+            repeat: None,
+            series_id: None,
+            occurrence_due_ms: None,
+            order: 1,
+            permission: "read".into(),
+        },
+    ];
+    s.shared.workspace.with_me.alarm_groups = vec![crate::sync::SharedAlarmGroup {
+        owner_user_id: OWNER_ID,
+        owner_name: "Alex Morgan".into(),
+        owner_email: "alex@example.com".into(),
+        group_id: ALARM_GROUP.into(),
+        name: "Morning".into(),
+        collapsed: false,
+        created_ms: now - 86_400_000,
+        permission: "edit".into(),
+    }];
+    s.shared.workspace.with_me.alarms = vec![
+        crate::sync::SharedAlarm {
+            owner_user_id: OWNER_ID,
+            owner_name: "Alex Morgan".into(),
+            owner_email: "alex@example.com".into(),
+            alarm_id: ALARM_ONE.into(),
+            group_id: Some(ALARM_GROUP.into()),
+            shared_via_group: true,
+            label: "Wake up".into(),
+            hour: 7,
+            minute: 0,
+            priority: "high".into(),
+            repeat: Repeat::WEEKDAYS,
+            once_date: None,
+            monthly_day: None,
+            enabled: true,
+            snooze_until_ms: None,
+            created_ms: now - 86_400_000,
+            order: 0,
+            permission: "edit".into(),
+        },
+        crate::sync::SharedAlarm {
+            owner_user_id: OWNER_ID,
+            owner_name: "Alex Morgan".into(),
+            owner_email: "alex@example.com".into(),
+            alarm_id: ALARM_STANDALONE.into(),
+            group_id: None,
+            shared_via_group: false,
+            label: "Team standup".into(),
+            hour: 9,
+            minute: 30,
+            priority: "medium".into(),
+            repeat: Repeat::WEEKDAYS,
+            once_date: None,
+            monthly_day: None,
+            enabled: true,
+            snooze_until_ms: None,
+            created_ms: now - 86_000_000,
+            order: 1,
+            permission: "edit".into(),
+        },
+    ];
+}
+
+fn scene_todos_shared(s: &mut State) {
+    page(s, Section::Todos);
+    seed_demo_account(s);
+    seed_shared_items(s);
+    s.store.todos.truncate(2);
+    s.todo_filter = crate::model::TodoFilter::Active;
+    s.toast = None;
+}
+
+fn scene_alarms_shared(s: &mut State) {
+    page(s, Section::Alarms);
+    seed_demo_account(s);
+    seed_shared_items(s);
+    s.store.alarms.truncate(1);
+    s.store.alarm_groups.clear();
+    s.toast = None;
+}
+
+fn scene_share_todo(s: &mut State) {
+    page(s, Section::Todos);
+    seed_demo_account(s);
+    let now = s.now_ms();
+    let todo_id = s.store.todos.first().map(|todo| todo.id).unwrap_or(1);
+    let title = s
+        .store
+        .todo(todo_id)
+        .map(|todo| todo.title.clone())
+        .unwrap_or_else(|| "Shared to-do".into());
+    const REMOTE_ID: &str = "77777777-7777-4777-8777-777777777777";
+    s.sync
+        .data
+        .workspace
+        .mappings
+        .insert(format!("todo:{REMOTE_ID}"), todo_id);
+    s.shared.workspace.by_me.todos.push(REMOTE_ID.into());
+    s.shared.dialog = Some(crate::sharing::ShareDialog {
+        kind: crate::sharing::ShareKind::Todo,
+        local_id: todo_id,
+        resource_id: REMOTE_ID.into(),
+        title,
+        query: TextEdit::new(""),
+        selected_user: None,
+        suggestions: Vec::new(),
+        searching: false,
+        search_error: None,
+        permission: "edit".into(),
+        permission_pending: None,
+        shares: vec![
+            crate::sync::ShareRecord {
+                id: 1,
+                kind: "todo".into(),
+                resource_id: REMOTE_ID.into(),
+                email: "sam@example.com".into(),
+                name: Some("Sam Rivera".into()),
+                linked: true,
+                status: "accepted".into(),
+                permission: "edit".into(),
+            },
+            crate::sync::ShareRecord {
+                id: 2,
+                kind: "todo".into(),
+                resource_id: REMOTE_ID.into(),
+                email: "jordan@example.com".into(),
+                name: Some("Jordan Lee".into()),
+                linked: true,
+                status: "pending".into(),
+                permission: "read".into(),
+            },
+        ],
+        loading: false,
+        loaded: true,
+        submitting: false,
+        removing: None,
+        error: None,
+        notice: None,
+    });
+    let _ = now;
+    s.toast = None;
+}
+
+fn scene_share_alarm(s: &mut State) {
+    page(s, Section::Alarms);
+    seed_demo_account(s);
+    let now = s.now_ms();
+    let alarm_id = s.store.alarms.first().map(|alarm| alarm.id).unwrap_or(1);
+    let title = s
+        .store
+        .alarm(alarm_id)
+        .map(|alarm| alarm.label.clone())
+        .unwrap_or_else(|| "Shared alarm".into());
+    const REMOTE_ID: &str = "88888888-8888-4888-8888-888888888888";
+    s.sync
+        .data
+        .workspace
+        .mappings
+        .insert(format!("alarm:{REMOTE_ID}"), alarm_id);
+    s.shared.workspace.by_me.alarms.push(REMOTE_ID.into());
+    s.shared.dialog = Some(crate::sharing::ShareDialog {
+        kind: crate::sharing::ShareKind::Alarm,
+        local_id: alarm_id,
+        resource_id: REMOTE_ID.into(),
+        title,
+        query: TextEdit::new(""),
+        selected_user: None,
+        suggestions: Vec::new(),
+        searching: false,
+        search_error: None,
+        permission: "edit".into(),
+        permission_pending: None,
+        shares: vec![
+            crate::sync::ShareRecord {
+                id: 1,
+                kind: "alarm".into(),
+                resource_id: REMOTE_ID.into(),
+                email: "sam@example.com".into(),
+                name: Some("Sam Rivera".into()),
+                linked: true,
+                status: "accepted".into(),
+                permission: "edit".into(),
+            },
+            crate::sync::ShareRecord {
+                id: 2,
+                kind: "alarm".into(),
+                resource_id: REMOTE_ID.into(),
+                email: "jordan@example.com".into(),
+                name: Some("Jordan Lee".into()),
+                linked: true,
+                status: "pending".into(),
+                permission: "edit".into(),
+            },
+        ],
+        loading: false,
+        loaded: true,
+        submitting: false,
+        removing: None,
+        error: None,
+        notice: None,
+    });
+    let _ = now;
+    s.toast = None;
+}
+
+fn scene_ring_shared(s: &mut State) {
+    page(s, Section::Alarms);
+    seed_demo_account(s);
+    seed_shared_items(s);
+    let now = s.now_ms();
+    let key = crate::sync::SharedAlarmKey {
+        owner_user_id: 9,
+        alarm_id: "55555555-5555-4555-8555-555555555555".into(),
+    };
+    s.ring = Some(Ring {
+        alarm_id: 0,
+        priority: Priority::High,
+        since_ms: now,
+        shared: Some(crate::app::RingShared {
+            key,
+            owner_name: "Alex Morgan".into(),
+            label: "Wake up".into(),
+            time_text: "07:00".into(),
+            repeat_label: "Weekdays".into(),
+        }),
+    });
+    s.engine.start_ring(
+        Priority::High,
+        s.store.settings.volume,
+        s.store.settings.muted,
+        true,
+    );
+    s.toast = None;
+}
+
 fn scene_settings(s: &mut State) {
     page(s, Section::Notes);
     s.settings_open = true;
@@ -1134,6 +1425,7 @@ fn enter_ring(s: &mut State, priority: Priority) {
             alarm_id: id,
             priority,
             since_ms: now,
+            shared: None,
         });
         s.engine.start_ring(
             priority,
@@ -1323,16 +1615,16 @@ fn scene_update_available(s: &mut State) {
     scene_notes(s);
     let platform = crate::updater::Platform::current();
     let asset_name = match platform {
-        crate::updater::Platform::WindowsExe => "Sol-0.7.2-Windows-x64.exe",
-        crate::updater::Platform::LinuxAppImage => "Sol-0.7.2-x86_64.AppImage",
-        crate::updater::Platform::LinuxBinary => "Sol-0.7.2-x86_64-linux",
+        crate::updater::Platform::WindowsExe => "Sol-0.7.3-Windows-x64.exe",
+        crate::updater::Platform::LinuxAppImage => "Sol-0.7.3-x86_64.AppImage",
+        crate::updater::Platform::LinuxBinary => "Sol-0.7.3-x86_64-linux",
     };
     s.update.info = Some(crate::updater::UpdateInfo {
-        tag: "v0.7.2".into(),
-        version: "0.7.2".into(),
-        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.2".into(),
+        tag: "v0.7.3".into(),
+        version: "0.7.3".into(),
+        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.3".into(),
         asset_name: asset_name.into(),
-        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.7.2/asset".into(),
+        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.7.3/asset".into(),
         asset_size: 23_000_000,
         asset_digest: None,
         platform,
@@ -1346,7 +1638,7 @@ fn scene_update_ready(s: &mut State) {
     scene_update_available(s);
     s.update.phase = UpdatePhase::Ready;
     s.update.downloaded = Some(std::path::PathBuf::from(
-        "/home/you/.local/share/sol/updates/Sol-0.7.2",
+        "/home/you/.local/share/sol/updates/Sol-0.7.3",
     ));
 }
 
@@ -1412,6 +1704,7 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("todo-groups", scene_todo_groups),
     ("todos-light", scene_todos_light),
     ("todos-empty", scene_todos_empty),
+    ("todos-shared", scene_todos_shared),
     ("calendar", scene_calendar),
     ("calendar-upcoming", scene_calendar_upcoming),
     ("calendar-light", scene_calendar_light),
@@ -1424,11 +1717,13 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("new-alarm", scene_new_alarm),
     ("weekdays", scene_weekdays),
     ("alarm-calendar", scene_alarm_calendar),
+    ("alarms-shared", scene_alarms_shared),
     ("snoozed", scene_snoozed),
     ("ring-low", scene_ring_low),
     ("ring-medium", scene_ring_medium),
     ("ring-high", scene_ring_high),
     ("ring-critical", scene_ring_critical),
+    ("ring-shared", scene_ring_shared),
     ("settings", scene_settings),
     ("settings-light", scene_settings_light),
     ("settings-account", scene_settings_account),
@@ -1444,6 +1739,8 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("shared-readonly", scene_shared_readonly),
     ("shared-people", scene_shared_people),
     ("shared-edit", scene_shared_edit),
+    ("share-todo", scene_share_todo),
+    ("share-alarm", scene_share_alarm),
     ("update-available", scene_update_available),
     ("update-ready", scene_update_ready),
     ("settings-update", scene_settings_update),

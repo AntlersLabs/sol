@@ -11,6 +11,7 @@ use rune::{TextEdit, Tx, WakeKey};
 use serde_json::Value;
 
 use crate::app::State;
+use crate::model::GroupKind;
 use crate::realtime::PageKey;
 use crate::sync::{self, SyncKind};
 
@@ -31,6 +32,10 @@ pub enum ShareKind {
     Page,
     Group,
     Event,
+    Todo,
+    TodoGroup,
+    Alarm,
+    AlarmGroup,
 }
 
 impl ShareKind {
@@ -39,6 +44,10 @@ impl ShareKind {
             ShareKind::Page => "page",
             ShareKind::Group => "group",
             ShareKind::Event => "event",
+            ShareKind::Todo => "todo",
+            ShareKind::TodoGroup => "todo_group",
+            ShareKind::Alarm => "alarm",
+            ShareKind::AlarmGroup => "alarm_group",
         }
     }
 
@@ -47,8 +56,64 @@ impl ShareKind {
             ShareKind::Page => SyncKind::Note,
             ShareKind::Group => SyncKind::PageGroup,
             ShareKind::Event => SyncKind::CalendarEvent,
+            ShareKind::Todo => SyncKind::Todo,
+            ShareKind::TodoGroup => SyncKind::TodoGroup,
+            ShareKind::Alarm => SyncKind::Alarm,
+            ShareKind::AlarmGroup => SyncKind::AlarmGroup,
         }
     }
+
+    /// Calendar events are view-only and alarms have no permission levels.
+    pub fn is_fixed_permission(self) -> bool {
+        matches!(
+            self,
+            ShareKind::Event | ShareKind::Alarm | ShareKind::AlarmGroup
+        )
+    }
+
+    pub fn is_alarm(self) -> bool {
+        matches!(self, ShareKind::Alarm | ShareKind::AlarmGroup)
+    }
+}
+
+pub enum SharedActionEvent {
+    TodoUpdated {
+        generation: u64,
+        owner_user_id: i64,
+        todo_id: String,
+        result: Result<(), String>,
+    },
+    TodoDeleted {
+        generation: u64,
+        owner_user_id: i64,
+        todo_id: String,
+        result: Result<(), String>,
+    },
+    TodoCreated {
+        generation: u64,
+        owner_user_id: i64,
+        record_id: String,
+        result: Result<(), String>,
+    },
+    AlarmUpdated {
+        generation: u64,
+        owner_user_id: i64,
+        alarm_id: String,
+        message: Option<String>,
+        result: Result<(), String>,
+    },
+    AlarmDeleted {
+        generation: u64,
+        owner_user_id: i64,
+        alarm_id: String,
+        result: Result<(), String>,
+    },
+    AlarmSaved {
+        generation: u64,
+        owner_user_id: i64,
+        alarm_id: Option<String>,
+        result: Result<(), String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -222,6 +287,16 @@ pub struct SharedUi {
     pub delete_rx: Option<Receiver<SharedDeleteEvent>>,
     pub delete_generation: u64,
     pub delete_pending: bool,
+    /// Inline title editor for a shared to-do (owner id + to-do id, buffer).
+    pub todo_edit: Option<(crate::sync::SharedTodoKey, TextEdit)>,
+    /// Background mutations of shared to-dos and shared alarms.
+    pub action_rx: Option<Receiver<SharedActionEvent>>,
+    pub action_tx: Option<mpsc::Sender<SharedActionEvent>>,
+    pub action_generation: u64,
+    /// Shared alarm occurrences already handled (dismissed/snoozed) this session.
+    pub shared_handled: std::collections::HashMap<crate::sync::SharedAlarmKey, i64>,
+    /// Shared to-do reminders already announced for their current remind instant.
+    pub shared_reminded: std::collections::HashMap<crate::sync::SharedTodoKey, i64>,
 }
 
 impl Default for SharedUi {
@@ -259,6 +334,12 @@ impl SharedUi {
             delete_rx: None,
             delete_generation: 0,
             delete_pending: false,
+            todo_edit: None,
+            action_rx: None,
+            action_tx: None,
+            action_generation: 0,
+            shared_handled: std::collections::HashMap::new(),
+            shared_reminded: std::collections::HashMap::new(),
         }
     }
 }
@@ -354,6 +435,12 @@ impl State {
         self.shared.delete_rx = None;
         self.shared.delete_generation += 1;
         self.shared.delete_pending = false;
+        self.shared.todo_edit = None;
+        self.shared.action_rx = None;
+        self.shared.action_tx = None;
+        self.shared.action_generation += 1;
+        self.shared.shared_handled.clear();
+        self.shared.shared_reminded.clear();
         self.calendar.shared_view = None;
         self.realtime.stop();
         self.stop_collab_session();
@@ -456,6 +543,17 @@ impl State {
         let previous = std::mem::replace(&mut self.shared.workspace, workspace);
         self.shared.workspace_loaded = true;
         self.shared.workspace_error = None;
+        if let Some((key, _)) = &self.shared.todo_edit
+            && !self
+                .shared
+                .workspace
+                .with_me
+                .todos
+                .iter()
+                .any(|todo| todo.owner_user_id == key.owner_user_id && todo.todo_id == key.todo_id)
+        {
+            self.shared.todo_edit = None;
+        }
         if let Some(view) = &self.calendar.shared_view
             && !self.shared.workspace.with_me.events.iter().any(|event| {
                 event.owner_user_id == view.owner_user_id && event.event_id == view.event_id
@@ -559,6 +657,26 @@ impl State {
         self.open_share_dialog(ShareKind::Event, id, tx);
     }
 
+    /// Opens the Share dialog for one of the account's own to-dos.
+    pub fn open_share_for_todo(&mut self, id: u64, tx: &mut Tx) {
+        self.open_share_dialog(ShareKind::Todo, id, tx);
+    }
+
+    /// Opens the Share dialog for one of the account's own to-do groups.
+    pub fn open_share_for_todo_group(&mut self, id: u64, tx: &mut Tx) {
+        self.open_share_dialog(ShareKind::TodoGroup, id, tx);
+    }
+
+    /// Opens the Share dialog for one of the account's own alarms.
+    pub fn open_share_for_alarm(&mut self, id: u64, tx: &mut Tx) {
+        self.open_share_dialog(ShareKind::Alarm, id, tx);
+    }
+
+    /// Opens the Share dialog for one of the account's own alarm groups.
+    pub fn open_share_for_alarm_group(&mut self, id: u64, tx: &mut Tx) {
+        self.open_share_dialog(ShareKind::AlarmGroup, id, tx);
+    }
+
     fn open_share_dialog(&mut self, kind: ShareKind, local_id: u64, tx: &mut Tx) {
         if self.sync.data.session.is_none() {
             self.open_account();
@@ -590,6 +708,36 @@ impl State {
                         title.to_string()
                     }
                 }
+                None => return,
+            },
+            ShareKind::Todo => match self.store.todo(local_id) {
+                Some(todo) => {
+                    let title = todo.title.trim();
+                    if title.is_empty() {
+                        "Untitled to-do".to_string()
+                    } else {
+                        title.to_string()
+                    }
+                }
+                None => return,
+            },
+            ShareKind::TodoGroup => match self.store.group(GroupKind::Todos, local_id) {
+                Some(group) => group.name.clone(),
+                None => return,
+            },
+            ShareKind::Alarm => match self.store.alarm(local_id) {
+                Some(alarm) => {
+                    let label = alarm.label.trim();
+                    if label.is_empty() {
+                        "Untitled alarm".to_string()
+                    } else {
+                        label.to_string()
+                    }
+                }
+                None => return,
+            },
+            ShareKind::AlarmGroup => match self.store.group(GroupKind::Alarms, local_id) {
+                Some(group) => group.name.clone(),
                 None => return,
             },
         };
@@ -788,6 +936,11 @@ impl State {
                 dialog.permission = sync::PERMISSION_READ.to_string();
                 return;
             }
+            if dialog.kind.is_alarm() {
+                // Shared alarms are collaborative without permission levels.
+                dialog.permission = sync::PERMISSION_EDIT.to_string();
+                return;
+            }
             dialog.permission = sync::normalize_permission(permission).to_string();
             dialog.error = None;
         }
@@ -801,7 +954,7 @@ impl State {
         if dialog.submitting || dialog.removing.is_some() || dialog.permission_pending.is_some() {
             return;
         }
-        if dialog.kind == ShareKind::Event {
+        if dialog.kind.is_fixed_permission() {
             return;
         }
         let Some(share) = dialog.shares.iter().find(|share| share.id == share_id) else {
@@ -2223,6 +2376,751 @@ impl State {
         true
     }
 
+    // ----- shared to-dos and alarms -----------------------------------------
+
+    pub fn shared_todo(&self, owner_user_id: i64, todo_id: &str) -> Option<&sync::SharedTodo> {
+        self.shared
+            .workspace
+            .with_me
+            .todos
+            .iter()
+            .find(|todo| todo.owner_user_id == owner_user_id && todo.todo_id == todo_id)
+    }
+
+    pub fn shared_alarm(&self, owner_user_id: i64, alarm_id: &str) -> Option<&sync::SharedAlarm> {
+        self.shared
+            .workspace
+            .with_me
+            .alarms
+            .iter()
+            .find(|alarm| alarm.owner_user_id == owner_user_id && alarm.alarm_id == alarm_id)
+    }
+
+    pub fn todo_group_is_shared(&self, id: u64) -> bool {
+        sync::mapped_remote_id(&self.sync.data.workspace, SyncKind::TodoGroup, id)
+            .is_some_and(|group| self.shared.workspace.by_me.todo_groups.contains(&group))
+    }
+
+    pub fn alarm_group_is_shared(&self, id: u64) -> bool {
+        sync::mapped_remote_id(&self.sync.data.workspace, SyncKind::AlarmGroup, id)
+            .is_some_and(|group| self.shared.workspace.by_me.alarm_groups.contains(&group))
+    }
+
+    pub fn todo_is_shared(&self, id: u64) -> bool {
+        let ws = &self.sync.data.workspace;
+        if let Some(remote) = sync::mapped_remote_id(ws, SyncKind::Todo, id)
+            && self.shared.workspace.by_me.todos.contains(&remote)
+        {
+            return true;
+        }
+        self.store
+            .todo(id)
+            .and_then(|todo| todo.group_id)
+            .and_then(|gid| sync::mapped_remote_id(ws, SyncKind::TodoGroup, gid))
+            .is_some_and(|group| self.shared.workspace.by_me.todo_groups.contains(&group))
+    }
+
+    pub fn alarm_is_shared(&self, id: u64) -> bool {
+        let ws = &self.sync.data.workspace;
+        if let Some(remote) = sync::mapped_remote_id(ws, SyncKind::Alarm, id)
+            && self.shared.workspace.by_me.alarms.contains(&remote)
+        {
+            return true;
+        }
+        self.store
+            .alarm(id)
+            .and_then(|alarm| alarm.group_id)
+            .and_then(|gid| sync::mapped_remote_id(ws, SyncKind::AlarmGroup, gid))
+            .is_some_and(|group| self.shared.workspace.by_me.alarm_groups.contains(&group))
+    }
+
+    fn shared_action_sender(&mut self) -> Option<mpsc::Sender<SharedActionEvent>> {
+        if self.shared.action_tx.is_none() || self.shared.action_rx.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            self.shared.action_rx = Some(receiver);
+            self.shared.action_tx = Some(sender.clone());
+            Some(sender)
+        } else {
+            self.shared.action_tx.clone()
+        }
+    }
+
+    fn spawn_shared_todo_patch(&mut self, key: &sync::SharedTodoKey, patch: &serde_json::Value) {
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let Some(sender) = self.shared_action_sender() else {
+            return;
+        };
+        let generation = self.shared.action_generation;
+        let base_url = self.sync_base_url();
+        let waker = self.waker.clone();
+        let owner_user_id = key.owner_user_id;
+        let todo_id = key.todo_id.clone();
+        let patch = patch.clone();
+        std::thread::spawn(move || {
+            let result = sync::update_shared_todo_request(
+                &base_url,
+                &session.token,
+                owner_user_id,
+                &todo_id,
+                &patch,
+            );
+            let _ = sender.send(SharedActionEvent::TodoUpdated {
+                generation,
+                owner_user_id,
+                todo_id,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    pub fn toggle_shared_todo(&mut self, key: &sync::SharedTodoKey, done: bool) {
+        let now = self.now_ms();
+        let Some(todo) = self.shared_todo(key.owner_user_id, &key.todo_id).cloned() else {
+            return;
+        };
+        if !todo.can_edit() {
+            self.toast("This to-do is view-only");
+            return;
+        }
+        let completed_ms = done.then_some(now);
+        if let Some(existing) = self
+            .shared
+            .workspace
+            .with_me
+            .todos
+            .iter_mut()
+            .find(|todo| todo.owner_user_id == key.owner_user_id && todo.todo_id == key.todo_id)
+        {
+            existing.done = done;
+            existing.completed_ms = completed_ms;
+        }
+        if done {
+            self.shared.shared_reminded.remove(key);
+        }
+        let patch = serde_json::json!({ "done": done, "completed_ms": completed_ms });
+        self.spawn_shared_todo_patch(key, &patch);
+    }
+
+    pub fn begin_shared_todo_edit(&mut self, owner_user_id: i64, todo_id: &str, tx: &mut Tx) {
+        let Some(todo) = self.shared_todo(owner_user_id, todo_id).cloned() else {
+            return;
+        };
+        if !todo.can_edit() {
+            self.toast("This to-do is view-only");
+            return;
+        }
+        let key = todo.key();
+        let focus = format!("shared-todo-edit-{owner_user_id}-{todo_id}");
+        self.shared.todo_edit = Some((key, TextEdit::new(todo.title)));
+        tx.focus(focus, false);
+    }
+
+    pub fn commit_shared_todo_edit(&mut self) {
+        let Some((key, edit)) = self.shared.todo_edit.take() else {
+            return;
+        };
+        let title = edit.text.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let Some(todo) = self.shared_todo(key.owner_user_id, &key.todo_id).cloned() else {
+            return;
+        };
+        if !todo.can_edit() || todo.title == title {
+            return;
+        }
+        if let Some(existing) = self
+            .shared
+            .workspace
+            .with_me
+            .todos
+            .iter_mut()
+            .find(|todo| todo.owner_user_id == key.owner_user_id && todo.todo_id == key.todo_id)
+        {
+            existing.title = title.clone();
+        }
+        let patch = serde_json::json!({ "title": title });
+        self.spawn_shared_todo_patch(&key, &patch);
+    }
+
+    pub fn cancel_shared_todo_edit(&mut self) {
+        self.shared.todo_edit = None;
+    }
+
+    pub fn delete_shared_todo(&mut self, owner_user_id: i64, todo_id: &str) {
+        let Some(todo) = self.shared_todo(owner_user_id, todo_id).cloned() else {
+            return;
+        };
+        if !todo.can_delete() {
+            self.toast("Only people with edit and delete access can delete this to-do");
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let Some(sender) = self.shared_action_sender() else {
+            return;
+        };
+        let generation = self.shared.action_generation;
+        let base_url = self.sync_base_url();
+        let waker = self.waker.clone();
+        let todo_id = todo_id.to_string();
+        std::thread::spawn(move || {
+            let result = sync::delete_shared_todo_request(
+                &base_url,
+                &session.token,
+                owner_user_id,
+                &todo_id,
+            );
+            let _ = sender.send(SharedActionEvent::TodoDeleted {
+                generation,
+                owner_user_id,
+                todo_id,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    pub fn add_shared_todo(&mut self, owner_user_id: i64, group_id: &str) {
+        let Some(group) = self
+            .shared
+            .workspace
+            .with_me
+            .todo_groups
+            .iter()
+            .find(|group| group.owner_user_id == owner_user_id && group.group_id == group_id)
+            .cloned()
+        else {
+            return;
+        };
+        if !group.can_edit() {
+            self.toast("This to-do group is view-only");
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let Some(sender) = self.shared_action_sender() else {
+            return;
+        };
+        let generation = self.shared.action_generation;
+        let base_url = self.sync_base_url();
+        let waker = self.waker.clone();
+        let now = self.now_ms();
+        let group_id = group_id.to_string();
+        let data = serde_json::json!({
+            "title": "New to-do",
+            "done": false,
+            "priority": "medium",
+            "created_ms": now,
+            "group_id": group_id,
+            "order": 0,
+        });
+        std::thread::spawn(move || {
+            let outcome = sync::create_shared_todo_request(
+                &base_url,
+                &session.token,
+                owner_user_id,
+                &group_id,
+                &data,
+            );
+            let record_id = outcome.as_ref().ok().cloned().unwrap_or_default();
+            let result = outcome.map(|_| ());
+            let _ = sender.send(SharedActionEvent::TodoCreated {
+                generation,
+                owner_user_id,
+                record_id,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    pub fn toggle_shared_alarm(&mut self, key: &sync::SharedAlarmKey, enabled: bool) {
+        let Some(alarm) = self.shared_alarm(key.owner_user_id, &key.alarm_id).cloned() else {
+            return;
+        };
+        let _ = alarm;
+        let now = self.now_ms();
+        if let Some(existing) = self
+            .shared
+            .workspace
+            .with_me
+            .alarms
+            .iter_mut()
+            .find(|alarm| {
+                alarm.owner_user_id == key.owner_user_id && alarm.alarm_id == key.alarm_id
+            })
+        {
+            existing.enabled = enabled;
+            if !enabled {
+                existing.snooze_until_ms = None;
+            }
+        }
+        self.shared.shared_handled.insert(key.clone(), now);
+        let patch = serde_json::json!({ "action": "set_enabled", "enabled": enabled });
+        self.spawn_shared_alarm_patch(key, &patch, None);
+    }
+
+    pub fn delete_shared_alarm(&mut self, owner_user_id: i64, alarm_id: &str) {
+        if self.shared_alarm(owner_user_id, alarm_id).is_none() {
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let Some(sender) = self.shared_action_sender() else {
+            return;
+        };
+        let generation = self.shared.action_generation;
+        let base_url = self.sync_base_url();
+        let waker = self.waker.clone();
+        let alarm_id = alarm_id.to_string();
+        std::thread::spawn(move || {
+            let result = sync::delete_shared_alarm_request(
+                &base_url,
+                &session.token,
+                owner_user_id,
+                &alarm_id,
+            );
+            let _ = sender.send(SharedActionEvent::AlarmDeleted {
+                generation,
+                owner_user_id,
+                alarm_id,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    fn spawn_shared_alarm_patch(
+        &mut self,
+        key: &sync::SharedAlarmKey,
+        patch: &serde_json::Value,
+        message: Option<String>,
+    ) {
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let Some(sender) = self.shared_action_sender() else {
+            return;
+        };
+        let generation = self.shared.action_generation;
+        let base_url = self.sync_base_url();
+        let waker = self.waker.clone();
+        let owner_user_id = key.owner_user_id;
+        let alarm_id = key.alarm_id.clone();
+        let patch = patch.clone();
+        std::thread::spawn(move || {
+            let result = sync::update_shared_alarm_request(
+                &base_url,
+                &session.token,
+                owner_user_id,
+                &alarm_id,
+                &patch,
+            );
+            let _ = sender.send(SharedActionEvent::AlarmUpdated {
+                generation,
+                owner_user_id,
+                alarm_id,
+                message,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    /// Sends a shared alarm ringing action (dismiss/snooze) after the local workspace was updated.
+    pub fn sync_shared_alarm_action(&mut self, key: &sync::SharedAlarmKey, action: &str) {
+        let patch = serde_json::json!({ "action": action });
+        self.spawn_shared_alarm_patch(key, &patch, None);
+    }
+
+    /// Saves a shared alarm editor draft through the shared endpoints.
+    pub fn submit_shared_alarm_save(
+        &mut self,
+        owner_user_id: i64,
+        alarm_id: Option<String>,
+        group_id: &str,
+        data: serde_json::Value,
+    ) {
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let Some(sender) = self.shared_action_sender() else {
+            return;
+        };
+        let generation = self.shared.action_generation;
+        let base_url = self.sync_base_url();
+        let waker = self.waker.clone();
+        let group_id = group_id.to_string();
+        std::thread::spawn(move || {
+            let result = match &alarm_id {
+                Some(id) => sync::update_shared_alarm_request(
+                    &base_url,
+                    &session.token,
+                    owner_user_id,
+                    id,
+                    &data,
+                ),
+                None => sync::create_shared_alarm_request(
+                    &base_url,
+                    &session.token,
+                    owner_user_id,
+                    &group_id,
+                    &data,
+                )
+                .map(|_| ()),
+            };
+            let _ = sender.send(SharedActionEvent::AlarmSaved {
+                generation,
+                owner_user_id,
+                alarm_id,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    pub fn complete_shared_todo_reminder(&mut self, owner_user_id: i64, todo_id: &str) {
+        crate::tray::close_shared_todo_notification(owner_user_id, todo_id);
+        let Some(todo) = self.shared_todo(owner_user_id, todo_id).cloned() else {
+            return;
+        };
+        let key = todo.key();
+        if todo.can_edit() && !todo.done {
+            self.toggle_shared_todo(&key, true);
+        }
+    }
+
+    pub fn snooze_shared_todo_reminder(&mut self, owner_user_id: i64, todo_id: &str) {
+        crate::tray::close_shared_todo_notification(owner_user_id, todo_id);
+        let Some(todo) = self.shared_todo(owner_user_id, todo_id).cloned() else {
+            return;
+        };
+        if !todo.can_edit() || todo.done {
+            return;
+        }
+        let key = todo.key();
+        let remind_ms = self.now_ms() + crate::reminders::SNOOZE_TODO_MS;
+        if let Some(existing) = self
+            .shared
+            .workspace
+            .with_me
+            .todos
+            .iter_mut()
+            .find(|item| item.owner_user_id == owner_user_id && item.todo_id == todo_id)
+        {
+            existing.remind_ms = Some(remind_ms);
+        }
+        self.shared.shared_reminded.remove(&key);
+        let patch = serde_json::json!({ "remind_ms": remind_ms, "reminded_for_ms": null });
+        self.spawn_shared_todo_patch(&key, &patch);
+        self.toast("Reminder snoozed 10 minutes");
+    }
+
+    fn poll_shared_actions(&mut self, tx: &mut Tx) -> bool {
+        let mut events = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = &self.shared.action_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.shared.action_rx = None;
+            self.shared.action_tx = None;
+        }
+        if events.is_empty() {
+            return disconnected;
+        }
+        let mut changed = false;
+        for event in events {
+            match event {
+                SharedActionEvent::TodoUpdated {
+                    generation,
+                    owner_user_id: _,
+                    todo_id: _,
+                    result,
+                } => {
+                    if generation != self.shared.action_generation {
+                        continue;
+                    }
+                    match result {
+                        Ok(()) => self.refresh_shared_workspace(),
+                        Err(message) => {
+                            self.toast(sync::friendly_share_error(&message));
+                            self.refresh_shared_workspace();
+                        }
+                    }
+                    changed = true;
+                }
+                SharedActionEvent::TodoDeleted {
+                    generation,
+                    owner_user_id,
+                    todo_id,
+                    result,
+                } => {
+                    if generation != self.shared.action_generation {
+                        continue;
+                    }
+                    match result {
+                        Ok(()) => {
+                            if self.shared.todo_edit.as_ref().is_some_and(|(key, _)| {
+                                key.owner_user_id == owner_user_id && key.todo_id == todo_id
+                            }) {
+                                self.shared.todo_edit = None;
+                            }
+                            self.toast("To-do deleted");
+                            self.refresh_shared_workspace();
+                        }
+                        Err(message) => {
+                            self.toast(sync::friendly_share_error(&message));
+                            self.refresh_shared_workspace();
+                        }
+                    }
+                    changed = true;
+                }
+                SharedActionEvent::TodoCreated {
+                    generation,
+                    owner_user_id,
+                    record_id,
+                    result,
+                } => {
+                    if generation != self.shared.action_generation {
+                        continue;
+                    }
+                    match result {
+                        Ok(()) => {
+                            self.toast("To-do added");
+                            if !record_id.is_empty() {
+                                let focus = format!("shared-todo-edit-{owner_user_id}-{record_id}");
+                                self.shared.todo_edit = Some((
+                                    sync::SharedTodoKey {
+                                        owner_user_id,
+                                        todo_id: record_id,
+                                    },
+                                    TextEdit::new("New to-do"),
+                                ));
+                                tx.focus(focus, false);
+                            }
+                            self.refresh_shared_workspace();
+                        }
+                        Err(message) => self.toast(sync::friendly_share_error(&message)),
+                    }
+                    changed = true;
+                }
+                SharedActionEvent::AlarmUpdated {
+                    generation,
+                    owner_user_id: _,
+                    alarm_id: _,
+                    message,
+                    result,
+                } => {
+                    if generation != self.shared.action_generation {
+                        continue;
+                    }
+                    match result {
+                        Ok(()) => {
+                            if let Some(message) = message {
+                                self.toast(message);
+                            }
+                            self.refresh_shared_workspace();
+                        }
+                        Err(message) => {
+                            self.toast(sync::friendly_share_error(&message));
+                            self.refresh_shared_workspace();
+                        }
+                    }
+                    changed = true;
+                }
+                SharedActionEvent::AlarmDeleted {
+                    generation,
+                    owner_user_id: _,
+                    alarm_id: _,
+                    result,
+                } => {
+                    if generation != self.shared.action_generation {
+                        continue;
+                    }
+                    match result {
+                        Ok(()) => {
+                            self.toast("Alarm deleted");
+                            self.refresh_shared_workspace();
+                        }
+                        Err(message) => {
+                            self.toast(sync::friendly_share_error(&message));
+                            self.refresh_shared_workspace();
+                        }
+                    }
+                    changed = true;
+                }
+                SharedActionEvent::AlarmSaved {
+                    generation,
+                    owner_user_id: _,
+                    alarm_id,
+                    result,
+                } => {
+                    if generation != self.shared.action_generation {
+                        continue;
+                    }
+                    match result {
+                        Ok(()) => {
+                            self.toast(if alarm_id.is_some() {
+                                "Alarm saved"
+                            } else {
+                                "Alarm added"
+                            });
+                            self.refresh_shared_workspace();
+                        }
+                        Err(message) => self.toast(sync::friendly_share_error(&message)),
+                    }
+                    changed = true;
+                }
+            }
+        }
+        let _ = tx;
+        changed
+    }
+
+    /// Enabled shared alarms due at `now`, sorted by priority then instant.
+    pub fn shared_due_alarms<Tz: chrono::TimeZone>(
+        &self,
+        now: i64,
+        tz: &Tz,
+    ) -> Vec<(sync::SharedAlarmKey, sync::SharedAlarm, i64)> {
+        let mut due: Vec<(
+            sync::SharedAlarmKey,
+            sync::SharedAlarm,
+            i64,
+            crate::model::Priority,
+        )> = self
+            .shared
+            .workspace
+            .with_me
+            .alarms
+            .iter()
+            .filter_map(|alarm| {
+                let key = alarm.key();
+                let mut model = alarm.to_alarm();
+                let handled_at = self.shared.shared_handled.get(&key).copied();
+                let baseline = handled_at.unwrap_or(self.session_start_ms);
+                // A stale past snooze must not re-ring after the user already handled it locally.
+                if handled_at.is_some_and(|handled| {
+                    model
+                        .snooze_until_ms
+                        .is_some_and(|snooze| snooze <= handled)
+                }) {
+                    model.snooze_until_ms = None;
+                }
+                if !crate::alarm::is_due(&model, baseline, now, tz) {
+                    return None;
+                }
+                let at = if let Some(snooze) = model.snooze_until_ms {
+                    snooze
+                } else {
+                    crate::alarm::occurrence_after(&model, baseline, tz).unwrap_or(i64::MAX)
+                };
+                Some((key, alarm.clone(), at, model.priority))
+            })
+            .collect();
+        due.sort_by(|a, b| {
+            b.3.cmp(&a.3)
+                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| a.0.owner_user_id.cmp(&b.0.owner_user_id))
+                .then_with(|| a.0.alarm_id.cmp(&b.0.alarm_id))
+        });
+        due.into_iter()
+            .map(|(key, alarm, at, _)| (key, alarm, at))
+            .collect()
+    }
+
+    pub fn shared_soonest_ring<Tz: chrono::TimeZone>(&self, now: i64, tz: &Tz) -> Option<i64> {
+        self.shared
+            .workspace
+            .with_me
+            .alarms
+            .iter()
+            .filter_map(|alarm| {
+                let key = alarm.key();
+                let handled_at = self.shared.shared_handled.get(&key).copied();
+                let mut model = alarm.to_alarm();
+                if handled_at.is_some_and(|handled| {
+                    model
+                        .snooze_until_ms
+                        .is_some_and(|snooze| snooze <= handled)
+                }) {
+                    model.snooze_until_ms = None;
+                }
+                crate::alarm::next_ring_ms(&model, now, tz)
+            })
+            .min()
+    }
+
+    pub fn due_shared_todo_reminders(&self, now: i64) -> Vec<sync::SharedTodo> {
+        let mut due: Vec<sync::SharedTodo> = self
+            .shared
+            .workspace
+            .with_me
+            .todos
+            .iter()
+            .filter(|todo| {
+                let key = todo.key();
+                !todo.done
+                    && todo.remind_ms.is_some_and(|at| {
+                        at <= now && self.shared.shared_reminded.get(&key).copied() != Some(at)
+                    })
+            })
+            .cloned()
+            .collect();
+        due.sort_by(|a, b| {
+            a.remind_ms
+                .cmp(&b.remind_ms)
+                .then_with(|| a.owner_user_id.cmp(&b.owner_user_id))
+                .then_with(|| a.todo_id.cmp(&b.todo_id))
+        });
+        due
+    }
+
+    pub fn next_shared_reminder_ms(&self, after_ms: i64) -> Option<i64> {
+        self.shared
+            .workspace
+            .with_me
+            .todos
+            .iter()
+            .filter(|todo| {
+                let key = todo.key();
+                !todo.done
+                    && todo.remind_ms.is_some_and(|at| at > after_ms)
+                    && self.shared.shared_reminded.get(&key).copied() != todo.remind_ms
+            })
+            .filter_map(|todo| todo.remind_ms)
+            .min()
+    }
+
     /// One poll tick for sharing, presence and live collaborative page state.
     pub(crate) fn poll_shared(&mut self, clock: f64, now: i64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_shared_workspace();
@@ -2236,6 +3134,9 @@ impl State {
             changed = true;
         }
         if self.poll_shared_delete() {
+            changed = true;
+        }
+        if self.poll_shared_actions(tx) {
             changed = true;
         }
 

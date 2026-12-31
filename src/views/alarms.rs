@@ -112,14 +112,25 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .color(p.text_tertiary),
         );
 
+    let has_shared = !s.shared.workspace.with_me.alarms.is_empty()
+        || !s.shared.workspace.with_me.alarm_groups.is_empty();
     let mut list = col().key("alarm-list").w_full().gap(8.0);
     if total == 0 {
-        list = list.child(empty_state(
-            Icon::Bell,
-            "No alarms yet",
-            "Create an alarm, pick a priority, and Sol will wake you with a sound that matches its urgency.",
-            p,
-        ));
+        if !has_shared {
+            list = list.child(empty_state(
+                Icon::Bell,
+                "No alarms yet",
+                "Create an alarm, pick a priority, and Sol will wake you with a sound that matches its urgency.",
+                p,
+            ));
+        } else {
+            list = list.child(
+                text("No alarms of your own yet.")
+                    .font(CAPTION)
+                    .color(p.text_tertiary)
+                    .py(4.0),
+            );
+        }
     } else {
         let ordered = s.alarms_in_order(now);
         for alarm in ordered.iter().filter(|a| a.group_id.is_none()).copied() {
@@ -139,7 +150,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         }
     }
 
-    let page = col()
+    let mut page = col()
         .key("alarms-page")
         .w_full()
         .max_w(CONTENT_MAX_W)
@@ -147,6 +158,9 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(heading)
         .child(banner)
         .child(col().w_full().gap(10.0).child(list_header).child(list));
+    if has_shared {
+        page = page.child(shared_alarms_section(s, now, p));
+    }
 
     col()
         .key("alarms-view")
@@ -360,6 +374,22 @@ fn alarm_group_block(
         .child(down)
         .child(
             icon_button(
+                format!("alarm-group-share-{gid}"),
+                format!("Share group {name}"),
+                Icon::Share,
+                24.0,
+                13.0,
+                if s.alarm_group_is_shared(gid) {
+                    p.accent
+                } else {
+                    p.text_tertiary
+                },
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_share_for_alarm_group(gid, tx)),
+        )
+        .child(
+            icon_button(
                 format!("alarm-group-rename-{gid}"),
                 format!("Rename group {name}"),
                 Icon::Edit,
@@ -522,6 +552,22 @@ fn alarm_row(s: &State, alarm: &Alarm, now: i64, p: &Palette) -> El {
             .on_press(move |s: &mut State| s.toggle_alarm(id, !enabled)),
         )
         .child(
+            icon_button(
+                format!("alarm-share-{id}"),
+                "Share alarm",
+                Icon::Share,
+                28.0,
+                15.0,
+                if s.alarm_is_shared(id) {
+                    p.accent
+                } else {
+                    p.text_secondary
+                },
+                p,
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_share_for_alarm(id, tx)),
+        )
+        .child(
             compact_icon_button(
                 format!("alarm-move-{id}"),
                 "Move alarm to group",
@@ -539,6 +585,307 @@ fn alarm_row(s: &State, alarm: &Alarm, now: i64, p: &Palette) -> El {
         .child(
             compact_icon_button(format!("alarm-delete-{id}"), "Delete alarm", Icon::Trash, p)
                 .on_press(move |s: &mut State| s.delete_alarm(id)),
+        )
+}
+
+fn shared_alarms_section(s: &State, now: i64, p: &Palette) -> El {
+    let alarms = &s.shared.workspace.with_me.alarms;
+    let groups = &s.shared.workspace.with_me.alarm_groups;
+    let enabled = alarms.iter().filter(|alarm| alarm.enabled).count();
+    let mut section = col().key("shared-alarm-section").w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .child(section_label("Shared with you", p))
+            .child(
+                text(format!("{enabled} enabled · {} shared", alarms.len()))
+                    .key("shared-alarm-count")
+                    .font(CAPTION)
+                    .color(p.text_tertiary),
+            ),
+    );
+    let mut list = col().key("shared-alarm-list").w_full().gap(8.0);
+    let mut sorted_groups: Vec<&crate::sync::SharedAlarmGroup> = groups.iter().collect();
+    sorted_groups.sort_by(|a, b| {
+        (a.owner_name.as_str(), a.name.as_str(), a.group_id.as_str()).cmp(&(
+            b.owner_name.as_str(),
+            b.name.as_str(),
+            b.group_id.as_str(),
+        ))
+    });
+    for group in sorted_groups {
+        let owner = group.owner_user_id;
+        let gid = group.group_id.clone();
+        let collapsed = s.shared_group_collapsed(owner, &gid);
+        let mut items: Vec<&crate::sync::SharedAlarm> = alarms
+            .iter()
+            .filter(|alarm| {
+                alarm.owner_user_id == owner
+                    && alarm.shared_via_group
+                    && alarm.group_id.as_deref() == Some(gid.as_str())
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (!a.enabled, a.hour, a.minute, a.order, a.alarm_id.as_str()).cmp(&(
+                !b.enabled,
+                b.hour,
+                b.minute,
+                b.order,
+                b.alarm_id.as_str(),
+            ))
+        });
+        let count = items.len();
+        let owner_label = group.owner_label();
+        let toggle_gid = gid.clone();
+        let group_name = group.name.clone();
+        let mut block = col()
+            .key(format!("shared-alarm-group-{owner}-{gid}"))
+            .role("group")
+            .label(format!(
+                "Shared alarm group {} from {}",
+                group.name, owner_label
+            ))
+            .w_full()
+            .gap(6.0)
+            .pt(6.0)
+            .child(
+                row()
+                    .key(format!("shared-alarm-group-row-{owner}-{gid}"))
+                    .w_full()
+                    .h(34.0)
+                    .px(8.0)
+                    .gap(4.0)
+                    .center_y()
+                    .radius(8.0)
+                    .hover_fill(p.subtle)
+                    .motion(motion::SNAPPY)
+                    .child(
+                        icon_button(
+                            format!("shared-alarm-group-toggle-{owner}-{gid}"),
+                            format!(
+                                "{} shared group {}",
+                                if collapsed { "Expand" } else { "Collapse" },
+                                group.name
+                            ),
+                            if collapsed {
+                                Icon::ChevronRight
+                            } else {
+                                Icon::ChevronDown
+                            },
+                            24.0,
+                            14.0,
+                            p.text_secondary,
+                            p,
+                        )
+                        .on_press(move |s: &mut State| s.toggle_shared_group(owner, &toggle_gid)),
+                    )
+                    .child(icon(Icon::Folder, 14.0, p.text_tertiary))
+                    .child(
+                        text(group.name.clone())
+                            .font(SIDEBAR_SELECTED)
+                            .color(p.text)
+                            .grow(1.0)
+                            .shrink()
+                            .truncate(),
+                    )
+                    .child(badge(format!("From {owner_label}"), p))
+                    .child(text(count.to_string()).font(CAPTION).color(p.text_tertiary)),
+            );
+        if !collapsed {
+            if items.is_empty() {
+                block = block.child(
+                    row().w_full().pl(38.0).py(6.0).child(
+                        text("No alarms in this shared group yet.")
+                            .font(CAPTION)
+                            .color(p.text_tertiary),
+                    ),
+                );
+            } else {
+                let mut rows = col().w_full().gap(8.0).pl(14.0);
+                for alarm in items {
+                    rows = rows.child(shared_alarm_row(s, alarm, now, false, p));
+                }
+                block = block.child(rows);
+            }
+            block = block.child(
+                row().w_full().pl(14.0).child(
+                    ghost_button(
+                        format!("shared-alarm-group-new-{owner}-{gid}"),
+                        format!("New alarm in {group_name}"),
+                        Some(Icon::Plus),
+                        p.text_secondary,
+                        p,
+                    )
+                    .on_press(move |s: &mut State| {
+                        let Some(group) = s
+                            .shared
+                            .workspace
+                            .with_me
+                            .alarm_groups
+                            .iter()
+                            .find(|group| group.owner_user_id == owner && group.group_id == gid)
+                            .cloned()
+                        else {
+                            return;
+                        };
+                        s.open_new_alarm_in_shared_group(
+                            owner,
+                            group.owner_label(),
+                            group.group_id.clone(),
+                            group.name.clone(),
+                        );
+                    }),
+                ),
+            );
+        }
+        list = list.child(block);
+    }
+    let mut standalone: Vec<&crate::sync::SharedAlarm> = alarms
+        .iter()
+        .filter(|alarm| !alarm.shared_via_group)
+        .collect();
+    standalone.sort_by(|a, b| {
+        (a.owner_name.as_str(), a.hour, a.minute, a.alarm_id.as_str()).cmp(&(
+            b.owner_name.as_str(),
+            b.hour,
+            b.minute,
+            b.alarm_id.as_str(),
+        ))
+    });
+    for alarm in standalone {
+        list = list.child(shared_alarm_row(s, alarm, now, true, p));
+    }
+    section = section.child(list);
+    section
+}
+
+fn shared_alarm_row(
+    s: &State,
+    alarm: &crate::sync::SharedAlarm,
+    now: i64,
+    standalone: bool,
+    p: &Palette,
+) -> El {
+    let owner = alarm.owner_user_id;
+    let alarm_id = alarm.alarm_id.clone();
+    let model = alarm.to_alarm();
+    let enabled = alarm.enabled;
+    let label = alarm.display_label();
+    let time_color = if enabled { p.text } else { p.text_tertiary };
+    let repeat_label = model.repeat_label();
+    let detail = if !enabled {
+        format!("Off · {repeat_label}")
+    } else if let Some(snooze) = alarm.snooze_until_ms {
+        format!(
+            "Snoozed · rings {} ({})",
+            format_due(snooze, now),
+            format_countdown(snooze, now)
+        )
+    } else if let Some(next) = s
+        .shared_alarm(owner, &alarm.alarm_id)
+        .and_then(|item| crate::alarm::next_ring_ms(&item.to_alarm(), now, &Local))
+    {
+        format!(
+            "{repeat_label} · {} · {}",
+            format_due(next, now),
+            format_countdown(next, now)
+        )
+    } else {
+        repeat_label
+    };
+    let owner_label = alarm.owner_label();
+    let key = alarm.key();
+    let key_switch = key.clone();
+    let id_edit = alarm_id.clone();
+    let id_delete = alarm_id.clone();
+    row()
+        .key(format!("shared-alarm-row-{owner}-{alarm_id}"))
+        .role("group")
+        .label(format!("Shared alarm {}: {label}", model.time_text()))
+        .w_full()
+        .center_y()
+        .gap(12.0)
+        .px(14.0)
+        .py(12.0)
+        .radius(12.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .motion(motion::SNAPPY)
+        .child(
+            row().w(82.0).shrink_by(0.0).items_center().child(
+                text(model.time_text())
+                    .font(ALARM_TIME)
+                    .color(time_color)
+                    .truncate(),
+            ),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text(label.clone())
+                                .key(format!("shared-alarm-label-{owner}-{alarm_id}"))
+                                .font(BODY_STRONG)
+                                .color(if enabled { p.text } else { p.text_secondary })
+                                .truncate(),
+                        )
+                        .child(if alarm.snooze_until_ms.is_some() {
+                            badge("Snoozed", p)
+                        } else if !enabled {
+                            badge("Off", p)
+                        } else {
+                            el()
+                        })
+                        .child(if standalone {
+                            badge(format!("From {owner_label}"), p)
+                        } else {
+                            el()
+                        }),
+                )
+                .child(
+                    text(detail)
+                        .key(format!("shared-alarm-detail-{owner}-{alarm_id}"))
+                        .font(CAPTION)
+                        .color(p.text_secondary)
+                        .truncate(),
+                ),
+        )
+        .child(priority_pill(model.priority, p))
+        .child(
+            toggle_switch(
+                format!("shared-alarm-switch-{owner}-{alarm_id}"),
+                format!("Enable shared alarm {label}"),
+                enabled,
+                p,
+            )
+            .on_press(move |s: &mut State| s.toggle_shared_alarm(&key_switch, !enabled)),
+        )
+        .child(
+            compact_icon_button(
+                format!("shared-alarm-edit-{owner}-{alarm_id}"),
+                "Edit shared alarm",
+                Icon::Edit,
+                p,
+            )
+            .on_press(move |s: &mut State| s.open_edit_shared_alarm(owner, &id_edit)),
+        )
+        .child(
+            compact_icon_button(
+                format!("shared-alarm-delete-{owner}-{alarm_id}"),
+                "Delete shared alarm",
+                Icon::Trash,
+                p,
+            )
+            .on_press(move |s: &mut State| s.delete_shared_alarm(owner, &id_delete)),
         )
 }
 
@@ -592,9 +939,19 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
     let is_monthly = monthly_day.is_some();
     let is_weekly = !is_monthly && !repeat.once();
     let is_once = !is_monthly && repeat.once();
-    let return_focus = match ed.id {
-        Some(id) => format!("alarm-edit-{id}"),
-        None => "new-alarm".to_string(),
+    let return_focus = if let Some(shared) = &ed.shared {
+        match &shared.alarm_id {
+            Some(id) => format!("shared-alarm-edit-{}-{id}", shared.owner_user_id),
+            None => format!(
+                "shared-alarm-group-new-{}-{}",
+                shared.owner_user_id, shared.group_id
+            ),
+        }
+    } else {
+        match ed.id {
+            Some(id) => format!("alarm-edit-{id}"),
+            None => "new-alarm".to_string(),
+        }
     };
     let today = crate::app::today_local(s.now_ms());
 
@@ -974,40 +1331,70 @@ pub fn editor_overlay(s: &State, p: &Palette) -> El {
         .child(section_label("Label", p))
         .child(label_field);
 
-    let selected_group = ed
-        .group_id
-        .filter(|gid| s.store.group(GroupKind::Alarms, *gid).is_some());
-    let mut group_chips = row()
-        .key("alarm-group-options")
-        .w_full()
-        .flex_wrap()
-        .gap(5.0)
-        .child(
-            filter_chip(
-                "alarm-group-option-none",
-                "Ungrouped",
-                selected_group.is_none(),
-                p,
+    let group_block = if let Some(shared) = &ed.shared {
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(section_label("Shared group", p))
+            .child(
+                row()
+                    .key("alarm-shared-group")
+                    .w_full()
+                    .gap(7.0)
+                    .center_y()
+                    .h(34.0)
+                    .px(10.0)
+                    .radius(9.0)
+                    .fill(p.panel)
+                    .border(1.0, p.border)
+                    .child(icon(Icon::Folder, 14.0, p.accent))
+                    .child(
+                        text(format!(
+                            "{} · shared by {}",
+                            shared.group_name, shared.owner_name
+                        ))
+                        .font(CAPTION)
+                        .color(p.text_secondary)
+                        .grow(1.0)
+                        .truncate(),
+                    ),
             )
-            .on_press(|s: &mut State| s.alarm_edit_set_group(None)),
-        );
-    for group in s.store.groups_of(GroupKind::Alarms) {
-        let gid = group.id;
-        group_chips = group_chips.child(
-            filter_chip(
-                format!("alarm-group-option-{gid}"),
-                group.name.clone(),
-                selected_group == Some(gid),
-                p,
-            )
-            .on_press(move |s: &mut State| s.alarm_edit_set_group(Some(gid))),
-        );
-    }
-    let group_block = col()
-        .w_full()
-        .gap(6.0)
-        .child(section_label("Group", p))
-        .child(group_chips);
+    } else {
+        let selected_group = ed
+            .group_id
+            .filter(|gid| s.store.group(GroupKind::Alarms, *gid).is_some());
+        let mut group_chips = row()
+            .key("alarm-group-options")
+            .w_full()
+            .flex_wrap()
+            .gap(5.0)
+            .child(
+                filter_chip(
+                    "alarm-group-option-none",
+                    "Ungrouped",
+                    selected_group.is_none(),
+                    p,
+                )
+                .on_press(|s: &mut State| s.alarm_edit_set_group(None)),
+            );
+        for group in s.store.groups_of(GroupKind::Alarms) {
+            let gid = group.id;
+            group_chips = group_chips.child(
+                filter_chip(
+                    format!("alarm-group-option-{gid}"),
+                    group.name.clone(),
+                    selected_group == Some(gid),
+                    p,
+                )
+                .on_press(move |s: &mut State| s.alarm_edit_set_group(Some(gid))),
+            );
+        }
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(section_label("Group", p))
+            .child(group_chips)
+    };
 
     let priority_block = col()
         .w_full()
@@ -1602,16 +1989,28 @@ fn priority_option(pr: Priority, selected: bool, p: &Palette) -> El {
 
 /// The full-window ringing overlay: unmissable, priority-coloured, Snooze or Dismiss only.
 pub fn ring_overlay(s: &State, ring: &Ring, p: &Palette) -> El {
-    let alarm = s.store.alarm(ring.alarm_id);
-    let label = alarm
-        .map(display_label)
-        .unwrap_or_else(|| "Alarm".to_string());
-    let time = alarm
-        .map(|a| a.time_text())
-        .unwrap_or_else(|| "--:--".to_string());
-    let repeat = alarm
-        .map(|a| a.repeat_label())
-        .unwrap_or_else(|| "Once".to_string());
+    let local_alarm = s.store.alarm(ring.alarm_id);
+    let (label, time, repeat, shared_owner) = if let Some(shared) = &ring.shared {
+        (
+            shared.label.clone(),
+            shared.time_text.clone(),
+            shared.repeat_label.clone(),
+            Some(shared.owner_name.clone()),
+        )
+    } else {
+        (
+            local_alarm
+                .map(display_label)
+                .unwrap_or_else(|| "Alarm".to_string()),
+            local_alarm
+                .map(|a| a.time_text())
+                .unwrap_or_else(|| "--:--".to_string()),
+            local_alarm
+                .map(|a| a.repeat_label())
+                .unwrap_or_else(|| "Once".to_string()),
+            None,
+        )
+    };
     let priority = ring.priority;
     let color = p.priority(priority);
 
@@ -1671,6 +2070,11 @@ pub fn ring_overlay(s: &State, ring: &Ring, p: &Palette) -> El {
                 .color(p.text_secondary)
                 .align(Align::Center),
         );
+    if let Some(owner) = shared_owner {
+        card = card
+            .child(el().h(4.0))
+            .child(badge(format!("Shared by {owner}"), p));
+    }
 
     if let Some(err) = s.engine.error() {
         card = card.child(

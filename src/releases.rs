@@ -51,6 +51,37 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.7.2",
+        tag: "v0.7.2",
+        date: "December 31, 2026",
+        title: "Shared to-dos & alarms",
+        summary: "Share to-dos and to-do groups with permissions, share alarms and alarm groups with no permission levels so they ring on recipients' devices, and stay in sync with notifications, reminders and dismiss/snooze actions.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "Shared to-dos",
+                items: &[
+                    "Every to-do and to-do group now has a Share button. Invite another Sol account with View only, Can edit, or Can edit & delete; accepted items appear under Shared with you and in the sidebar with the owner's badge.",
+                    "Recipients can tick, edit, add to shared groups and delete when allowed, while reminders fire on recipient devices with Complete and Snooze 10 min actions.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Shared alarms",
+                items: &[
+                    "Share individual alarms or whole alarm groups with no permission levels. Shared alarms appear under Shared with you, ring on every accepted device with a Shared by badge and the normal alarm overlay/notification, and any recipient can snooze or dismiss them.",
+                    "Anyone with access can edit, toggle, delete or add alarms to a shared alarm group; dismiss and snooze updates sync back to the owner.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Notifications & sync",
+                items: &[
+                    "Invitations, accepts, declines, revocations and items added to shared groups appear in the notification inbox with kind-aware titles.",
+                    "Shared to-do and alarm changes sync back through the owner's canonical records with realtime workspace refresh hints, and shared to-do reminders notify each recipient.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.7.1",
         tag: "v0.7.1",
         date: "December 29, 2026",

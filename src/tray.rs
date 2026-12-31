@@ -32,6 +32,7 @@ pub const ACTION_SNOOZE: &str = "snooze";
 pub const ACTION_DISMISS: &str = "dismiss";
 pub const ACTION_COMPLETE: &str = "complete";
 pub const TODO_NOTIFICATION_PREFIX: &str = "sol-todo-";
+pub const SHARED_TODO_NOTIFICATION_PREFIX: &str = "sol-shared-todo-";
 
 /// Commands sent from the tray's callback thread (and notification clicks) to the app, drained
 /// in `State::poll`.
@@ -263,6 +264,35 @@ pub fn show_todo_notification(todo_id: u64, title: &str, body: &str) -> bool {
 pub fn close_todo_notification(todo_id: u64) {
     if NOTIFY_REGISTERED.load(Ordering::Relaxed) {
         let id = format!("{TODO_NOTIFICATION_PREFIX}{todo_id}");
+        rune_notify::remove(&[id.as_str()]);
+    }
+}
+
+/// Posts an actionable reminder for a shared to-do (Complete / Snooze 10 min).
+pub fn show_shared_todo_notification(
+    owner_user_id: i64,
+    todo_id: &str,
+    title: &str,
+    body: &str,
+) -> bool {
+    if !NOTIFY_REGISTERED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let id = format!("{SHARED_TODO_NOTIFICATION_PREFIX}{owner_user_id}:{todo_id}");
+    let notification = Notification::new(&id, title)
+        .body(body)
+        .action(ACTION_COMPLETE, "Complete")
+        .action(ACTION_SNOOZE, "Snooze 10 min")
+        .urgency(Urgency::Normal)
+        .group("sol-shared-todo")
+        .sound(false);
+    rune_notify::post(&notification)
+}
+
+/// Removes a shared to-do reminder notification once it has been acted on.
+pub fn close_shared_todo_notification(owner_user_id: i64, todo_id: &str) {
+    if NOTIFY_REGISTERED.load(Ordering::Relaxed) {
+        let id = format!("{SHARED_TODO_NOTIFICATION_PREFIX}{owner_user_id}:{todo_id}");
         rune_notify::remove(&[id.as_str()]);
     }
 }
