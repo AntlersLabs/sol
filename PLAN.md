@@ -2254,3 +2254,13 @@ used for live presence.
   `dist/Sol-0.7.2-x86_64-linux` (58 MB, SHA-256
   `3364aef0399b8798053660ee5e57e382b0c3213a689b8f44afaa707f472a3d63`), and refreshed the local
   install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build`.
+- [x] **Publish v0.7.2:** pushed backend `main` (`d112baa`, auto-deployed via Dokploy; production
+  `/api/health` ok and shared to-do/alarm routes live) and Sol `main` (`1a961c6`) plus annotated tag
+  `v0.7.2`. Sol CI run `52872758305` green; Pages run `52872755331` green; Release run
+  `52872765506` green (Linux 6m20s, Windows 10m21s, publish 35s). GitHub Release
+  https://github.com/AntlersLabs/sol/releases/tag/v0.7.2 published (not draft/prerelease) with all
+  five assets (`Sol-0.7.2-x86_64.AppImage`, `Sol-0.7.2-x86_64-linux`,
+  `Sol-0.7.2-Windows-x64-Setup.exe`, `Sol-0.7.2-Windows-x64.exe`, `Sol-0.7.2-Windows-x64.zip`).
+  Windows jobs used the unsigned path (SignPath variables not configured). Live site reports
+  `softwareVersion` `0.7.2`. Backend CI run `52872737595`: Rust green, Frontend failure is the
+  pre-existing repo formatting lint, Docker image job was still running at report time.
