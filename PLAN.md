@@ -2264,3 +2264,45 @@ used for live presence.
   Windows jobs used the unsigned path (SignPath variables not configured). Live site reports
   `softwareVersion` `0.7.2`. Backend CI run `52872737595`: Rust green, Frontend failure is the
   pre-existing repo formatting lint, Docker image job was still running at report time.
+
+## 59. Release v0.7.3 (January 2, 2027)
+
+- [x] **Features shipped:** backend remote MCP server (Streamable HTTP `/api/mcp`, personal
+  `sol_mcp_…` bearer tokens, JSON-RPC initialize/ping/tools list/call, tools for notes, to-dos,
+  groups, calendar events, alarms, shared items and notifications, account-scoped isolation,
+  accepted-share permissions, normal sync writes with realtime hints) and Sol Settings **MCP
+  access** panel (Enable MCP toggle, MCP address with Copy address, generate multiple keys with
+  one-time Copy key, read-only / read & write labels, per-key Revoke, calm errors, persisted local
+  toggle).
+- [x] **Version & metadata:** bumped `Cargo.toml`/`Cargo.lock` to `0.7.3`, `installer/sol.iss`
+  `AppVersion`, `docs/index.html` `softwareVersion`, README release examples/What's New/latest
+  references, `docs/SYNC.md`, `docs/llms.txt`, and added the **v0.7.3** entry to `src/releases.rs`
+  (**MCP access & personal keys**); moved updater mock fixtures/scenes to v0.7.4.
+- [x] **Tests & screenshots:** verified `scripts/verify.sh` — fmt, clippy, **234 tests** (173 unit +
+  61 integration), **69 scene snapshots + 6 scripted flows = 75 PNGs**, **2348 tree assertions
+  across 57 scenes**, SEO checks; new `settings-mcp` scene and `flow-settings-mcp.png` /
+  `flow-settings-mcp-keys.png` rendered and visually inspected, plus regenerated release notes and
+  update-available screenshots. Backend `cargo fmt --check`, clippy and **47 tests** (including 3
+  new MCP integration tests) pass. Windows cross-check
+  `cargo check --target x86_64-pc-windows-gnu --all-targets` passed.
+- [x] **Local release build:** `SOL_UPDATE_REPO=AntlersLabs/sol
+  SOL_DEFAULT_BACKEND_URL=https://sol-backend.kprsoftware.com cargo build --release` +
+  `scripts/build-appimage.sh --no-build` produced `dist/Sol-0.7.3-x86_64.AppImage` (25 MB, SHA-256
+  `0ee99d91a3aecdf90af337d6326121569aa1346a50a21165037e4a6ca72a8f46`) and
+  `dist/Sol-0.7.3-x86_64-linux` (58 MB, SHA-256
+  `ff95164306cf4e29898a9277ef224e7b5f1bac188b4b944272f5c7e7cabe1b70`), and refreshed the local
+  install at `~/.local/bin/sol` via `scripts/install-linux.sh --no-build --no-autostart`.
+- [x] **Publish backend:** pushed backend `main` (`8cabafc`, auto-deployed via Dokploy; production
+  `/api/mcp` answers 401 with `WWW-Authenticate: Bearer realm="sol-mcp"`, a fake `sol_mcp_…`
+  token is rejected by the migrated `mcp_tokens` table and `/api/health` is ok). Backend CI run
+  `53230171491`: Rust and Docker image jobs succeeded; Frontend failure is the pre-existing
+  formatting lint.
+- [x] **Publish v0.7.3:** pushed Sol `main` (`8a40aaa`) plus annotated tag `v0.7.3`.
+  Sol CI run `53232330701` green (Linux tests/headless + Windows tests); Pages run
+  `53232328943` green and the live site reports `softwareVersion` `0.7.3`; Release run
+  `53232335933` green (Linux 8m47s, Windows 15m17s, publish 32s). GitHub Release
+  https://github.com/AntlersLabs/sol/releases/tag/v0.7.3 published (not draft/prerelease)
+  with all five assets (`Sol-0.7.3-x86_64.AppImage`, `Sol-0.7.3-x86_64-linux`,
+  `Sol-0.7.3-Windows-x64-Setup.exe`, `Sol-0.7.3-Windows-x64.exe`, `Sol-0.7.3-Windows-x64.zip`).
+  Windows jobs used the unsigned path (SignPath variables not configured). Local MCP flow was
+  also exercised end-to-end from OpenCode against the local backend before release.
