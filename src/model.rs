@@ -589,6 +589,9 @@ pub struct Settings {
     /// Download new releases automatically and install them when Sol quits or next launches.
     #[serde(default = "default_true")]
     pub auto_update: bool,
+    /// Show the MCP connection address and personal key management in Settings.
+    #[serde(default)]
+    pub mcp_enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -607,6 +610,7 @@ impl Default for Settings {
             todo_reminders: true,
             desktop_social_notifications: true,
             auto_update: true,
+            mcp_enabled: false,
         }
     }
 }

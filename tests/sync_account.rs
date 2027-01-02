@@ -44,6 +44,12 @@ fn name_of(node: &Value) -> &str {
     node.get("name").and_then(Value::as_str).unwrap_or("")
 }
 
+fn has_state(node: &Value, state: &str) -> bool {
+    node.get("states")
+        .and_then(Value::as_array)
+        .is_some_and(|states| states.iter().any(|value| value.as_str() == Some(state)))
+}
+
 fn collect_visible(node: &Value, out: &mut String) {
     if let Some(name) = node.get("name").and_then(Value::as_str) {
         out.push_str(name);
@@ -116,12 +122,20 @@ struct MockSession {
     token: String,
 }
 
+struct MockMcpToken {
+    id: u32,
+    name: String,
+    scopes: Vec<String>,
+}
+
 struct MockBackend {
     challenge: Option<String>,
     pending_device_name: Option<String>,
     token_counter: u32,
     valid_tokens: Vec<String>,
     sessions: Vec<MockSession>,
+    mcp_tokens: Vec<MockMcpToken>,
+    mcp_counter: u32,
     require_refresh: bool,
     refreshed: bool,
     reject_all: bool,
@@ -140,6 +154,8 @@ impl MockBackend {
             token_counter: 0,
             valid_tokens: Vec::new(),
             sessions: Vec::new(),
+            mcp_tokens: Vec::new(),
+            mcp_counter: 0,
             require_refresh: false,
             refreshed: false,
             reject_all: false,
@@ -223,6 +239,26 @@ impl MockBackend {
             .next()
             .unwrap_or(&request.path)
             .to_string();
+        if request.method == "DELETE" && path.starts_with("/api/mcp/tokens/") {
+            let Some(token) = self.bearer(request).map(str::to_string) else {
+                return (401, json!({"message": "Unauthenticated."}));
+            };
+            if self.reject_all || !self.valid_tokens.contains(&token) {
+                return (401, json!({"message": "Unauthenticated."}));
+            }
+            let id = path
+                .trim_start_matches("/api/mcp/tokens/")
+                .parse::<u32>()
+                .ok();
+            let before = self.mcp_tokens.len();
+            if let Some(id) = id {
+                self.mcp_tokens.retain(|key| key.id != id);
+            }
+            if self.mcp_tokens.len() < before {
+                return (204, JsonValue::Null);
+            }
+            return (404, json!({"message": "MCP token not found."}));
+        }
         if request.method == "DELETE" && path.starts_with("/api/auth/sessions/") {
             let Some(token) = self.bearer(request).map(str::to_string) else {
                 return (401, json!({"message": "Unauthenticated."}));
@@ -343,6 +379,69 @@ impl MockBackend {
                     })
                     .collect();
                 (200, json!({ "sessions": sessions }))
+            }
+            ("GET", "/api/mcp/tokens") => {
+                let Some(token) = self.bearer(request).map(str::to_string) else {
+                    return (401, json!({"message": "Unauthenticated."}));
+                };
+                if self.reject_all || !self.valid_tokens.contains(&token) {
+                    return (401, json!({"message": "Unauthenticated."}));
+                }
+                let tokens: Vec<JsonValue> = self
+                    .mcp_tokens
+                    .iter()
+                    .rev()
+                    .map(|key| {
+                        json!({
+                            "id": key.id,
+                            "name": key.name,
+                            "scopes": key.scopes,
+                            "last_used_at": null,
+                            "expires_at": null,
+                            "created_at": "2027-01-02T00:00:00Z",
+                        })
+                    })
+                    .collect();
+                (200, json!({ "tokens": tokens }))
+            }
+            ("POST", "/api/mcp/tokens") => {
+                let Some(token) = self.bearer(request).map(str::to_string) else {
+                    return (401, json!({"message": "Unauthenticated."}));
+                };
+                if self.reject_all || !self.valid_tokens.contains(&token) {
+                    return (401, json!({"message": "Unauthenticated."}));
+                }
+                let body = &request.body;
+                let name = body["name"].as_str().unwrap_or("MCP key").to_string();
+                let scopes: Vec<String> = body["scopes"]
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(JsonValue::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_else(|| vec!["read".to_string()]);
+                self.mcp_counter += 1;
+                let id = self.mcp_counter;
+                self.mcp_tokens.push(MockMcpToken {
+                    id,
+                    name: name.clone(),
+                    scopes: scopes.clone(),
+                });
+                (
+                    201,
+                    json!({
+                        "token": format!("sol_mcp_test-{id}"),
+                        "id": id,
+                        "name": name,
+                        "scopes": scopes,
+                        "last_used_at": null,
+                        "expires_at": null,
+                        "created_at": "2027-01-02T00:00:00Z",
+                    }),
+                )
             }
             ("POST", "/api/sync") => {
                 if let Some(status) = self.fail_sync_status {
@@ -1436,4 +1535,275 @@ fn sync_failure_keeps_session_local_data_and_reports_error_in_ui() {
     assert!(by_key(&tree, "account-error").is_none());
     assert!(!visible_text(&tree).contains("Sync database unavailable"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn scroll_settings_to(rt: &mut Runtime<State>, key: &str) {
+    let body = rt.presented("settings-body").expect("settings body").0;
+    let x = body[0] + body[2] * 0.5;
+    let y = body[1] + body[3] * 0.5;
+    for _ in 0..200 {
+        let rect = rt
+            .presented(key)
+            .unwrap_or_else(|| panic!("missing {key} in settings"))
+            .0;
+        let center_y = rect[1] + rect[3] * 0.5;
+        let top_ok = center_y >= body[1] + 8.0;
+        let bottom_ok = center_y <= body[1] + body[3] - 8.0;
+        if top_ok && bottom_ok {
+            return;
+        }
+        let delta = if center_y < body[1] { 420.0 } else { -420.0 };
+        rt.pointer_move(x, y);
+        rt.wheel(x, y, delta);
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+    }
+    panic!("could not scroll {key} into the settings viewport");
+}
+
+#[test]
+fn settings_mcp_enable_generate_copy_and_revoke_keys() {
+    let api = MockApi::start();
+    let mut state = State::demo();
+    state.sync.backend_override = Some(api.base.clone());
+    state.sync.data.server_url = api.base.clone();
+    state.sync.data.session = Some(sol::sync::Session {
+        token: "token-1".into(),
+        expires_at: "2027-03-26T00:00:00Z".into(),
+        user: sol::sync::AccountProfile {
+            id: 1,
+            name: "Jane Doe".into(),
+            email: "jane@example.com".into(),
+            avatar_url: None,
+        },
+    });
+    state.sync.data.workspace.owner = Some(format!("{}#1", api.base));
+    state.sync.data.workspace.initialized = true;
+    api.lock().add_session("token-1", "Sol desktop");
+    let mut rt = start(state);
+    rt.frame(0.0);
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+
+    rt.click("open-settings");
+    rt.frame(DT);
+    scroll_settings_to(&mut rt, "mcp-switch");
+    let tree = rt.accessibility_json();
+    let mcp_switch = by_key(&tree, "mcp-switch").expect("MCP switch in settings");
+    assert_eq!(
+        mcp_switch.get("role").and_then(Value::as_str),
+        Some("switch")
+    );
+    assert_eq!(name_of(mcp_switch), "Enable MCP");
+    assert!(!has_state(mcp_switch, "checked"));
+    assert!(by_key(&tree, "mcp-url").is_none());
+    assert!(by_key(&tree, "mcp-generate").is_none());
+
+    // Enabling MCP shows the address and loads the account's keys.
+    rt.click("mcp-switch");
+    rt.frame(DT);
+    assert!(rt.state.store.settings.mcp_enabled);
+    assert!(rt.state.dirty);
+    wait_until(&mut rt, "MCP keys loaded", |s| {
+        s.sync.mcp_tokens_loaded && !s.sync.mcp_tokens_loading
+    });
+    rt.frame(DT);
+    scroll_settings_to(&mut rt, "mcp-copy-url");
+    let tree = rt.accessibility_json();
+    assert!(has_state(by_key(&tree, "mcp-switch").unwrap(), "checked"));
+    let url = format!("{}/api/mcp", api.base);
+    assert_eq!(name_of(by_key(&tree, "mcp-url").unwrap()), url);
+    assert_eq!(
+        name_of(by_key(&tree, "mcp-copy-url").unwrap()),
+        "Copy address"
+    );
+    assert_eq!(
+        name_of(by_key(&tree, "mcp-generate").unwrap()),
+        "Generate key"
+    );
+    assert!(by_key(&tree, "mcp-empty").is_some());
+    assert_eq!(
+        api.lock()
+            .requests
+            .iter()
+            .filter(|(_, path, _, _)| path == "/api/mcp/tokens")
+            .count(),
+        1
+    );
+
+    rt.click("mcp-copy-url");
+    rt.frame(DT);
+    assert_eq!(
+        board.content().expect("address copied").text(),
+        url,
+        "copy button should put the MCP address on the clipboard"
+    );
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(text, _)| text == "MCP address copied")
+    );
+
+    // Generate the first key: the secret is shown once with a copy button.
+    scroll_settings_to(&mut rt, "mcp-generate");
+    rt.click("mcp-generate");
+    rt.frame(DT);
+    wait_until(&mut rt, "first MCP key", |s| {
+        !s.sync.mcp_tokens_loading && s.sync.mcp_new_key.is_some()
+    });
+    assert_eq!(rt.state.sync.mcp_tokens.len(), 1);
+    assert_eq!(rt.state.sync.mcp_tokens[0].name, "MCP key 1");
+    assert_eq!(rt.state.sync.mcp_tokens[0].scopes, vec!["read", "write"]);
+    let first_secret = rt.state.sync.mcp_new_key.as_ref().unwrap().token.clone();
+    assert_eq!(first_secret, "sol_mcp_test-1");
+    rt.frame(DT);
+    scroll_settings_to(&mut rt, "mcp-copy-key");
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "mcp-key-1").is_some());
+    assert!(by_key(&tree, "mcp-revoke-1").is_some());
+    assert_eq!(
+        name_of(by_key(&tree, "mcp-new-key-token").unwrap()),
+        first_secret
+    );
+    assert_eq!(name_of(by_key(&tree, "mcp-copy-key").unwrap()), "Copy key");
+    assert_eq!(
+        by_key(&tree, "mcp-key-1")
+            .unwrap()
+            .get("name")
+            .and_then(Value::as_str),
+        Some("MCP key 1")
+    );
+
+    rt.click("mcp-copy-key");
+    rt.frame(DT);
+    assert_eq!(
+        board.content().expect("key copied").text(),
+        first_secret,
+        "copy button should put the new MCP key on the clipboard"
+    );
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(text, _)| text == "MCP key copied")
+    );
+
+    // Generate a second key; both remain listed and each can be revoked separately.
+    scroll_settings_to(&mut rt, "mcp-generate");
+    rt.click("mcp-generate");
+    rt.frame(DT);
+    wait_until(&mut rt, "second MCP key", |s| {
+        !s.sync.mcp_tokens_loading
+            && s.sync.mcp_tokens.len() == 2
+            && s.sync
+                .mcp_new_key
+                .as_ref()
+                .is_some_and(|key| key.info.id == 2)
+    });
+    assert_eq!(
+        rt.state
+            .sync
+            .mcp_tokens
+            .iter()
+            .map(|key| key.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["MCP key 2", "MCP key 1"]
+    );
+    let first_post = api
+        .lock()
+        .requests
+        .iter()
+        .find(|(method, path, _, _)| method == "POST" && path == "/api/mcp/tokens")
+        .cloned()
+        .expect("create MCP token request");
+    assert_eq!(first_post.2["name"], "MCP key 1");
+    assert_eq!(first_post.2["scopes"], json!(["read", "write"]));
+    let second_posts: Vec<_> = api
+        .lock()
+        .requests
+        .iter()
+        .filter(|(method, path, _, _)| method == "POST" && path == "/api/mcp/tokens")
+        .cloned()
+        .collect();
+    assert_eq!(second_posts.len(), 2);
+    assert_eq!(second_posts[1].2["name"], "MCP key 2");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "mcp-key-1").is_some());
+    assert!(by_key(&tree, "mcp-key-2").is_some());
+    assert_eq!(
+        name_of(by_key(&tree, "mcp-new-key-token").unwrap()),
+        "sol_mcp_test-2"
+    );
+
+    // Revoke the first key; the second stays active and its new-key card remains.
+    scroll_settings_to(&mut rt, "mcp-revoke-1");
+    rt.click("mcp-revoke-1");
+    rt.frame(DT);
+    wait_until(&mut rt, "first MCP key revoked", |s| {
+        !s.sync.mcp_tokens_loading && s.sync.mcp_tokens.len() == 1
+    });
+    assert_eq!(rt.state.sync.mcp_tokens[0].id, 2);
+    assert_eq!(rt.state.sync.mcp_new_key.as_ref().unwrap().info.id, 2);
+    assert!(
+        api.lock()
+            .requests
+            .iter()
+            .any(|(method, path, _, _)| method == "DELETE" && path == "/api/mcp/tokens/1")
+    );
+    assert!(
+        rt.state
+            .toast
+            .as_ref()
+            .is_some_and(|(text, _)| text == "MCP key revoked")
+    );
+
+    // Revoking the key currently shown as new clears the one-time secret.
+    scroll_settings_to(&mut rt, "mcp-revoke-2");
+    rt.click("mcp-revoke-2");
+    rt.frame(DT);
+    wait_until(&mut rt, "second MCP key revoked", |s| {
+        !s.sync.mcp_tokens_loading && s.sync.mcp_tokens.is_empty()
+    });
+    assert!(rt.state.sync.mcp_new_key.is_none());
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "mcp-empty").is_some());
+    assert!(by_key(&tree, "mcp-key-2").is_none());
+
+    // Closing and reopening Settings clears any one-time secret but keeps the local toggle.
+    scroll_settings_to(&mut rt, "mcp-generate");
+    rt.click("mcp-generate");
+    rt.frame(DT);
+    wait_until(&mut rt, "third MCP key", |s| {
+        !s.sync.mcp_tokens_loading && s.sync.mcp_new_key.is_some()
+    });
+    rt.click("settings-done");
+    rt.frame(DT);
+    assert!(!rt.state.settings_open);
+    assert!(rt.state.sync.mcp_new_key.is_none());
+
+    rt.click("open-settings");
+    rt.frame(DT);
+    wait_until(&mut rt, "MCP keys reloaded", |s| {
+        s.sync.mcp_tokens_loaded && !s.sync.mcp_tokens_loading
+    });
+    rt.frame(DT);
+    scroll_settings_to(&mut rt, "mcp-switch");
+    let tree = rt.accessibility_json();
+    assert!(has_state(by_key(&tree, "mcp-switch").unwrap(), "checked"));
+    assert!(by_key(&tree, "mcp-key-3").is_some());
+    assert!(by_key(&tree, "mcp-new-key").is_none());
+
+    // Disabling hides the address/key panel until it is turned back on.
+    scroll_settings_to(&mut rt, "mcp-switch");
+    rt.click("mcp-switch");
+    rt.frame(DT);
+    assert!(!rt.state.store.settings.mcp_enabled);
+    let tree = rt.accessibility_json();
+    assert!(!has_state(by_key(&tree, "mcp-switch").unwrap(), "checked"));
+    assert!(by_key(&tree, "mcp-url").is_none());
+    assert!(by_key(&tree, "mcp-key-3").is_none());
 }

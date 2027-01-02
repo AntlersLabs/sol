@@ -526,6 +526,28 @@ pub struct AccountSession {
     pub created_at: Option<Value>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpToken {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub last_used_at: Option<Value>,
+    #[serde(default)]
+    pub expires_at: Option<Value>,
+    #[serde(default)]
+    pub created_at: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct CreatedMcpToken {
+    pub token: String,
+    #[serde(flatten)]
+    pub info: McpToken,
+}
+
 /// Maps internal/technical failures to short, non-technical copy for the UI.
 pub fn friendly_error_message(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
@@ -1099,6 +1121,7 @@ fn apply_settings(store: &mut Store, data: &Value) -> bool {
         todo_reminders: before.todo_reminders,
         desktop_social_notifications: before.desktop_social_notifications,
         auto_update: before.auto_update,
+        mcp_enabled: before.mcp_enabled,
     };
     store.settings != before
 }
@@ -1885,6 +1908,66 @@ pub fn revoke_sessions_request(
         }
     }
     fetch_sessions_request(base_url, token)
+}
+
+fn parse_mcp_tokens_response(value: &Value) -> Result<Vec<McpToken>, String> {
+    let tokens = value
+        .get("tokens")
+        .cloned()
+        .ok_or_else(|| "Couldn't read your MCP keys.".to_string())?;
+    serde_json::from_value::<Vec<McpToken>>(tokens)
+        .map_err(|_| "Couldn't read your MCP keys.".to_string())
+}
+
+/// Lists the signed-in account's personal MCP keys.
+pub fn fetch_mcp_tokens_request(base_url: &str, token: &str) -> Result<Vec<McpToken>, String> {
+    let url = format!("{}/api/mcp/tokens", base_url.trim_end_matches('/'));
+    let (status, value) = http_json("GET", &url, Some(token), None)?;
+    if status == 200 {
+        parse_mcp_tokens_response(&value)
+    } else if status == 401 {
+        Err("Your session expired. Sign in again to keep syncing.".into())
+    } else {
+        Err(error_message(&value).unwrap_or_else(|| "Couldn't load your MCP keys.".into()))
+    }
+}
+
+/// Creates one personal MCP key with read and write access.
+pub fn create_mcp_token_request(
+    base_url: &str,
+    token: &str,
+    name: &str,
+) -> Result<CreatedMcpToken, String> {
+    let url = format!("{}/api/mcp/tokens", base_url.trim_end_matches('/'));
+    let (status, value) = http_json(
+        "POST",
+        &url,
+        Some(token),
+        Some(&json!({
+            "name": name,
+            "scopes": ["read", "write"],
+        })),
+    )?;
+    if status == 201 || status == 200 {
+        serde_json::from_value(value).map_err(|_| "Couldn't read the new MCP key.".to_string())
+    } else if status == 401 {
+        Err("Your session expired. Sign in again to keep syncing.".into())
+    } else {
+        Err(error_message(&value).unwrap_or_else(|| "Couldn't generate an MCP key.".into()))
+    }
+}
+
+/// Revokes one personal MCP key; already-removed keys count as revoked.
+pub fn revoke_mcp_token_request(base_url: &str, token: &str, key_id: i64) -> Result<(), String> {
+    let url = format!("{}/api/mcp/tokens/{key_id}", base_url.trim_end_matches('/'));
+    let (status, value) = http_json("DELETE", &url, Some(token), None)?;
+    if status == 204 || status == 200 || status == 404 {
+        Ok(())
+    } else if status == 401 {
+        Err("Your session expired. Sign in again to keep syncing.".into())
+    } else {
+        Err(error_message(&value).unwrap_or_else(|| "Couldn't revoke that MCP key.".into()))
+    }
 }
 
 /// Public helper: resolves the backend UUID mapped to a local Sol entity, if any.

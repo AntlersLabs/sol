@@ -1,0 +1,8 @@
+{
+  "events": [
+    {"t": 0.15, "type": "scroll", "key": "settings-body", "dy": -560, "dur": 0.3},
+    {"t": 0.55, "type": "mark", "name": "mcp"},
+    {"t": 0.75, "type": "scroll", "key": "settings-body", "dy": -800, "dur": 0.3},
+    {"t": 1.15, "type": "mark", "name": "keys"}
+  ]
+}

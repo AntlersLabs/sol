@@ -163,6 +163,32 @@ next poll. Presence expires after about 10 seconds without a poll.
   `shared_item_added` notification for the owner and other accepted group members. Live shared
   items, reminders and ringing alarms also use the existing desktop notification/tray paths.
 
+## MCP server and personal keys
+
+Signed-in accounts can connect an MCP client (OpenCode, Claude, etc.) to the backend's Streamable
+HTTP endpoint at `POST /api/mcp` using a personal token created through the Sol app's
+**Settings → Enable MCP** panel (or `GET`/`POST /api/mcp/tokens` and
+`DELETE /api/mcp/tokens/{id}` with the desktop account token). MCP tokens start with `sol_mcp_`,
+are stored only as SHA-256 hashes, are separate from desktop sync tokens, and default to the
+read-only `read` scope; the Sol Settings panel creates keys with `read` and `write` for full
+assistant workflows. Generating a key shows its secret once with **Copy key**; the panel lists
+every key with its access level and a **Revoke** action that takes effect immediately without
+signing out desktop devices. Turning **Enable MCP** off hides the panel locally, while existing
+keys stay active until revoked.
+
+The endpoint speaks JSON-RPC 2.0 (`initialize`, `notifications/initialized`, `ping`, `tools/list`,
+`tools/call`, with batch support) and derives the account solely from the bearer token — never
+from client-supplied user ids. Tools cover notes (`list_notes`, `get_note`, `create_note`,
+`update_note`, `trash_note`), to-dos (`list_todos`, `create_todo`, `update_todo`, `delete_todo`),
+alarms (`list_alarms`, `create_alarm`, `update_alarm`, `delete_alarm`), calendar events
+(`list_events`, `create_event`, `update_event`, `delete_event`), groups (`list_groups`,
+`create_group`), plus `get_account`, `list_shared` and `list_notifications`. Own-record tools are
+filtered by the token account's `user_id`; `list_shared` returns only accepted shares with their
+effective permissions and pending invitations addressed to the account, and shared items stay
+read-only through MCP. Writes validate and normalize through the same sync schema and write normal
+`sync_records`/`sync_changes` rows with device id `mcp`, publishing the usual sync and workspace
+realtime hints so desktop Sol devices pick up changes through ordinary `/api/sync`.
+
 ## Native calendar
 
 Sol has a native local-first **Calendar** section (sidebar, Ctrl/Cmd+3) with **Month** and

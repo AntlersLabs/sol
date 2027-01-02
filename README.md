@@ -23,7 +23,8 @@ images, pasted files and file attachments, Markdown/zip/PDF import-export, page 
 @mentions and a notification inbox, a **Ctrl/Cmd+K command palette**, tray/shortcut **Quick
 Capture**, calendar drag-and-drop with **This occurrence / All events** repeat editing, inline
 **Undo** toasts and **Ctrl/Cmd+F** in-page find, plus an installable mobile-friendly PWA companion
-at `/app` on the sync backend.
+at `/app` on the sync backend and optional **MCP access** so AI clients can work with your Sol
+workspace through personal keys managed in Settings.
 
 **Quick links:** [Website](https://antlerslabs.github.io/sol/) · [Download the latest release](https://github.com/AntlersLabs/sol/releases/latest) · [Features](#features) · [Download](#download) · [Build & run](#build-and-run) · [FAQ](#frequently-asked-questions-faq)
 
@@ -44,6 +45,8 @@ at `/app` on the sync backend.
 | ![Critical alarm ringing](docs/screenshots/ring-critical.png) | ![Update banner](docs/screenshots/update-available.png) |
 | **What's New — release notes & author** | **Settings** |
 | ![What's New tab](docs/screenshots/releases-dark.png) | ![Settings](docs/screenshots/settings-dark.png) |
+| **MCP access in Settings** | **Generated key & revocable keys** |
+| ![Settings MCP section with Enable MCP switch, MCP address and Copy address button](docs/screenshots/flow-settings-mcp.png) | ![New MCP key with Copy key button and personal keys with Revoke actions](docs/screenshots/flow-settings-mcp-keys.png) |
 | **Account window** | **Clickable links in Preview** |
 | ![Account window with Ocean profile, sync status and signed-in devices](docs/screenshots/account.png) | ![Clickable links in Preview](docs/screenshots/links-dark.png) |
 | **Trash** | **Page history** |
@@ -413,7 +416,10 @@ Detailed install steps and building from source are in [Build and run](#build-an
 
 ### What's New (release notes & author)
 - A dedicated **What's New** tab in the sidebar (also `Ctrl/Cmd+5`) shows the bundled release notes for
-  the running build, newest first. Twenty-one releases are bundled: **v0.7.2** (share to-dos and
+  the running build, newest first. Twenty-two releases are bundled: **v0.7.3** (MCP access in
+  Settings with the MCP address, one-time keys and per-key revoke, plus the account-scoped remote
+  MCP server for notes, to-dos, calendar events, alarms, shared items and notifications),
+  **v0.7.2** (share to-dos and
   alarm groups with notifications, shared alarms that ring on recipients' devices, dismiss/snooze
   sync and shared reminders), **v0.7.1** (monthly-repeat
   alarms with a day stepper, Last day shortcut and last-day clamping for shorter months), **v0.7.0** (command
@@ -597,6 +603,21 @@ and deployment notes.
   permission governs moving the owner's page to Trash (permanent delete stays owner-only). Page
   history combines local snapshots with synced server revisions and actor attribution.
 
+### MCP access (AI clients)
+- **Enable MCP in Settings.** Toggle **Enable MCP** in Settings to reveal your account's MCP
+  address (`…/api/mcp`) with a **Copy address** button. The panel lists personal access keys with
+  **Generate key**, a one-time new-key card with **Copy key**, and a **Revoke** action on every key
+  row. Generate as many keys as you need for different AI clients; each row shows whether it has
+  read-only or read & write access.
+- **Remote, account-scoped tools.** Signed-in accounts connect an MCP client (for example OpenCode
+  or Claude) to the backend's Streamable HTTP endpoint with a personal `sol_mcp_…` key. Tools cover
+  notes, to-dos, groups, calendar events, alarms, shared-with-you items and notifications. Every
+  call is scoped to the key's Sol account and honours accepted sharing permissions; changes are
+  validated through normal sync and reach your devices like ordinary edits. Keys are stored hashed
+  on the backend and can be revoked immediately without signing out your devices.
+- **Local toggle.** **Enable MCP** is saved in your Sol settings. Turning it off hides the MCP
+  panel; existing keys stay active on the server until you revoke them.
+
 ### Settings, themes and shortcuts
 - **Theme:** Dark (default), Light or System; follow-OS via `Cx::system_dark`, or cycle with the
   sidebar footer button. Two full palettes, same layout.
@@ -693,10 +714,10 @@ you are on v0.3.1 or v0.4.0 on Windows, install v0.4.1 once manually, then in-ap
 locally falls back to `anomalyco/sol`; override at runtime or build time with `SOL_UPDATE_REPO=owner/repo`
 (and `SOL_UPDATE_API` for a mirror/test server).
 
-**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.7.2`), commit, then push a tag
-`v0.7.2` (or run the **Release** workflow with that tag). It builds and attaches
-`Sol-0.7.2-x86_64.AppImage`, `Sol-0.7.2-x86_64-linux`, the Windows installer
-`Sol-0.7.2-Windows-x64-Setup.exe`, the portable `Sol-0.7.2-Windows-x64.exe` and the Windows zip.
+**Releasing a new version:** bump `version` in `Cargo.toml` (e.g. `0.7.3`), commit, then push a tag
+`v0.7.3` (or run the **Release** workflow with that tag). It builds and attaches
+`Sol-0.7.3-x86_64.AppImage`, `Sol-0.7.3-x86_64-linux`, the Windows installer
+`Sol-0.7.3-Windows-x64-Setup.exe`, the portable `Sol-0.7.3-Windows-x64.exe` and the Windows zip.
 Existing installs see the new release on their next check and either download it automatically or
 show the Update button when automatic updates are off; installation lands on the next quit/restart.
 
@@ -966,8 +987,8 @@ Settings to turn that off).
 
 ```sh
 scripts/build-appimage.sh
-# → dist/Sol-0.7.2-x86_64.AppImage  (~25 MB, self-contained)
-# → dist/Sol-0.7.2-x86_64-linux    (standalone binary used by the updater)
+# → dist/Sol-0.7.3-x86_64.AppImage  (~25 MB, self-contained)
+# → dist/Sol-0.7.3-x86_64-linux    (standalone binary used by the updater)
 ```
 
 The script builds the release binary, assembles a standard AppDir (binary, `AppRun`, desktop entry,
@@ -976,8 +997,8 @@ SOL logo as scalable SVG + 64–512 px PNGs, AppStream metadata) and packages it
 FUSE is needed to build). Run the result directly:
 
 ```sh
-./dist/Sol-0.7.2-x86_64.AppImage
-# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.7.2-x86_64.AppImage
+./dist/Sol-0.7.3-x86_64.AppImage
+# no FUSE on your system? APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Sol-0.7.3-x86_64.AppImage
 ```
 
 Inside the AppImage, **Open Sol at startup** registers the AppImage file itself (via the `APPIMAGE`
@@ -1019,7 +1040,7 @@ environment variable), not its temporary mount path.
   `finish-signing` → `install-setup` when signing is configured), which invokes `ISCC.exe
   installer\sol.iss /DAppVersion=<version>` (installing Inno Setup with Chocolatey if the runner
   doesn't already have it) and packages the portable
-  `Sol-0.7.2-Windows-x64.exe` + `Sol-0.7.2-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
+  `Sol-0.7.3-Windows-x64.exe` + `Sol-0.7.3-Windows-x64.zip` (containing `Sol.exe`, README, LICENSE
   and `Sol.ico`).
 
 **GitHub Actions** (`.github/workflows/`):
@@ -1039,7 +1060,7 @@ performance; benchmark before changing it.
 
 The CI workflow runs tests/lints on every push and PR; artifact builds happen only in the Release
 workflow on a `v*` tag (or manual **Release** dispatch), which publishes the five files as
-downloadable GitHub Release assets. `v0.7.2` is the latest release (after `v0.7.1`, `v0.7.0`, `v0.6.9`, `v0.6.8`, `v0.6.7`, `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
+downloadable GitHub Release assets. `v0.7.3` is the latest release (after `v0.7.2`, `v0.7.1`, `v0.7.0`, `v0.6.9`, `v0.6.8`, `v0.6.7`, `v0.6.6`, `v0.6.5`, `v0.6.4`, `v0.6.3`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.0`, `v0.4.2`, `v0.4.1`, `v0.4.0`, `v0.3.1`, `v0.3.0`, `v0.2.0` and the initial `v0.1.0`),
 each published with the AppImage, Linux binary, Windows installer, portable `.exe` and zip.
 
 ## Checking it headlessly
@@ -1228,6 +1249,13 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   live permission upgrades, recipient delete, group automatic pages, live edits both ways,
   typing presence and revocation; the Share/Invitations/Shared with me/presence UI avoids
   gradients or glow effects and keeps non-technical copy.
+- **MCP access & keys:** `flow-settings-mcp.png` and `flow-settings-mcp-keys.png` were rendered and
+  inspected for the Enable MCP toggle, MCP address with Copy address, one-time key with Copy key,
+  per-key read-only/read & write labels and Revoke actions. Sol tests cover the mock-backend
+  Settings flow (enable, load, generate twice, copy address/key, revoke one and the current new
+  key, clear one-time secrets on close, reload, disable, error text); backend tests cover MCP token
+  management, scopes, JSON-RPC protocol, CRUD/sync round-trip and cross-account/shared-permission
+  isolation.
 - **Code signing wiring (prepared, awaiting SignPath Foundation approval):** `release.yml`,
   `.github/actions/signpath/action.yml`, `scripts/windows-installer.ps1`, `installer/sol.iss` and
   `signpath/*.xml` contain the two-request signing path for `Sol.exe` + Inno engine + installer,
@@ -1235,7 +1263,7 @@ Registered scenes: `notes`, `notes-edit`, `format-shortcuts`, `links`, `markdown
   is well-formed locally; the signed path has not run on GitHub yet because the SignPath project
   must be approved and configured first (see [`docs/SIGNPATH.md`](docs/SIGNPATH.md)). Actual Smart
   App Control acceptance of a signed release remains to be confirmed on a Windows host.
-- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.7.2-x86_64.AppImage` (25 MB) locally with
+- **AppImage:** `scripts/build-appimage.sh` built `dist/Sol-0.7.3-x86_64.AppImage` (25 MB) locally with
   `appimagetool`. Extracting it confirmed `AppRun`, `sol.desktop` (`Exec=sol`, `Icon=sol`), `sol.png`,
   the SOL logo SVG and a binary identical to the release build. A real launch (isolated
   `XDG_CONFIG_HOME`, `APPIMAGE_EXTRACT_AND_RUN=1`) stayed running and wrote an autostart entry pointing at

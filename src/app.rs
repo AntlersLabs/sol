@@ -338,6 +338,22 @@ pub enum SessionEvent {
     },
 }
 
+pub enum McpEvent {
+    Loaded {
+        generation: u64,
+        result: Result<Vec<sync::McpToken>, String>,
+    },
+    Generated {
+        generation: u64,
+        result: Result<sync::CreatedMcpToken, String>,
+    },
+    Revoked {
+        generation: u64,
+        key_id: i64,
+        result: Result<(), String>,
+    },
+}
+
 pub enum AttachmentEvent {
     Uploaded {
         attachment_id: String,
@@ -382,6 +398,15 @@ pub struct SyncUi {
     pub sessions_error: Option<String>,
     pub sessions_rx: Option<Receiver<SessionEvent>>,
     pub sessions_generation: u64,
+    /// Personal MCP keys for the signed-in account (Settings).
+    pub mcp_tokens: Vec<sync::McpToken>,
+    pub mcp_tokens_loaded: bool,
+    pub mcp_tokens_loading: bool,
+    pub mcp_error: Option<String>,
+    pub mcp_rx: Option<Receiver<McpEvent>>,
+    pub mcp_generation: u64,
+    /// Newly generated MCP key secret, shown once until Settings closes.
+    pub mcp_new_key: Option<sync::CreatedMcpToken>,
     /// Background download of the Ocean profile photo from its R2/S3 URL.
     pub avatar_rx: Option<Receiver<AvatarEvent>>,
     pub avatar_requested_url: Option<String>,
@@ -414,6 +439,13 @@ impl SyncUi {
             sessions_error: None,
             sessions_rx: None,
             sessions_generation: 0,
+            mcp_tokens: Vec::new(),
+            mcp_tokens_loaded: false,
+            mcp_tokens_loading: false,
+            mcp_error: None,
+            mcp_rx: None,
+            mcp_generation: 0,
+            mcp_new_key: None,
             avatar_rx: None,
             avatar_requested_url: None,
             avatar_generation: 0,
@@ -423,6 +455,25 @@ impl SyncUi {
             last_auth_url: None,
         }
     }
+}
+
+fn mcp_error_copy(message: &str, fallback: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("session expired") || lower.contains("session ended") {
+        "Your session ended. Sign in again to manage MCP keys.".to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn next_mcp_key_name(tokens: &[sync::McpToken]) -> String {
+    for number in 1..=10_000 {
+        let name = format!("MCP key {number}");
+        if !tokens.iter().any(|token| token.name == name) {
+            return name;
+        }
+    }
+    "MCP key".to_string()
 }
 
 pub struct State {
@@ -1376,6 +1427,120 @@ impl State {
         }
     }
 
+    fn reset_mcp_state(&mut self) {
+        self.sync.mcp_tokens.clear();
+        self.sync.mcp_tokens_loaded = false;
+        self.sync.mcp_tokens_loading = false;
+        self.sync.mcp_error = None;
+        self.sync.mcp_rx = None;
+        self.sync.mcp_generation += 1;
+        self.sync.mcp_new_key = None;
+    }
+
+    fn load_mcp_tokens(&mut self) {
+        if !self.sync.data.signed_in() || self.sync.mcp_tokens_loading {
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        self.sync.mcp_generation += 1;
+        let generation = self.sync.mcp_generation;
+        self.sync.mcp_tokens_loading = true;
+        self.sync.mcp_error = None;
+        let (sender, receiver) = mpsc::channel();
+        self.sync.mcp_rx = Some(receiver);
+        let waker = self.waker.clone();
+        let token = session.token;
+        std::thread::spawn(move || {
+            let result = sync::fetch_mcp_tokens_request(&base_url, &token);
+            let _ = sender.send(McpEvent::Loaded { generation, result });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    /// Retries loading the MCP key list after a failed request.
+    pub fn retry_mcp_tokens(&mut self) {
+        if !self.sync.mcp_tokens_loading {
+            self.load_mcp_tokens();
+        }
+    }
+
+    /// Turns the MCP settings panel on or off and loads the account's keys when enabled.
+    pub fn toggle_mcp_enabled(&mut self) {
+        self.store.settings.mcp_enabled = !self.store.settings.mcp_enabled;
+        self.touch();
+        if self.store.settings.mcp_enabled {
+            self.load_mcp_tokens();
+        } else {
+            self.sync.mcp_generation += 1;
+            self.sync.mcp_rx = None;
+            self.sync.mcp_tokens_loading = false;
+            self.sync.mcp_error = None;
+            self.sync.mcp_new_key = None;
+        }
+    }
+
+    /// Generates a new personal MCP key. The secret is shown once in Settings.
+    pub fn generate_mcp_key(&mut self) {
+        if !self.sync.data.signed_in() || self.sync.mcp_tokens_loading {
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        let name = next_mcp_key_name(&self.sync.mcp_tokens);
+        self.sync.mcp_generation += 1;
+        let generation = self.sync.mcp_generation;
+        self.sync.mcp_tokens_loading = true;
+        self.sync.mcp_error = None;
+        let (sender, receiver) = mpsc::channel();
+        self.sync.mcp_rx = Some(receiver);
+        let waker = self.waker.clone();
+        let token = session.token;
+        std::thread::spawn(move || {
+            let result = sync::create_mcp_token_request(&base_url, &token, &name);
+            let _ = sender.send(McpEvent::Generated { generation, result });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    /// Revokes one personal MCP key so it stops working immediately.
+    pub fn revoke_mcp_key(&mut self, key_id: i64) {
+        if !self.sync.data.signed_in() || self.sync.mcp_tokens_loading {
+            return;
+        }
+        let Some(session) = self.sync.data.session.clone() else {
+            return;
+        };
+        let base_url = self.sync_base_url();
+        self.sync.mcp_generation += 1;
+        let generation = self.sync.mcp_generation;
+        self.sync.mcp_tokens_loading = true;
+        self.sync.mcp_error = None;
+        let (sender, receiver) = mpsc::channel();
+        self.sync.mcp_rx = Some(receiver);
+        let waker = self.waker.clone();
+        let token = session.token;
+        std::thread::spawn(move || {
+            let result = sync::revoke_mcp_token_request(&base_url, &token, key_id);
+            let _ = sender.send(McpEvent::Revoked {
+                generation,
+                key_id,
+                result,
+            });
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
     /// Starts Ocean sign-in: PKCE verifier stays in memory; backend returns a browser URL.
     pub fn start_ocean_sign_in(&mut self) {
         if self.sync.data.signed_in()
@@ -1532,6 +1697,7 @@ impl State {
         self.sync.sessions_error = None;
         self.sync.sessions_rx = None;
         self.sync.sessions_generation += 1;
+        self.reset_mcp_state();
         self.sync.data.last_sync_ms = None;
         self.undo.clear();
         self.undo_pending = None;
@@ -1669,6 +1835,7 @@ impl State {
                         self.sync.next_sync_at = None;
                         self.sync.data.last_sync_ms = None;
                         self.persist_sync_state();
+                        self.reset_mcp_state();
                         self.refresh_shared_workspace();
                         self.toast(format!("Signed in as {}", exchange.user.name));
                         if self.account_open {
@@ -1762,6 +1929,7 @@ impl State {
                                 self.sync.sessions_error = None;
                                 self.sync.sessions_rx = None;
                                 self.sync.sessions_generation += 1;
+                                self.reset_mcp_state();
                                 self.reset_shared_state();
                             }
                             sync::SyncFetchError::Other(message) => {
@@ -1911,8 +2079,111 @@ impl State {
         }
     }
 
+    fn poll_mcp(&mut self) -> bool {
+        let received = self.sync.mcp_rx.as_ref().map(|rx| match rx.try_recv() {
+            Ok(event) => Ok(event),
+            Err(TryRecvError::Empty) => Err(false),
+            Err(TryRecvError::Disconnected) => Err(true),
+        });
+        match received {
+            Some(Ok(McpEvent::Loaded { generation, result })) => {
+                if generation != self.sync.mcp_generation {
+                    return false;
+                }
+                self.sync.mcp_rx = None;
+                self.sync.mcp_tokens_loading = false;
+                match result {
+                    Ok(tokens) => {
+                        self.sync.mcp_tokens = tokens;
+                        self.sync.mcp_tokens_loaded = true;
+                        self.sync.mcp_error = None;
+                    }
+                    Err(message) => {
+                        self.sync.mcp_error = Some(mcp_error_copy(
+                            &message,
+                            "Couldn't load your MCP keys. Please try again.",
+                        ));
+                    }
+                }
+                true
+            }
+            Some(Ok(McpEvent::Generated { generation, result })) => {
+                if generation != self.sync.mcp_generation {
+                    return false;
+                }
+                self.sync.mcp_rx = None;
+                self.sync.mcp_tokens_loading = false;
+                match result {
+                    Ok(created) => {
+                        let info = created.info.clone();
+                        self.sync.mcp_tokens.retain(|token| token.id != info.id);
+                        self.sync.mcp_tokens.push(info);
+                        self.sync
+                            .mcp_tokens
+                            .sort_by_key(|token| std::cmp::Reverse(token.id));
+                        self.sync.mcp_tokens_loaded = true;
+                        self.sync.mcp_error = None;
+                        self.sync.mcp_new_key = Some(created);
+                        self.toast("MCP key generated");
+                    }
+                    Err(message) => {
+                        self.sync.mcp_error = Some(mcp_error_copy(
+                            &message,
+                            "Couldn't generate a key. Please try again.",
+                        ));
+                    }
+                }
+                true
+            }
+            Some(Ok(McpEvent::Revoked {
+                generation,
+                key_id,
+                result,
+            })) => {
+                if generation != self.sync.mcp_generation {
+                    return false;
+                }
+                self.sync.mcp_rx = None;
+                self.sync.mcp_tokens_loading = false;
+                match result {
+                    Ok(()) => {
+                        self.sync.mcp_tokens.retain(|token| token.id != key_id);
+                        if self
+                            .sync
+                            .mcp_new_key
+                            .as_ref()
+                            .is_some_and(|key| key.info.id == key_id)
+                        {
+                            self.sync.mcp_new_key = None;
+                        }
+                        self.sync.mcp_error = None;
+                        self.toast("MCP key revoked");
+                    }
+                    Err(message) => {
+                        self.sync.mcp_error = Some(mcp_error_copy(
+                            &message,
+                            "Couldn't revoke that key. Please try again.",
+                        ));
+                    }
+                }
+                true
+            }
+            Some(Err(true)) => {
+                self.sync.mcp_rx = None;
+                self.sync.mcp_tokens_loading = false;
+                self.sync.mcp_error =
+                    Some("Couldn't update your MCP keys. Please try again.".to_string());
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn poll_sync(&mut self, clock: f64, now: i64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_sessions();
+        if self.poll_mcp() {
+            changed = true;
+        }
         if self.poll_avatar() {
             changed = true;
         }
@@ -5668,10 +5939,15 @@ impl State {
         self.account_open = false;
         self.alarm_editor = None;
         self.todo_edit = None;
+        self.sync.mcp_new_key = None;
+        if self.store.settings.mcp_enabled && self.sync.data.signed_in() {
+            self.load_mcp_tokens();
+        }
     }
 
     pub fn close_settings(&mut self) {
         self.settings_open = false;
+        self.sync.mcp_new_key = None;
     }
 
     /// Opens the Account window; signed-in accounts load their device list in the background.
@@ -5680,6 +5956,7 @@ impl State {
         self.shared.people_open = false;
         self.format_shortcuts_open = false;
         self.settings_open = false;
+        self.sync.mcp_new_key = None;
         self.alarm_editor = None;
         self.todo_edit = None;
         self.group_editor = None;

@@ -1682,6 +1682,252 @@ fn account_block(s: &State, p: &Palette) -> El {
         .child(card)
 }
 
+fn mcp_new_key_card(key: &crate::sync::CreatedMcpToken, p: &Palette) -> El {
+    let secret = key.token.clone();
+    col()
+        .key("mcp-new-key")
+        .role("group")
+        .label("New MCP key")
+        .w_full()
+        .gap(6.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(10.0)
+        .fill(p.accent_soft)
+        .border(1.0, p.accent.alpha(0.32))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(text("New key — copy it now").font(LABEL).color(p.text))
+                .child(
+                    ghost_button("mcp-copy-key", "Copy key", None, p.accent, p).on_press(
+                        move |s: &mut State, tx: &mut Tx| {
+                            tx.copy(secret.clone());
+                            s.toast("MCP key copied");
+                        },
+                    ),
+                ),
+        )
+        .child(
+            text(key.token.clone())
+                .key("mcp-new-key-token")
+                .font(MONO_SMALL)
+                .color(p.text)
+                .wrap_anywhere(),
+        )
+        .child(
+            text("Sol won't show this key again. Store it somewhere safe.")
+                .font(CAPTION)
+                .color(p.text_tertiary)
+                .wrap(),
+        )
+}
+
+fn mcp_key_row(token: &crate::sync::McpToken, loading: bool, p: &Palette) -> El {
+    let id = token.id;
+    let title = token.name.trim();
+    let title = if title.is_empty() {
+        "MCP key".to_string()
+    } else {
+        title.to_string()
+    };
+    let has_write = token
+        .scopes
+        .iter()
+        .any(|scope| scope.eq_ignore_ascii_case("write"));
+    let scopes = if has_write {
+        "Read & write access"
+    } else {
+        "Read only access"
+    };
+    row()
+        .key(format!("mcp-key-{id}"))
+        .role("group")
+        .label(title.clone())
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .px(12.0)
+        .py(8.0)
+        .radius(10.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .child(icon(Icon::Sparkles, 16.0, p.accent))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(1.0)
+                .child(text(title).font(LABEL).color(p.text).truncate())
+                .child(text(scopes).font(CAPTION).color(p.text_tertiary).truncate()),
+        )
+        .child(
+            ghost_button(
+                format!("mcp-revoke-{id}"),
+                "Revoke",
+                None,
+                p.text_secondary,
+                p,
+            )
+            .on_press(move |s: &mut State| {
+                if !loading {
+                    s.revoke_mcp_key(id);
+                }
+            }),
+        )
+}
+
+fn mcp_block(s: &State, p: &Palette) -> El {
+    let enabled = s.store.settings.mcp_enabled;
+    let mut block = col()
+        .key("mcp-section")
+        .w_full()
+        .gap(8.0)
+        .child(section_label("MCP", p))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    col()
+                        .gap(2.0)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .child(text("Enable MCP").font(BODY_STRONG).color(p.text))
+                        .child(
+                            text("Connect AI clients to your Sol notes, to-dos, alarms and calendar.")
+                                .font(CAPTION)
+                                .color(p.text_tertiary)
+                                .wrap(),
+                        ),
+                )
+                .child(
+                    toggle_switch("mcp-switch", "Enable MCP", enabled, p)
+                        .on_press(|s: &mut State| s.toggle_mcp_enabled()),
+                ),
+        );
+    if !enabled {
+        return block;
+    }
+    if !s.sync.data.signed_in() {
+        return block.child(
+            text("Sign in with Ocean above to create and manage MCP keys.")
+                .key("mcp-signed-out")
+                .font(CAPTION)
+                .color(p.text_secondary)
+                .wrap(),
+        );
+    }
+    let url = format!("{}/api/mcp", s.sync_base_url());
+    let copy_url = url.clone();
+    block = block.child(
+        col()
+            .w_full()
+            .gap(6.0)
+            .px(12.0)
+            .py(10.0)
+            .radius(10.0)
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(8.0)
+                    .child(text("MCP address").font(LABEL).color(p.text))
+                    .child(
+                        ghost_button("mcp-copy-url", "Copy address", None, p.accent, p).on_press(
+                            move |s: &mut State, tx: &mut Tx| {
+                                tx.copy(copy_url.clone());
+                                s.toast("MCP address copied");
+                            },
+                        ),
+                    ),
+            )
+            .child(
+                text(url)
+                    .key("mcp-url")
+                    .font(MONO_SMALL)
+                    .color(p.text)
+                    .wrap_anywhere(),
+            )
+            .child(
+                text("Use this address in your AI client with a key below.")
+                    .font(CAPTION)
+                    .color(p.text_tertiary)
+                    .wrap(),
+            ),
+    );
+    block = block.child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(8.0)
+            .child(text("Access keys").font(LABEL).color(p.text))
+            .child(
+                button("mcp-generate", "Generate key", Some(Icon::Plus), false, p)
+                    .on_press(|s: &mut State| s.generate_mcp_key()),
+            ),
+    );
+    block = block.child(
+        text("Keys can read and update your Sol content. Revoke any key you no longer use.")
+            .font(CAPTION)
+            .color(p.text_tertiary)
+            .wrap(),
+    );
+    if let Some(key) = &s.sync.mcp_new_key {
+        block = block.child(mcp_new_key_card(key, p));
+    }
+    if let Some(error) = &s.sync.mcp_error {
+        let mut error_row = row().w_full().gap(8.0).center_y().justify_between().child(
+            text(error.clone())
+                .key("mcp-error")
+                .role("alert")
+                .font(CAPTION)
+                .color(p.danger)
+                .wrap(),
+        );
+        if !s.sync.mcp_tokens_loaded {
+            error_row = error_row.child(
+                ghost_button("mcp-retry", "Try again", None, p.accent, p)
+                    .on_press(|s: &mut State| s.retry_mcp_tokens()),
+            );
+        }
+        block = block.child(error_row);
+    }
+    if s.sync.mcp_tokens.is_empty() {
+        if s.sync.mcp_tokens_loading {
+            block = block.child(
+                text("Loading keys…")
+                    .key("mcp-loading")
+                    .font(CAPTION)
+                    .color(p.text_tertiary),
+            );
+        } else if s.sync.mcp_error.is_none() {
+            block = block.child(
+                text("No keys yet.")
+                    .key("mcp-empty")
+                    .font(CAPTION)
+                    .color(p.text_tertiary),
+            );
+        }
+    } else {
+        for token in &s.sync.mcp_tokens {
+            block = block.child(mcp_key_row(token, s.sync.mcp_tokens_loading, p));
+        }
+    }
+    block
+}
+
 fn settings_overlay(s: &State, p: &Palette) -> El {
     let theme = s.store.settings.theme;
     let volume = s.store.settings.volume;
@@ -2057,7 +2303,9 @@ fn settings_overlay(s: &State, p: &Palette) -> El {
         .child(startup_block)
         .child(updates_block(s, p))
         .child(divider(p))
-        .child(data_row);
+        .child(data_row)
+        .child(divider(p))
+        .child(mcp_block(s, p));
 
     let dialog = col()
         .key("settings-dialog")

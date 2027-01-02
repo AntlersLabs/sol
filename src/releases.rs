@@ -51,6 +51,30 @@ pub const AUTHORS: &[Author] = &[Author {
 /// Release notes, newest first. The newest entry is the running build's release.
 pub const RELEASES: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "0.7.3",
+        tag: "v0.7.3",
+        date: "January 2, 2027",
+        title: "MCP access & personal keys",
+        summary: "Connect AI clients like OpenCode or Claude to your Sol account over the remote MCP server, with Settings controls to copy the MCP address, generate personal keys and revoke them anytime.",
+        authors: &["Fahad Bhuiyan"],
+        sections: &[
+            ReleaseSection {
+                heading: "MCP in Settings",
+                items: &[
+                    "Turn on Enable MCP in Settings to show your Sol MCP address with a Copy address button. Generate a key for each AI client; the new key appears once with a Copy key button so you can store it safely.",
+                    "Every key shows whether it has read-only or read & write access, and you can revoke any key immediately without signing out your devices.",
+                ],
+            },
+            ReleaseSection {
+                heading: "Remote MCP for your Sol account",
+                items: &[
+                    "The Sol backend now exposes an authenticated MCP server over Streamable HTTP with tools for notes, to-dos, groups, calendar events, alarms, shared-with-you items and notifications.",
+                    "Tool calls are scoped to the Sol account that owns the key and respect sharing permissions; changes write through normal sync so they arrive on your devices.",
+                ],
+            },
+        ],
+    },
+    ReleaseNote {
         version: "0.7.2",
         tag: "v0.7.2",
         date: "December 31, 2026",

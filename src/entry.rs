@@ -610,6 +610,44 @@ fn scene_settings_account(s: &mut State) {
     s.toast = None;
 }
 
+fn scene_settings_mcp(s: &mut State) {
+    scene_settings(s);
+    seed_demo_account(s);
+    s.sync.data.server_url = "https://sol-backend.kprsoftware.com".into();
+    s.store.settings.mcp_enabled = true;
+    let first = crate::sync::McpToken {
+        id: 1,
+        name: "MCP key 1".into(),
+        scopes: vec!["read".into()],
+        last_used_at: None,
+        expires_at: None,
+        created_at: None,
+    };
+    let second = crate::sync::McpToken {
+        id: 2,
+        name: "MCP key 2".into(),
+        scopes: vec!["read".into(), "write".into()],
+        last_used_at: None,
+        expires_at: None,
+        created_at: None,
+    };
+    let third = crate::sync::McpToken {
+        id: 3,
+        name: "MCP key 3".into(),
+        scopes: vec!["read".into(), "write".into()],
+        last_used_at: None,
+        expires_at: None,
+        created_at: None,
+    };
+    s.sync.mcp_new_key = Some(crate::sync::CreatedMcpToken {
+        token: "sol_mcp_demo3f9a2c7b8d4e1f6a0b5c9d2e7f3a8b4c6d1e9f0a2b7c5d8e3f6a1b4c9d2e7f".into(),
+        info: third.clone(),
+    });
+    s.sync.mcp_tokens = vec![third, second, first];
+    s.sync.mcp_tokens_loaded = true;
+    s.toast = None;
+}
+
 fn scene_account(s: &mut State) {
     page(s, Section::Notes);
     seed_demo_account(s);
@@ -1615,16 +1653,16 @@ fn scene_update_available(s: &mut State) {
     scene_notes(s);
     let platform = crate::updater::Platform::current();
     let asset_name = match platform {
-        crate::updater::Platform::WindowsExe => "Sol-0.7.3-Windows-x64.exe",
-        crate::updater::Platform::LinuxAppImage => "Sol-0.7.3-x86_64.AppImage",
-        crate::updater::Platform::LinuxBinary => "Sol-0.7.3-x86_64-linux",
+        crate::updater::Platform::WindowsExe => "Sol-0.7.4-Windows-x64.exe",
+        crate::updater::Platform::LinuxAppImage => "Sol-0.7.4-x86_64.AppImage",
+        crate::updater::Platform::LinuxBinary => "Sol-0.7.4-x86_64-linux",
     };
     s.update.info = Some(crate::updater::UpdateInfo {
-        tag: "v0.7.3".into(),
-        version: "0.7.3".into(),
-        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.3".into(),
+        tag: "v0.7.4".into(),
+        version: "0.7.4".into(),
+        html_url: "https://github.com/AntlersLabs/sol/releases/tag/v0.7.4".into(),
         asset_name: asset_name.into(),
-        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.7.3/asset".into(),
+        asset_url: "https://github.com/AntlersLabs/sol/releases/download/v0.7.4/asset".into(),
         asset_size: 23_000_000,
         asset_digest: None,
         platform,
@@ -1638,7 +1676,7 @@ fn scene_update_ready(s: &mut State) {
     scene_update_available(s);
     s.update.phase = UpdatePhase::Ready;
     s.update.downloaded = Some(std::path::PathBuf::from(
-        "/home/you/.local/share/sol/updates/Sol-0.7.3",
+        "/home/you/.local/share/sol/updates/Sol-0.7.4",
     ));
 }
 
@@ -1727,6 +1765,7 @@ pub const SCENES: &[(&str, SceneFn)] = &[
     ("settings", scene_settings),
     ("settings-light", scene_settings_light),
     ("settings-account", scene_settings_account),
+    ("settings-mcp", scene_settings_mcp),
     ("account", scene_account),
     ("account-signin", scene_account_signin),
     ("account-browser", scene_account_browser),

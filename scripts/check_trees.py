@@ -218,7 +218,9 @@ check_node(t, "groups", "page-3", role="button", label="Reading list")
 # ----- what's new / release notes ----------------------------------------------------------
 t = load("releases")
 require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scroll", "releases-page",
-                             "releases-title", "releases-meta", "release-author", "release-0.7.2",
+                             "releases-title", "releases-meta", "release-author", "release-0.7.3",
+                             "release-tag-0.7.3", "release-title-0.7.3", "release-author-line-0.7.3",
+                             "release-0.7.2",
                              "release-tag-0.7.2", "release-title-0.7.2", "release-author-line-0.7.2",
                              "release-0.7.1",
                              "release-tag-0.7.1", "release-title-0.7.1", "release-author-line-0.7.1",
@@ -254,9 +256,12 @@ require_keys(t, "releases", ["releases-view", "releases-toolbar", "releases-scro
                              "release-0.3.0", "release-0.2.0", "release-tag-0.1.0",
                              "release-title-0.1.0", "release-author-line-0.1.0", "release-credits",
                              "nav-releases", "nav-notes", "nav-todos", "nav-alarms"])
-check_node(t, "releases", "nav-releases", role="button", label="What's New (21)", state="selected")
+check_node(t, "releases", "nav-releases", role="button", label="What's New (22)", state="selected")
 check_node(t, "releases", "nav-notes", role="button", label="Notes (5)", not_state="selected")
 check_node(t, "releases", "releases-title", label="What's New")
+check_node(t, "releases", "release-tag-0.7.3", label="v0.7.3")
+check_node(t, "releases", "release-title-0.7.3", label="MCP access & personal keys")
+check_node(t, "releases", "release-author-line-0.7.3", label="By Fahad Bhuiyan")
 check_node(t, "releases", "release-tag-0.7.2", label="v0.7.2")
 check_node(t, "releases", "release-title-0.7.2", label="Shared to-dos & alarms")
 check_node(t, "releases", "release-author-line-0.7.2", label="By Fahad Bhuiyan")
@@ -314,8 +319,11 @@ check_node(t, "releases", "release-title-0.3.0", label="Windows installer & a cl
 check_node(t, "releases", "release-tag-0.1.0", label="v0.1.0")
 check_node(t, "releases", "release-title-0.1.0", label="First release")
 check_node(t, "releases", "release-author-line-0.1.0", label="By Fahad Bhuiyan")
-ok(any_a11y_contains(t, "Latest release · v0.7.2"), "releases: meta should show the latest tag")
-ok(any_a11y_contains(t, "You're running Sol v0.7.2"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Latest release · v0.7.3"), "releases: meta should show the latest tag")
+ok(any_a11y_contains(t, "You're running Sol v0.7.3"), "releases: meta should show the running version")
+ok(any_a11y_contains(t, "Connect AI clients like OpenCode or Claude to your Sol account"), "releases: v0.7.3 summary should be listed")
+ok(any_a11y_contains(t, "Turn on Enable MCP in Settings to show your Sol MCP address"), "releases: v0.7.3 MCP highlight should be listed")
+ok(any_a11y_contains(t, "The Sol backend now exposes an authenticated MCP server over Streamable HTTP"), "releases: v0.7.3 remote MCP highlight should be listed")
 ok(any_a11y_contains(t, "Share to-dos and to-do groups with permissions"), "releases: v0.7.2 summary should be listed")
 ok(any_a11y_contains(t, "Every to-do and to-do group now has a Share button"), "releases: v0.7.2 sharing highlight should be listed")
 ok(any_a11y_contains(t, "Alarms can now repeat on a chosen day of every month"), "releases: v0.7.1 summary should be listed")
@@ -636,7 +644,8 @@ t = load("settings")
 require_keys(t, "settings", ["settings-dialog", "settings-backdrop", "settings-done", "settings-close",
                                "account-block", "account-summary", "account-open", "settings-body",
                              "theme-system", "theme-dark", "theme-light", "volume-down", "volume-value", "volume-up",
-                             "mute-switch", "autostart-switch", "tray-switch", "tray-hint", "data-path"])
+                             "mute-switch", "autostart-switch", "tray-switch", "tray-hint", "data-path",
+                             "mcp-section", "mcp-switch"])
 check_node(t, "settings", "settings-dialog", role="dialog", label="Settings", state="modal")
 check_node(t, "settings", "theme-dark", role="button", label="Dark", state="selected")
 check_node(t, "settings", "theme-light", role="button", label="Light", not_state="selected")
@@ -652,6 +661,8 @@ check_node(t, "settings", "update-check", role="button", label="Check for update
 check_node(t, "settings", "auto-update-switch", role="switch",
            label="Install updates automatically", state="checked")
 check_node(t, "settings", "data-path", contains="Demo workspace")
+check_node(t, "settings", "mcp-switch", role="switch", label="Enable MCP", state="unchecked")
+ok("mcp-url" not in el_keys(t), "settings: MCP details should stay hidden until enabled")
 check_node(t, "settings", "account-open", role="button", label="Sign in")
 check_node(t, "settings", "settings-done", role="button", label="Done")
 check_node(t, "settings", "note-title", present=False)
@@ -662,14 +673,14 @@ for banned in ["Sync server", "local-first", "30 seconds", "127.0.0.1"]:
 # ----- update available (sidebar banner) ------------------------------------------------------
 t = load("update-available")
 require_keys(t, "update-available", ["update-banner", "update-install", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.3 available"), "update-available: banner title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.4 available"), "update-available: banner title should be visible")
 ok(any_a11y_contains(t, "Ready to download and install."), "update-available: banner hint should be visible")
-check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.3")
+check_node(t, "update-available", "update-install", role="button", label="Update to v0.7.4")
 
 # ----- update ready for automatic install on quit/restart -------------------------------------
 t = load("update-ready")
 require_keys(t, "update-ready", ["update-banner", "update-restart-banner", "sidebar", "save-status"])
-ok(any_a11y_contains(t, "Update v0.7.3 ready"), "update-ready: quiet ready title should be visible")
+ok(any_a11y_contains(t, "Update v0.7.4 ready"), "update-ready: quiet ready title should be visible")
 ok(any_a11y_contains(t, "Installs when Sol quits or restarts."),
    "update-ready: automatic install hint should be visible")
 check_node(t, "update-ready", "update-restart-banner", role="button", label="Restart now")
@@ -681,7 +692,7 @@ t = load("settings-update")
 require_keys(t, "settings-update", ["settings-dialog", "update-status", "update-install-settings",
                                      "auto-update-switch"])
 check_node(t, "settings-update", "settings-dialog", role="dialog", label="Settings", state="modal")
-check_node(t, "settings-update", "update-status", label="Sol v0.7.3 is available.")
+check_node(t, "settings-update", "update-status", label="Sol v0.7.4 is available.")
 check_node(t, "settings-update", "update-install-settings", role="button", label="Update now")
 
 # ----- settings with a signed-in Ocean account (compact account card) ----------------------
@@ -695,6 +706,23 @@ check_node(t, "settings-account", "account-open", role="button", label="Manage")
 for key in ["sign-in-ocean", "sync-now", "sign-out", "sync-backend", "sync-status-text"]:
     ok(key not in el_keys(t), f"settings-account: {key} should not live in Settings")
 ok(not any_a11y_contains(t, "Sync server"), "settings-account: no server URL in Settings")
+
+# ----- settings with MCP enabled and keys -----------------------------------------------------
+t = load("settings-mcp")
+require_keys(t, "settings-mcp", ["mcp-section", "mcp-switch", "mcp-url", "mcp-copy-url",
+                                 "mcp-generate", "mcp-new-key", "mcp-new-key-token", "mcp-copy-key",
+                                 "mcp-key-1", "mcp-key-2", "mcp-key-3", "mcp-revoke-1", "mcp-revoke-2", "mcp-revoke-3"])
+check_node(t, "settings-mcp", "mcp-switch", role="switch", label="Enable MCP", state="checked")
+check_node(t, "settings-mcp", "mcp-url", label="https://sol-backend.kprsoftware.com/api/mcp")
+check_node(t, "settings-mcp", "mcp-copy-url", role="button", label="Copy address")
+check_node(t, "settings-mcp", "mcp-generate", role="button", label="Generate key")
+check_node(t, "settings-mcp", "mcp-new-key", role="group", label="New MCP key")
+check_node(t, "settings-mcp", "mcp-copy-key", role="button", label="Copy key")
+check_node(t, "settings-mcp", "mcp-key-1", role="group", label="MCP key 1")
+check_node(t, "settings-mcp", "mcp-key-2", role="group", label="MCP key 2")
+check_node(t, "settings-mcp", "mcp-revoke-2", role="button", label="Revoke")
+ok(any_a11y_contains(t, "sol_mcp_demo"), "settings-mcp: new key should be visible once")
+ok(any_a11y_contains(t, "Read & write access"), "settings-mcp: keys should show their access level")
 
 # ----- dedicated Account window: profile, sync status and devices ----------------------------
 t = load("account")
